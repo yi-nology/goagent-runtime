@@ -61,16 +61,17 @@ func (b *BoardStore) Submit(ctx context.Context, t taskboard.Task) error {
 	}
 	err := runTx(ctx, b.pool, func(tx pgx.Tx) error {
 		tag, err := tx.Exec(ctx,
-			`INSERT INTO pgref_board_task (id, title, deps, state, seq)
-			 VALUES ($1, $2, $3, 'open', 1)
+			`INSERT INTO pgref_board_task (id, title, deps, state, seq, tenant)
+			 VALUES ($1, $2, $3, 'open', 1, $4)
 			 ON CONFLICT (id) DO UPDATE SET
 			     title = EXCLUDED.title,
 			     deps = EXCLUDED.deps,
 			     state = 'open',
+			     tenant = EXCLUDED.tenant,
 			     owner = NULL, token = NULL, until = NULL,
 			     seq = pgref_board_task.seq + 1
 			 WHERE pgref_board_task.state IN ('done', 'failed')`,
-			string(t.ID), t.Title, depIDs(t.Deps))
+			string(t.ID), t.Title, depIDs(t.Deps), t.Tenant)
 		if err != nil {
 			return errors.Wrap(err, "pgstore: 投递任务失败", "task", string(t.ID))
 		}
@@ -169,12 +170,13 @@ func (b *BoardStore) Seed(tasks ...taskboard.Task) {
 				continue
 			}
 			if _, err := tx.Exec(ctx,
-				`INSERT INTO pgref_board_task (id, title, deps, state, seq)
-				 VALUES ($1, $2, $3, $4, 1)
+				`INSERT INTO pgref_board_task (id, title, deps, state, seq, tenant)
+				 VALUES ($1, $2, $3, $4, 1, $5)
 				 ON CONFLICT (id) DO UPDATE SET
 				     title = EXCLUDED.title, deps = EXCLUDED.deps, state = EXCLUDED.state,
+				     tenant = EXCLUDED.tenant,
 				     owner = NULL, token = NULL, until = NULL, seq = pgref_board_task.seq + 1`,
-				string(t.ID), t.Title, depIDs(t.Deps), string(t.State)); err != nil {
+				string(t.ID), t.Title, depIDs(t.Deps), string(t.State), t.Tenant); err != nil {
 				return errors.Wrap(err, "pgstore: 摆任务失败", "task", string(t.ID))
 			}
 		}
@@ -208,6 +210,8 @@ type boardRow struct {
 	// runID 控制面归属运行（issue #278）：任务状态的唯一位移载体，
 	// pgref_run 不复制任务成员。
 	runID string
+	// tenant 宿主身份携带面（#63，开放键内核不解释语义）。
+	tenant string
 }
 
 // held 该任务当前是否仍被活持有（零值到期 = 不限期，当成已过期会让
@@ -217,11 +221,11 @@ func (r *boardRow) held(now time.Time) bool {
 		(r.until == nil || r.until.After(now))
 }
 
-const boardCols = `id, title, deps, state, owner, token, fence, until, seq, run_id`
+const boardCols = `id, title, deps, state, owner, token, fence, until, seq, run_id, tenant`
 
 func scanBoardRow(row pgx.Row) (*boardRow, error) {
 	var r boardRow
-	if err := row.Scan(&r.id, &r.title, &r.deps, &r.state, &r.owner, &r.token, &r.fence, &r.until, &r.seq, &r.runID); err != nil {
+	if err := row.Scan(&r.id, &r.title, &r.deps, &r.state, &r.owner, &r.token, &r.fence, &r.until, &r.seq, &r.runID, &r.tenant); err != nil {
 		return nil, err
 	}
 	return &r, nil
@@ -253,10 +257,11 @@ func (b *BoardStore) List(ctx context.Context) ([]taskboard.Task, error) {
 // task 行 → 契约值类型（拷贝语义：调用方改它不影响库）。
 func (r *boardRow) task() taskboard.Task {
 	t := taskboard.Task{
-		ID:    taskboard.TaskID(r.id),
-		Title: r.title,
-		State: taskboard.State(r.state),
-		Seq:   uint64(r.seq),
+		ID:     taskboard.TaskID(r.id),
+		Title:  r.title,
+		State:  taskboard.State(r.state),
+		Seq:    uint64(r.seq),
+		Tenant: r.tenant,
 	}
 	for _, d := range r.deps {
 		t.Deps = append(t.Deps, taskboard.TaskID(d))

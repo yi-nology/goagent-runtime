@@ -51,13 +51,17 @@ func (c *Cluster) Start(ctx context.Context) error {
 		// 提交承担，本副本不广播——Observer 的事件流走 forwardEvents 从 PG
 		// 事件面统一转发（Joint 提交后事件已在 PG，转发语义不变）。
 		loop, err := agentloop.New(agentloop.Config{
-			Model:        c.cfg.Model,
-			Tools:        pipe,
-			Store:        c.store.Snapshots(),
-			Joint:        c.store,
+			Model: c.cfg.Model,
+			Tools: pipe,
+			Store: c.store.Snapshots(),
+			Joint: c.store,
+			// 账本与 Joint 同源 pgstore（#62）：崩溃窗口恢复按账本同 callID
+			// 续跑、幂等键不漂移——与单机形态同一安全语义，不给静默降级口。
+			Journal:      c.store.Journal(),
 			Budget:       c.cfg.Budget,
 			System:       c.cfg.System,
 			ApprovalGate: c.cfg.ApprovalGate,
+			DeltaSink:    c.cfg.DeltaSink, // #61：增量交宿主通道（跨副本传输归宿主）
 		})
 		if err != nil {
 			cancel()
@@ -178,7 +182,13 @@ func (c *Cluster) execute(ctx context.Context, w *executor, task taskboard.Task)
 	defer func() { _ = lease.Close(context.WithoutCancel(ctx)) }()
 
 	// 会话 ID = 任务 ID；本次用户输入 = 任务标题（Task.Title）。
-	res, runErr := w.loop.Run(lease.Context(), string(task.ID), task.Title)
+	// 身份注入（#63）：GateIdentity 把 Task.Tenant 恢复进 ctx——闸与工具
+	// 读到的请求身份面与单机形态同源（宿主实现，runtime 只搬运字节）。
+	rctx := lease.Context()
+	if c.cfg.GateIdentity != nil {
+		rctx = c.cfg.GateIdentity(rctx, task)
+	}
+	res, runErr := w.loop.Run(rctx, string(task.ID), task.Title)
 	if runErr != nil {
 		// 执行失败或租约失格（lease.Context 被取消）：归还任务。
 		// 归还用认领时的令牌——租约已易主时它会被判 ErrLeaseLost，忽略即可

@@ -90,6 +90,14 @@ type Config struct {
 	Emitter Emitter
 	// Bus embedded 形态的默认事件面（Emitter 为 nil 时生效）。
 	Bus *eventbus.Bus
+	// DeltaSink 流式增量的**宿主通道**（可选；nil = 走既有 Bus/丢弃逻辑）。
+	//
+	// 为什么需要它（#61）：Joint 形态下增量「只广播不落事件行」，而 cluster
+	// 的 worker loop 没有本进程 Bus（跨副本真相面是 PG 事件面）⇒ 增量在
+	// 集群形态整体丢失，宿主只能拿到 Result.Final 整段回传。挂上 DeltaSink
+	// 后 emitDelta 单出口调用它——**跨副本传输（PG 流表 / NATS / …）归
+	// 宿主选**，runtime 不绑定；设了它即不再走 Bus，避免同一片双发。
+	DeltaSink func(ctx context.Context, sessionID string, payload map[string]any)
 	// Budget 回合/工具额度。零值 = 全部不限。
 	Budget roundguard.Budget
 	// System 可选系统提示（新会话的第一条消息）。
@@ -762,6 +770,11 @@ func (l *Loop) emitDelta(ctx context.Context, st *runState, payload map[string]a
 		payload = map[string]any{}
 	}
 	payload["run_id"] = st.runID
+	// 宿主通道优先（#61）：单出口交给宿主，不再叠加 Bus 广播（防双发）。
+	if l.cfg.DeltaSink != nil {
+		l.cfg.DeltaSink(ctx, st.sessionID, payload)
+		return
+	}
 	if l.cfg.Joint != nil {
 		if l.cfg.Bus != nil {
 			l.cfg.Bus.Broadcast(eventbus.Event{

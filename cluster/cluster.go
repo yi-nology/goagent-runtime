@@ -132,6 +132,21 @@ type Config struct {
 	SideEffectTTL time.Duration
 	// Schema PG schema 名；零值 = DefaultSchema。
 	Schema string
+
+	// DeltaSink 流式增量的宿主通道，透传给 worker loop（agentloop.Config.DeltaSink，
+	// #61）。nil = 维持现状（Joint 形态且无 Bus ⇒ 增量丢弃，只有 Result.Final）。
+	// 回调发生在**执行副本**上；跨副本传输由宿主实现（如 PG 流表），runtime 不绑定。
+	DeltaSink func(ctx context.Context, sessionID string, payload map[string]any)
+
+	// TaskIdentity 投递时把宿主身份编码进 Task.Tenant（open key，内核不解释语义）。
+	// 与 GateIdentity 成对使用：单机/cluster 共用同一套 ApprovalGate（闸只读 ctx），
+	// 宿主不必再自建「会话→身份」传输表（#63）。nil = 不携带。
+	TaskIdentity func(ctx context.Context, sessionID, user string) string
+
+	// GateIdentity 执行前把 Task 里的宿主身份注入 ctx（经 loop.Run 的 ctx 传递）。
+	// 注入后的 ctx 同时是模型调用与工具执行的 ctx ⇒ 工具/闸都能读到身份面。
+	// nil = 不注入（闸在 worker 侧读不到请求身份，宿主自行兜底）。
+	GateIdentity func(ctx context.Context, t taskboard.Task) context.Context
 }
 
 // Cluster 多副本集群运行时。
@@ -261,11 +276,17 @@ func (c *Cluster) Submit(ctx context.Context, sessionID, user string) error {
 	if err != nil {
 		return errors.Wrap(err, "cluster: 读事件面水位线失败", "session", sessionID)
 	}
-	if err := c.board.Submit(ctx, taskboard.Task{
+	task := taskboard.Task{
 		ID:    taskboard.TaskID(sessionID),
 		Title: user,
 		State: taskboard.StateOpen,
-	}); err != nil {
+	}
+	if c.cfg.TaskIdentity != nil {
+		// 身份随任务走（Tenant 是 open key，内核不解释）——执行副本经
+		// GateIdentity 恢复进 ctx，见 #63。
+		task.Tenant = c.cfg.TaskIdentity(ctx, sessionID, user)
+	}
+	if err := c.board.Submit(ctx, task); err != nil {
 		return err
 	}
 	c.setBaseline(sessionID, base)

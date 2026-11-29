@@ -81,7 +81,10 @@ CREATE TABLE IF NOT EXISTS pgref_board_task (
     fence  BIGINT      NOT NULL DEFAULT 0,
     until  TIMESTAMPTZ,
     seq    BIGINT      NOT NULL DEFAULT 0,
-    run_id TEXT        NOT NULL DEFAULT ''
+    run_id TEXT        NOT NULL DEFAULT '',
+    -- 宿主身份携带面（#63）：Task.Tenant 是内核开放键（内核不解释语义），
+    -- 这里只是把它持久化——投递时编码、执行前经 GateIdentity 恢复进 ctx。
+    tenant TEXT        NOT NULL DEFAULT ''
 );
 
 -- 工具调用账本（invocation.Store 的落点，P0-09/P0-10 闭合）。
@@ -167,6 +170,7 @@ ALTER TABLE pgref_effect_action ADD COLUMN IF NOT EXISTS tenant TEXT NOT NULL DE
 ALTER TABLE pgref_effect_resource ADD COLUMN IF NOT EXISTS tenant TEXT NOT NULL DEFAULT '';
 ALTER TABLE pgref_downstream ADD COLUMN IF NOT EXISTS tenant TEXT NOT NULL DEFAULT '';
 ALTER TABLE pgref_board_task ADD COLUMN IF NOT EXISTS run_id TEXT NOT NULL DEFAULT '';
+ALTER TABLE pgref_board_task ADD COLUMN IF NOT EXISTS tenant TEXT NOT NULL DEFAULT '';
 ALTER TABLE pgref_event ADD COLUMN IF NOT EXISTS tenant TEXT NOT NULL DEFAULT '';
 
 DO $mig$

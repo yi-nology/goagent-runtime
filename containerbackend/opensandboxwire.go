@@ -75,7 +75,8 @@ type osbListResponse struct {
 }
 
 // osbEndpoint 执行面端点解析应答：endpoint + 鉴权头（原样带给 execd，
-// 不复用 lifecycle 的 API Key——两面鉴权互不相干）。
+// 不复用 lifecycle 的 API Key——两面鉴权互不相干）。直连形态下 headers
+// 可整体缺省（无鉴权头，实测如此），nil map 按空处理。
 type osbEndpoint struct {
 	Endpoint string            `json:"endpoint"`
 	Headers  map[string]string `json:"headers"`

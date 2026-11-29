@@ -336,13 +336,41 @@ func TestOpenSandboxBudget(t *testing.T) {
 
 // TestOpenSandboxStreamNoTerminal 流断无终态：命令是否跑完不可判，响亮报错。
 func TestOpenSandboxStreamNoTerminal(t *testing.T) {
-	f := &fakeOSB{sseDefault: "data: {\"type\":\"init\",\"text\":\"cmd-1\"}\n\n" +
-		"data: {\"type\":\"stdout\",\"text\":\"partial\"}\n\n"}
+	f := &fakeOSB{sseDefault: `{"type":"init","text":"cmd-1"}` + "\n\n" +
+		`{"type":"stdout","text":"partial"}` + "\n\n"}
 	o, _ := newFakeOSB(t, f)
 	_, err := o.Exec(context.Background(), backend.Job{Image: "img", Args: []string{"run"}})
 	if err == nil || !kerrors.Is(err, ErrOpenSandboxCall) {
 		t.Fatalf("期望 ErrOpenSandboxCall（未见终态），得到 %v", err)
 	}
+}
+
+// TestOpenSandboxStreamFraming 两种帧形态都认（与官方 SDK 同口径）：
+// spec 的 data: 帧、execd 实际的 NDJSON 行，尾事件不带空行也要收口。
+func TestOpenSandboxStreamFraming(t *testing.T) {
+	t.Run("spec 形态（data: 帧）", func(t *testing.T) {
+		res, err := osbParseCommandStream(strings.NewReader(
+			"data: {\"type\":\"stdout\",\"text\":\"a\"}\n\n" +
+				"data: {\"type\":\"execution_complete\",\"exit_code\":0}\n"))
+		if err != nil || !res.ok || res.stdout != "a" {
+			t.Fatalf("data: 帧解析不符：%+v / %v", res, err)
+		}
+	})
+	t.Run("NDJSON 尾事件不带空行（流尾收口）", func(t *testing.T) {
+		res, err := osbParseCommandStream(strings.NewReader(
+			`{"type":"stdout","text":"b"}` + "\n\n" +
+				`{"type":"execution_complete","exit_code":0}`))
+		if err != nil || !res.ok || res.stdout != "b" {
+			t.Fatalf("NDJSON 流尾收口不符：%+v / %v", res, err)
+		}
+	})
+	t.Run("终态之后的 ping 噪声不碍判定", func(t *testing.T) {
+		res, err := osbParseCommandStream(strings.NewReader(sseOK("c\n", "") +
+			`{"type":"ping","text":"pong"}` + "\n\n"))
+		if err != nil || !res.ok || res.stdout != "c\n" {
+			t.Fatalf("ping 噪声处理不符：%+v / %v", res, err)
+		}
+	})
 }
 
 // TestOpenSandboxCreateGrading 创建结果分级：4xx=一定没建成；5xx/传输=不确定不清理。

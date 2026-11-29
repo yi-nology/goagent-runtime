@@ -26,7 +26,7 @@ type osbCommandBody struct {
 	Env     map[string]string `json:"envs,omitempty"`
 }
 
-// osbSSEEvent execd 执行流事件（SSE data 帧的 JSON 形态）。
+// osbSSEEvent 执行流事件的 JSON 形态（NDJSON 行与 data: 帧共用同一载荷）。
 type osbSSEEvent struct {
 	Type     string       `json:"type"`
 	Text     string       `json:"text"`
@@ -107,6 +107,12 @@ func (o *OpenSandbox) runCommand(ctx context.Context, execdURL string, headers m
 
 // osbParseCommandStream 解析执行流：逐事件拼 stdout/stderr，认准终态。
 //
+// 帧形态两条都认（与官方 SDK streaming.go 同口径）：
+//
+//   - NDJSON（execd 的实际形态）：一行一个裸 JSON 对象——Content-Type 虽是
+//     text/event-stream，字节面不是 data: 帧；
+//   - spec 的 SSE 形态：data: 前缀行 + 空行分隔（多行 data 以 \n 连接）。
+//
 // 终态只有两种（spec 明言）：execution_complete（成功，exit 0）与 error
 // （失败，非零退出走 error.exit_code）。流结束而不带终态 = 连接中断/服务端
 // 异常——「读到流尾」不等于「跑完了」，响亮报错，不装作成功也不装作失败。
@@ -117,55 +123,68 @@ func osbParseCommandStream(r io.Reader) (osbRunResult, error) {
 		errOut   strings.Builder
 		data     []string
 		terminal bool
+		first    = true
 	)
+	handle := func(payload string) {
+		var ev osbSSEEvent
+		if json.Unmarshal([]byte(payload), &ev) != nil {
+			return // 非 JSON 载荷：不认（与 SDK 同口径的容错面，不当事件）
+		}
+		switch ev.Type {
+		case "init":
+			res.cmdID = ev.Text
+		case "stdout":
+			out.WriteString(ev.Text)
+		case "stderr":
+			errOut.WriteString(ev.Text)
+		case "execution_complete":
+			res.ok = true
+			if ev.ExitCode != nil {
+				res.exitCode = *ev.ExitCode
+			}
+			terminal = true
+		case "error":
+			res.exitCode = -1 // 不谎报 0：error 不带 exit_code 时退出码不可知
+			if ev.Error != nil {
+				if ev.Error.ExitCode != nil {
+					res.exitCode = *ev.Error.ExitCode
+				}
+				if ev.Error.Name == "CommandTimeout" {
+					res.commandTimeout = true
+				}
+				if ev.Error.Name != "" || ev.Error.Value != "" {
+					if errOut.Len() > 0 {
+						errOut.WriteString("\n")
+					}
+					errOut.WriteString(ev.Error.Name + ": " + ev.Error.Value)
+				}
+			}
+			terminal = true
+		}
+	}
 	br := bufio.NewReader(r)
 	for {
 		line, err := br.ReadString('\n')
 		line = strings.TrimRight(line, "\r\n")
+		if first {
+			line = strings.TrimPrefix(line, "\ufeff") // SSE 允许流首一个 BOM
+			first = false
+		}
 		switch {
 		case line == "" && len(data) > 0:
-			payload := strings.Join(data, "\n")
+			handle(strings.Join(data, "\n"))
 			data = data[:0]
-			var ev osbSSEEvent
-			if json.Unmarshal([]byte(payload), &ev) == nil {
-				switch ev.Type {
-				case "init":
-					res.cmdID = ev.Text
-				case "stdout":
-					out.WriteString(ev.Text)
-				case "stderr":
-					errOut.WriteString(ev.Text)
-				case "execution_complete":
-					res.ok = true
-					if ev.ExitCode != nil {
-						res.exitCode = *ev.ExitCode
-					}
-					terminal = true
-				case "error":
-					res.exitCode = -1 // 不谎报 0：error 不带 exit_code 时退出码不可知
-					if ev.Error != nil {
-						if ev.Error.ExitCode != nil {
-							res.exitCode = *ev.Error.ExitCode
-						}
-						if ev.Error.Name == "CommandTimeout" {
-							res.commandTimeout = true
-						}
-						if ev.Error.Name != "" || ev.Error.Value != "" {
-							if errOut.Len() > 0 {
-								errOut.WriteString("\n")
-							}
-							errOut.WriteString(ev.Error.Name + ": " + ev.Error.Value)
-						}
-					}
-					terminal = true
-				}
-			}
+		case strings.HasPrefix(line, "{"):
+			handle(line) // NDJSON：逐行即事件，立即派发（不等空行）
 		case strings.HasPrefix(line, "data:"):
 			data = append(data, strings.TrimPrefix(strings.TrimPrefix(line, "data:"), " "))
 		}
 		if terminal || err != nil {
 			break
 		}
+	}
+	if !terminal && len(data) > 0 {
+		handle(strings.Join(data, "\n")) // 流尾收口：尾事件不带空行也要认（SDK 同口径）
 	}
 	if !terminal {
 		return res, errors.Wrap(ErrOpenSandboxCall,

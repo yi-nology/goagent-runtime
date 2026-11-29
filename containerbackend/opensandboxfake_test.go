@@ -125,16 +125,18 @@ func newFakeOSB(t *testing.T, f *fakeOSB, opts ...OpenSandboxOption) (*OpenSandb
 	return o, f
 }
 
+// sseOK 成功收流（NDJSON——execd 的实际帧形态：裸 JSON + 空行分隔；
+// Content-Type 是 text/event-stream 但字节面不是 data: 帧）。
 func sseOK(stdout, stderr string) string {
 	var b strings.Builder
-	b.WriteString("data: {\"type\":\"init\",\"text\":\"cmd-1\"}\n\n")
+	b.WriteString(`{"type":"init","text":"cmd-1"}` + "\n\n")
 	if stdout != "" {
-		b.WriteString("data: {\"type\":\"stdout\",\"text\":" + mustJSON(stdout) + "}\n\n")
+		b.WriteString(`{"type":"stdout","text":` + mustJSON(stdout) + "}" + "\n\n")
 	}
 	if stderr != "" {
-		b.WriteString("data: {\"type\":\"stderr\",\"text\":" + mustJSON(stderr) + "}\n\n")
+		b.WriteString(`{"type":"stderr","text":` + mustJSON(stderr) + "}" + "\n\n")
 	}
-	b.WriteString("data: {\"type\":\"execution_complete\",\"exit_code\":0}\n\n")
+	b.WriteString(`{"type":"execution_complete","exit_code":0}` + "\n\n")
 	return b.String()
 }
 
@@ -144,9 +146,9 @@ func sseFail(exitCode int, ename, evalue string) string {
 	if exitCode >= 0 {
 		code = ",\"exit_code\":" + strconv.Itoa(exitCode)
 	}
-	return "data: {\"type\":\"init\",\"text\":\"cmd-1\"}\n\n" +
-		"data: {\"type\":\"error\",\"error\":{\"ename\":" + mustJSON(ename) +
-		",\"evalue\":" + mustJSON(evalue) + code + "}}\n\n"
+	return `{"type":"init","text":"cmd-1"}` + "\n\n" +
+		`{"type":"error","error":{"ename":` + mustJSON(ename) +
+		`,"evalue":` + mustJSON(evalue) + code + "}}" + "\n\n"
 }
 
 func mustJSON(s string) string {

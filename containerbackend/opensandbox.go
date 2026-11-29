@@ -22,6 +22,10 @@
 //     不是「镜像入口点的透传」；要入口点+参数组合语义的作业请把完整命令
 //     写进 Args）。空 Args 无从执行：镜像缺省入口在 OpenSandbox 契约里
 //     无从得知，响亮拒绝。
+//     ⚠ argv 形态要 execd release-1.2.x+：v1.1.0 镜像把 command 标成
+//     required，argv-only 会吃 400 INVALID_REQUEST_BODY（实测）——部署侧把
+//     [runtime].execd_image 升到 release-1.2.1+ 即可，本实现不回退 shell
+//     形态（回退就是把注入面请回来，宁可响亮失败）。
 //   - 沙箱入口进程固定为保活形态（["tail","-f","/dev/null"]，与官方 SDK 的
 //     DefaultEntrypoint 同值）：作业跑完即销毁沙箱，入口进程只是执行面的载体。
 //   - Budget.MaxMemory → resourceLimits.memory（字节计数字符串）；

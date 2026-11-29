@@ -1,13 +1,11 @@
 // Package containerbackend 任务式执行后端的**容器参考实现**（issue #109 的示例半边）。
 //
-// 生命周期: Experimental（v0.35.0 定级）——参考实现随契约与真实引擎形态演进，
-// 不构成任何兼容承诺；定级理由见 api-lifecycle.yaml，分级规则见 docs/api-compat.md。
+// 生命周期: Experimental（v0.35.0 定级）——随契约与真实引擎形态演进，不承诺兼容（定级理由见 api-lifecycle.yaml，规则见 docs/api-compat.md）。
 //
 // # 为什么它是示例而不是内核包
 //
-// 内核 `backend` 只给契约与判据；把某个容器引擎的接法写进内核，等于把一种
-// 部署形态焊进内核依赖面。本目录与 pgstore 的分工同构：
-// **宿主抄它，不 import 它**。两份实现：
+// 内核 `backend` 只给契约与判据；把容器引擎的接法写进内核，等于把部署形态
+// 焊进内核依赖面（与 pgstore 的分工同构：**宿主抄它，不 import 它**）。三份实现：
 //
 //   - Docker（docker.go）：逐字实现 `backend.Backend`，走 Docker Engine
 //     HTTP API（unix socket 或 TCP），**零第三方依赖**（stdlib net/http）——
@@ -16,21 +14,23 @@
 //     kube-apiserver HTTP API（stdlib net/http + in-cluster token/CA），
 //     同样**不引 client-go**；Namespace / ServiceAccount / TTL 可配，
 //     Egress=denied 以逐作业 NetworkPolicy 兑现，状态对账按 conditions
-//     映射 Result（对账给不出结论时显式 unknown，不谎报成功）。
+//     映射 Result（对账给不出结论时显式 unknown，不谎报成功）；
+//   - OpenSandbox（opensandbox.go）：沙箱服务形态（lifecycle+execd+逐沙箱
+//     出站策略），stdlib net/http 不引官方 SDK；映射与边界见该文件包头。
 //
 // # 接线方式（宿主视角）
 //
-// 本包实现的是 `github.com/yi-nology/goagent-kernel/backend.Backend`。
-// 宿主把它（或自己照抄的实现）登记进 backend.Registry，再按
-// backend.Spec 解析执行方：
+// 本包实现 `github.com/yi-nology/goagent-kernel/backend.Backend`；宿主把它
+// （或自己照抄的实现）登记进 backend.Registry，再按 backend.Spec 解析执行方：
 //
 //	var reg backend.Registry
 //	_ = reg.Register(containerbackend.NewDocker())  // 容器隔离档（network=none）
 //	_ = reg.Register(containerbackend.NewK8sJob())  // 集群内可用时：容器隔离档（NetworkPolicy）
+//	_ = reg.Register(containerbackend.NewOpenSandbox()) // 沙箱服务档（容器/虚机，宿主签字）
 //	_ = reg.Register(backend.NewInline())           // 进程内兜底档
 //	b, err := reg.Resolve(backend.Spec{
 //	    MinIsolation: backend.IsolationContainer,
-//	    Egress:       sandbox.EgressDenied,   // 两份实现分别以 network=none / NetworkPolicy 兑现
+//	    Egress:       sandbox.EgressDenied,   // 三份实现分别以 network=none / NetworkPolicy / deny-all 策略兑现
 //	    Budget:       sandbox.Budget{MaxMemory: 256 << 20},
 //	})
 //	res, err := b.Exec(ctx, backend.Job{Image: "registry.example/app@sha256:…", ...})

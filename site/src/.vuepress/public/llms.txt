@@ -41,7 +41,7 @@
 
 ## 事实快照
 - 模块: `github.com/yi-nology/goagent-runtime` · Go `1.27.4` · MIT
-- 能力包 17 个（生产代码 15116 行 / 76 个文件）
+- 能力包 17 个（生产代码 16016 行 / 80 个文件）
 - kernel 地板版本: `v0.80.0`；判据全部来自 kernel 契约面
 - 第一方依赖 7 个（直接）/ 15 个（间接）
 - 模板: `NewEmbedded`（内存）/ `NewStandalone`（SQLite 单文件）/ `cluster`（PG + worker 池，多副本）
@@ -55,7 +55,7 @@
 - `bridge/llmchat` — 家族钦定适配器：`oagentkit/llm`（eino 栈）→ `chat.Model`（**嵌套模块**——LLM …
 - `chat` — 供应商中立的模型窄接口与消息类型
 - `cluster` — 多副本模板装配（PG + worker 池：认领/租约/接管代次、跨副本事件面）
-- `containerbackend` — 容器执行后端参考实现（Docker / K8s Job）——**宿主抄它，不 import 它**
+- `containerbackend` — 容器执行后端参考实现（Docker / K8s Job / OpenSandbox）——**宿主抄它，不 import …
 - `observe` — eventbus → 宿主回调（薄转发，不 Interpret 语义）
 - `pgstore` — PostgreSQL 参考实现：11 面统一门面 + SIGKILL 故障恢复 e2e（自 kernel 迁入）
 - `pipeline` — 工具注册与副作用施加（幂等键/资源/重试安全性映射）

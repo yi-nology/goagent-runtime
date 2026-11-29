@@ -45,7 +45,7 @@ packages:
   - pkg: containerbackend
     level: Experimental
     since: v0.9.0
-    reason: 参考实现（docker/k8s 执行引擎）——随契约与真实引擎形态演进（v0.9.0 定级基线）
+    reason: 参考实现（docker/k8s/opensandbox 执行引擎）——随契约与真实引擎形态演进（v0.9.0 定级基线）
   - pkg: examples/embedded-demo
     level: Experimental
     since: v0.9.0

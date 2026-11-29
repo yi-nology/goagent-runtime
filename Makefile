@@ -122,3 +122,31 @@ k8s-e2e:
 	CGO_ENABLED=0 go test ./containerbackend/ -run '^TestK8sRealCluster' -v -count=1 -timeout 20m || status=1; \
 	if [ $$status -ne 0 ]; then echo "K8s 出站禁网真集群验收未通过（见上方输出）"; exit 1; fi; \
 	echo "K8s 出站禁网真集群验收 ✓（阳性对照连上 / 禁网作业连不上 / 叠加语义拒绝创建）"
+
+# ── OpenSandbox 真服务验收（第三份参考实现的线上契约判据）────────────────
+#
+# 数据面/字节面形态（执行流 NDJSON 帧、端点应答、argv 形态、策略读回）没有
+# 替身可证——httptest 假服务只能证自家映射自洽，证不了「真服务发的字节长这样」。
+# 实测抓过两处 spec 与实现的差异（NDJSON 帧、端点可无 scheme/headers），
+# 故这条入口是判据不是演示。
+#
+# 登记面（owner 指向本仓）见 kernel 的 docs/acceptance-paths.yaml（issue #483
+# 同一条纪律）；证据文件 OPEN-SANDBOX-WIRE-20261129.md 随登记面留在内核仓。
+#
+# 前置：一台真 OpenSandbox 服务端（Docker runtime；uvx opensandbox-server
+# --config ...，execd_image 需 release-1.2.x+——v1.1.0 拒 argv 形态）。缺任一
+# 样**明确报错退出**，不静默跳过。
+#
+# 复跑（服务端已在跑时）：
+#   GAK_OSB_E2E_ENDPOINT=http://127.0.0.1:8080 GAK_OSB_E2E_API_KEY=<key> make osb-e2e
+osb-e2e:
+	@command -v go >/dev/null 2>&1 || { echo "go 未安装"; exit 1; }
+	@test -n "$$GAK_OSB_E2E_ENDPOINT" || { \
+	  echo "缺 GAK_OSB_E2E_ENDPOINT：OpenSandbox 服务端地址（如 http://127.0.0.1:8080）。"; \
+	  echo "起服务：uvx opensandbox-server init-config /tmp/osb.toml --example docker && uvx opensandbox-server --config /tmp/osb.toml"; exit 1; }
+	@test -n "$$GAK_OSB_E2E_API_KEY" || { echo "缺 GAK_OSB_E2E_API_KEY（服务端 [server].api_key）"; exit 1; }
+	@echo "▸ 跑 OpenSandbox 真服务验收（金线 / 非零退出 / 禁网下发读回）"
+	GAK_OSB_E2E_ENDPOINT=$$GAK_OSB_E2E_ENDPOINT GAK_OSB_E2E_API_KEY=$$GAK_OSB_E2E_API_KEY \
+		go test ./containerbackend/ -run '^TestOpenSandboxRealServer' -v -count=1 -timeout 20m || { \
+	  echo "OpenSandbox 真服务验收未通过（见上方输出）"; exit 1; }
+	@echo "OpenSandbox 真服务验收 ✓（线上契约三面对齐）"

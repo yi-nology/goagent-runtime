@@ -140,6 +140,20 @@ res, err := session.Run(ctx, "帮我查一下 A 仓库存")
 - cluster 模板的判据同样来自 kernel（`taskboard` 抢占/租约/接管代次、`sideeffect` 幂等闸、`roundguard` 预算、`eventbus` 事件面）——本仓只做接线，证据在真 PG 集成用例里；
 - `roundguard` 自 v0.77.0 起上抛 `github.com/oagentkit/agent/roundguard`（归属评测 2026-11-26：单 agent 循环判据，与编排无关）。
 
+## 执行后端（containerbackend 参考实现）
+
+工具命令跑在哪：`containerbackend` 是任务式执行后端（按镜像 + 参数跑作业）的**参考实现**，三份都逐字实现 kernel 的 `backend.Backend` 契约、零第三方依赖（stdlib `net/http`）——Docker（`docker.go`）、Kubernetes Job（`k8sjob.go`）、OpenSandbox（`opensandbox.go`，沙箱服务形态）。分工照旧：**宿主抄它，不 import 它**（[ADR-0006](docs/adr/ADR-0006-容器后端是参考实现.md)）；生命周期 Experimental，随契约与真实引擎形态演进，不承诺兼容。
+
+```go
+var reg backend.Registry
+_ = reg.Register(containerbackend.NewDocker())      // 容器隔离档（network=none）
+_ = reg.Register(containerbackend.NewK8sJob())      // 集群内容器隔离档（NetworkPolicy）
+_ = reg.Register(containerbackend.NewOpenSandbox()) // 沙箱服务档（容器/虚机档，宿主按部署形态签字）
+b, err := reg.Resolve(backend.Spec{MinIsolation: backend.IsolationContainer, ...})
+```
+
+升级边界：照抄改造比锁版本稳（Experimental 不在兼容承诺内）。两条实现侧前提——K8s Job 的禁网档要 CNI 实现 NetworkPolicy（声明面门禁 + 出站探测，`k8sjobegress.go`）；OpenSandbox 的 argv 形态要 execd `release-1.2.x+`（v1.1.0 把 command 标 required 会 400，部署侧改 `execd_image` 即可）。真服务验收（线上契约的字节形态没有替身可证）：`make osb-e2e`，登记面见 kernel 的 `docs/acceptance-paths.yaml`。
+
 ## 执行模型（Loop 与 Pipeline 分立）
 
 两种执行模型**分立**，边界判据是**谁决定下一步**：Loop 的下一步由模型定（自主决策），Pipeline（若立项）的下一步由依赖图定（确定性流程）——不压成一个执行模型。共享的是 Run / Step / Checkpoint / Event / Cancellation 语义与读面，不是控制流抽象；判据仍全部来自 kernel。家族组合规则：定步流程力学组合 `oekit/workflow`、Multi-Agent 拓扑守卫组合 `oagentkit/agent/dispatch`，本仓不自造流程引擎与拓扑守卫；工具副作用换执行模型不换闸。Pipeline 执行器条件立项（有消费方才建）。推导与拒收面见 [ADR-0010](docs/adr/ADR-0010-执行接口两模型分立共享语义不成模型.md)。

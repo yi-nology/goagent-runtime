@@ -10,9 +10,9 @@ import (
 
 	kerrors "github.com/oekit/pkg/errors"
 
+	"github.com/oagentkit/agent/roundguard"
 	"github.com/yi-nology/goagent-kernel/checkpoint"
 	"github.com/yi-nology/goagent-kernel/contract"
-	"github.com/oagentkit/agent/roundguard"
 
 	"github.com/yi-nology/goagent-runtime/agentloop"
 	"github.com/yi-nology/goagent-runtime/chat"

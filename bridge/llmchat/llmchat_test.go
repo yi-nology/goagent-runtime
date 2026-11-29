@@ -8,8 +8,8 @@ import (
 
 	"github.com/cloudwego/eino/components/model"
 	"github.com/cloudwego/eino/schema"
-	"github.com/yi-nology/goagent-runtime/chat"
 	"github.com/oagentkit/llm"
+	"github.com/yi-nology/goagent-runtime/chat"
 )
 
 // 编译期断言：fakeGen 满足家族模型面接口（New 的入参类型）。

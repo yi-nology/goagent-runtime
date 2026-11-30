@@ -20,15 +20,13 @@ package llmchat
 
 import (
 	"context"
-	"encoding/json"
 	"errors"
-	"fmt"
 	"io"
 
 	"github.com/cloudwego/eino/components/model"
 	"github.com/cloudwego/eino/schema"
-	ejsonschema "github.com/eino-contrib/jsonschema"
 	"github.com/oagentkit/llm"
+	"github.com/yi-nology/goagent-runtime/bridge/einochat/convert"
 	"github.com/yi-nology/goagent-runtime/chat"
 )
 
@@ -68,11 +66,11 @@ func New(g llm.Generator, opts ...Option) (*Model, error) {
 // Chat 实现 chat.Model：带工具走裸模型路径（WithTools）；不带工具且要流式
 // 走 Stream 搬运；否则走 Generator.Generate（保留 llm 的 stage 分账面）。
 func (m *Model) Chat(ctx context.Context, req chat.ChatRequest) (chat.ChatResponse, error) {
-	msgs, err := toEinoMessages(req.Messages)
+	msgs, err := convert.ToEinoMessages(req.Messages)
 	if err != nil {
 		return chat.ChatResponse{}, err
 	}
-	toolInfos, err := toEinoTools(req.Tools)
+	toolInfos, err := convert.ToEinoTools(req.Tools)
 	if err != nil {
 		return chat.ChatResponse{}, err
 	}
@@ -93,7 +91,7 @@ func (m *Model) Chat(ctx context.Context, req chat.ChatRequest) (chat.ChatRespon
 	if err != nil {
 		return chat.ChatResponse{}, err
 	}
-	return fromEinoMessage(resp), nil
+	return convert.FromEinoMessage(resp), nil
 }
 
 // chatStream 流式搬运：text/reasoning 逐片转发给 OnDelta，工具调用片段带
@@ -161,73 +159,7 @@ func (m *Model) chatStream(ctx context.Context, msgs []*schema.Message, onDelta 
 	return out, nil
 }
 
-// toEinoMessages chat.Message → eino schema.Message。
-// role 词表按 chat 包常量逐值映射；未知 role 显式报错（不猜 = 不静默降级）。
-func toEinoMessages(msgs []chat.Message) ([]*schema.Message, error) {
-	out := make([]*schema.Message, 0, len(msgs))
-	for _, m := range msgs {
-		switch m.Role {
-		case chat.RoleSystem:
-			out = append(out, schema.SystemMessage(m.Content))
-		case chat.RoleUser:
-			out = append(out, schema.UserMessage(m.Content))
-		case chat.RoleAssistant:
-			out = append(out, schema.AssistantMessage(m.Content, toEinoToolCalls(m.ToolCalls)))
-		case chat.RoleTool:
-			out = append(out, schema.ToolMessage(m.Content, m.ToolCallID))
-		default:
-			return nil, fmt.Errorf("llmchat: 未知 role %q（chat 词表外，拒绝猜测）", m.Role)
-		}
-	}
-	return out, nil
-}
-
-func toEinoToolCalls(tcs []chat.ToolCall) []schema.ToolCall {
-	if len(tcs) == 0 {
-		return nil
-	}
-	out := make([]schema.ToolCall, 0, len(tcs))
-	for _, tc := range tcs {
-		out = append(out, schema.ToolCall{
-			ID:       tc.ID,
-			Function: schema.FunctionCall{Name: tc.Name, Arguments: tc.Arguments},
-		})
-	}
-	return out
-}
-
-func fromEinoMessage(m *schema.Message) chat.ChatResponse {
-	resp := chat.ChatResponse{Content: m.Content}
-	if len(m.ToolCalls) > 0 {
-		resp.ToolCalls = make([]chat.ToolCall, 0, len(m.ToolCalls))
-		for _, tc := range m.ToolCalls {
-			resp.ToolCalls = append(resp.ToolCalls, chat.ToolCall{
-				ID:        tc.ID,
-				Name:      tc.Function.Name,
-				Arguments: tc.Function.Arguments,
-			})
-		}
-	}
-	return resp
-}
-
-// toEinoTools chat.ToolSpec → eino ToolInfo。Parameters 是 JSON Schema 文本：
-// 解析为 openapi3.Schema（空串 = 不声明参数模式）。
-func toEinoTools(specs []chat.ToolSpec) ([]*schema.ToolInfo, error) {
-	if len(specs) == 0 {
-		return nil, nil
-	}
-	out := make([]*schema.ToolInfo, 0, len(specs))
-	for _, s := range specs {
-		info := &schema.ToolInfo{Name: s.Name, Desc: s.Description}
-		if s.Parameters != "" {
-			var sch ejsonschema.Schema
-			if err := json.Unmarshal([]byte(s.Parameters), &sch); err != nil {
-				return nil, fmt.Errorf("llmchat: 工具 %q 的 Parameters 不是合法 JSON Schema: %w", s.Name, err)
-			}
-			info.ParamsOneOf = schema.NewParamsOneOfByJSONSchema(&sch)
-		}
-		out = append(out, info)
-	}
-	return out, nil
-}
+// eino↔chat 的形状映射已提炼到共享包 bridge/einochat/convert（#60）：
+// 转换函数是纯形状映射（不含模型调用编排）⇒ llmchat 与宿主适配器共用同一份底座
+// ⇒ 两份实现不会再各改各的（漂移面收敛为一份）。
+// 编排面（模型调用 / per-call Option / 降级语义）仍留在本包。

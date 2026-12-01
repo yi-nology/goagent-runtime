@@ -11,7 +11,7 @@ title: 机器事实（包 × 依赖 × 能力）
 要改事实请改源头文件——**手抄一遍就等于多一份会静默失真的真相**。
 :::
 
-## 包清单（17 个包）
+## 包清单（18 个包）
 
 依赖列只列仓外 import；「无」表示只用标准库与本仓包。
 生产行数 = 非测试 .go 文件的非空行数（含注释）。
@@ -21,14 +21,15 @@ title: 机器事实（包 × 依赖 × 能力）
 |---|---|---|---|---|---|
 | `adjudicate` | 1 | 235 | `github.com/oekit/pkg`、`github.com/yi-nology/goagent-kernel` | 副作用未知态的周期裁决（证据回查 → 三态判定 → 落裁决；#1） | README 包表 |
 | `agentiface` | 3 | 170 | `github.com/oagentkit/agent`、`github.com/yi-nology/goagent-kernel` | 三入口 → `oagentkit/agent/iface` 窄接口适配器（agentloop / contract 边界两形态；agent#174——接口本体在 Agent 层，只有装配层能同时看见三套语义） | README 包表 |
-| `agentloop` | 4 | 1378 | `github.com/oagentkit/agent`、`github.com/oekit/pkg`、`github.com/yi-nology/goagent-kernel` | 可恢复回合循环（预算守卫 + 检查点 + 事件） | README 包表 |
+| `agentloop` | 4 | 1391 | `github.com/oagentkit/agent`、`github.com/oekit/pkg`、`github.com/yi-nology/goagent-kernel` | 可恢复回合循环（预算守卫 + 检查点 + 事件） | README 包表 |
+| `bridge/einochat/convert` | 1 | 88 | `github.com/cloudwego/eino/schema`、`github.com/eino-contrib/jsonschema` | 提供 eino↔chat 的**纯形状映射**（消息 / 工具规格 / 工具调用）。 | 包文档注释 |
 | `bridge/einotool` | 1 | 76 | `github.com/cloudwego/eino/components/tool` | 家族钦定适配器：eino `tool.InvokableTool` → `pipeline.Tool`（副作用闸字段不猜，宿主按业务补） | README 包表 |
-| `bridge/llmchat` | 1 | 218 | `github.com/cloudwego/eino/components/model`、`github.com/cloudwego/eino/schema`、`github.com/eino-contrib/jsonschema`、`github.com/oagentkit/llm` | 家族钦定适配器：`oagentkit/llm`（eino 栈）→ `chat.Model`（**嵌套模块**——LLM SDK 边只在 bridge 内，主 module 零 LLM SDK import 的声明面不变） | README 包表 |
+| `bridge/llmchat` | 1 | 153 | `github.com/cloudwego/eino/components/model`、`github.com/cloudwego/eino/schema`、`github.com/oagentkit/llm` | 家族钦定适配器：`oagentkit/llm`（eino 栈）→ `chat.Model`（**嵌套模块**——LLM SDK 边只在 bridge 内，主 module 零 LLM SDK import 的声明面不变） | README 包表 |
 | `chat` | 2 | 225 | 无 | 供应商中立的模型窄接口与消息类型 | README 包表 |
-| `cluster` | 2 | 705 | `github.com/jackc/pgx/v5`、`github.com/oagentkit/agent`、`github.com/oekit/concurrency`、`github.com/oekit/pkg`、`github.com/yi-nology/goagent-kernel` | 多副本模板装配（PG + worker 池：认领/租约/接管代次、跨副本事件面） | README 包表 |
+| `cluster` | 2 | 733 | `github.com/jackc/pgx/v5`、`github.com/oagentkit/agent`、`github.com/oekit/concurrency`、`github.com/oekit/pkg`、`github.com/yi-nology/goagent-kernel` | 多副本模板装配（PG + worker 池：认领/租约/接管代次、跨副本事件面） | README 包表 |
 | `containerbackend` | 14 | 3051 | `github.com/oagentkit/guardx`、`github.com/oekit/concurrency`、`github.com/oekit/pkg`、`github.com/yi-nology/goagent-kernel` | 容器执行后端参考实现（Docker / K8s Job / OpenSandbox）——**宿主抄它，不 import 它** | README 包表 |
 | `observe` | 1 | 34 | `github.com/oekit/concurrency`、`github.com/yi-nology/goagent-kernel` | eventbus → 宿主回调（薄转发，不 Interpret 语义） | README 包表 |
-| `pgstore` | 21 | 3877 | `github.com/jackc/pgx/v5`、`github.com/oekit/pkg`、`github.com/yi-nology/goagent-kernel` | PostgreSQL 参考实现：11 面统一门面 + SIGKILL 故障恢复 e2e（自 kernel 迁入） | README 包表 |
+| `pgstore` | 21 | 3887 | `github.com/jackc/pgx/v5`、`github.com/oekit/pkg`、`github.com/yi-nology/goagent-kernel` | PostgreSQL 参考实现：11 面统一门面 + SIGKILL 故障恢复 e2e（自 kernel 迁入） | README 包表 |
 | `pipeline` | 1 | 257 | `github.com/oekit/pkg`、`github.com/yi-nology/goagent-kernel` | 工具注册与副作用施加（幂等键/资源/重试安全性映射） | README 包表 |
 | `preset` | 1 | 183 | `github.com/oagentkit/agent` | 五形态标准装配（ADR-004 (a) 路径：Simple/ReAct/Workflow 步骤/MultiAgent/Longrunning——真装配非转发，与 `examples/` 五形态样例互为锚） | README 包表 |
 | `runtime` | 2 | 471 | `github.com/oagentkit/agent`、`github.com/oekit/pkg`、`github.com/yi-nology/goagent-kernel` | 模板装配（embedded / standalone） | README 包表 |
@@ -46,6 +47,7 @@ title: 机器事实（包 × 依赖 × 能力）
 | `adjudicate` | ✓ | ✓ |
 | `agentiface` | ✓ | ✓ |
 | `agentloop` | ✓ | ✓ |
+| `bridge/einochat/convert` | ✗ | ✓ |
 | `bridge/einotool` | ✓ | ✓ |
 | `bridge/llmchat` | ✓ | ✓ |
 | `chat` | ✓ | ✓ |
@@ -61,7 +63,7 @@ title: 机器事实（包 × 依赖 × 能力）
 | `storage/sqlitestore` | ✓ | ✓ |
 | `trace` | ✓ | ✓ |
 
-两处清单**完全一致**（17/17）。
+**当前有 1 处对不上**：磁盘有而 README 表没有 → `bridge/einochat/convert`；改完源头文件重跑生成器，本段会自动收口。
 
 ## 依赖（go.mod）
 

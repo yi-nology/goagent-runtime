@@ -2,6 +2,142 @@
 
 > 本文件由 `matrix-tools/scripts/gen_changelogs.py` 从 git 历史生成，按 tag 切段、取每段内的 conventional commit 渲染。
 
+## [v0.10.0] — 2026-11-29
+
+### 新增(cluster)：三缝接线——DeltaSink 增量宿主通道 / worker 账本 / 任务身份面(#61 #62 #63)
+
+- agentloop Config.DeltaSink:流式增量单出口交宿主(零值走既有 Bus/丢弃
+  逻辑)——cluster worker 此前因 Joint+无 Bus 整体丢增量,跨副本传输归
+  宿主选(PG 流表/NATS/…),runtime 不绑定(#61)
+- cluster worker loop 接 Journal(c.store.Journal(),与 Joint 同源 pgstore):
+  崩溃窗口按账本同 callID 续跑、幂等键不漂移,与单机同一安全语义;
+  不给「忘了传就静默降级」的口子(#62)
+- TaskIdentity→Task.Tenant→GateIdentity:宿主身份随任务跨副本,执行前
+  注入 ctx,闸与工具读到与单机同源的身份面;pgstore board 持久化 tenant
+  列(DDL + 幂等 ALTER 迁移 + 行转换单点 boardCols),内核 (Tenant,ID)
+  开放键语义不变(#63)
+- 接线验收:pg_cluster_wiring_test 一用例钉三缝(DeltaSink 收片/闸读到
+  Tenant/账本 result_recorded),真 PostgreSQL、无 DSN 显式 skip
+
+### 新增(containerbackend)：OpenSandbox 沙箱服务参考实现——第三份任务式执行后端
+
+同一 ADR-0006 决策入列：lifecycle+execd+逐沙箱出站策略，stdlib net/http
+不引官方 SDK；拆分同 dockerwire（语义/传输/禁网/执行四面）；单位转换
+（TTL 秒/命令毫秒/预算 Duration）只在语义面做。隔离档位随部署形态自报、
+执行幂等只到沙箱级——两条边界如实声明。注册面（README/api-lifecycle/
+packages/llms/ADR-0006）三实现同步。
+
+### 新增(runtime)：账本与裁决缝上提装配层——Config.Journal + SessionOptions.Reconcile（W4 续）
+
+- Config.Journal：Runtime 级账本（kernel invocation.Store），所有会话获得
+  「崩溃后按账本续跑」能力；buildLoop 透传到 agentloop
+- SessionOptions.Reconcile：会话级账目裁决钩子覆盖（nil=不裁决）——裁决
+  语义依赖工具集（纯只读可自动放行重做；变更类不猜），宿主按步骤工具集决定装不装
+- 接缝用例两枚：Journal 透传（账目 planned→applied→result_recorded）+
+  Reconcile 覆盖（uncertain 账目裁决回放，不重执行工具）
+- 判据不另写：恢复/裁决/转移合法性全归 agentloop 与 kernel 既有用例
+
+### 新增(preset)：五形态标准装配 + 样例互为锚 + api-lifecycle 全仓接入（#55）
+
+ADR-004 (a) 路径落地：真装配非转发——把 NewEmbedded+NewSession+Run+Close
+收成一次调用，并给每个形态自己的默认口径（转发不带口径，装配带）。
+- preset 包（起步 Experimental，ADR-002 判据）：
+  · Simple   一次性执行（simple/workflow 形态锚——workflow 的定步骨架
+    仍是宿主代码，真执行器归 runtime#39，刻意不做）
+  · ReAct    零值 Budget 补 DefaultReActMaxRounds=16（宿主显式上限尊重）
+  · Longrunning 同 store 同 sessionID 即恢复；三元返回（状态必须在
+    Close 前取——Session.Status 走 ensureOpen，中断时状态正是要看的）
+  · MultiAgent 专家会话装配+贡献闭包+Convene；内容谓词经 Filter 注入
+    （「无补充」是宿主词表，preset 不解释语义）
+- 五形态样例重构为直接调用 preset（互为锚：preset 改坏 ⇒ 样例红），
+  本地 go run 五形态全通（脚本化模型零外网）
+- CI 新增「五形态样例执行」步（ADR-004 §四 conformance 第一件）
+- preset 单测：零值 Budget 收口 + 显式上限尊重（loopModel 永不收口，
+  没补上限则挂到超时——收口即证明）
+- api-lifecycle.yaml 全仓接入（26 生产包，verify_api_lifecycle 红0黄0）：
+  19 包补  标记；since=首个含该包的 repo tag
+  （v0.9.0×20 / v0.10.0×6——agentiface、preset 与五形态样例未发布）
+- README 包表 +preset 行；站点18 生成产物重生成（packages/gates/llms）；
+  链接门禁35页通过；CHANGELOG 对账 ✅；全量 go test 绿
+
+### 新增(agentiface)：三入口窄接口适配器（agentloop + contract）——agent#174
+
+* feat(agentiface): 三入口窄接口适配器——agentloop + contract 边界（agent#174）
+接口本体在 oagentkit/agent/iface（Agent 层自我描述，agent 仓 ADR-001）；
+本仓是 tier 5 装配层、三套语义唯一能同时看见的地方，出两个适配器：
+- agentiface.Agentloop：会话制入口映射（SessionID 必填 / Status 是 contract
+  词表值原样透传 / 错误路径过程态收口到终态——实测模型失败时 res.Status=running，
+  不能把过程态当结论交付）；OnEvent 显式拒绝（事件面=kernel eventbus，
+  ADR-0010 拒收平行事件面）
+- agentiface.Contract：宿主 RunContext 读面 + Exec 注入；执行体未收口时
+  按 ctx 错分类补终态（宿主状态机裁决不覆盖）；实测勘误——contract 没有
+  Run/Step，是边界接口+状态词表（ADR-001 §一）
+- TestContractStatusLiteralsAlignWithAgentAdapter：跨仓词表对齐链的
+  runtime 半边（agent 侧字面量 ⇄ contract 常量，两侧任改即双红）
+- go.mod：agent v0.16.0 → v0.17.0（基座先行——iface 随 v0.17.0 发布）
+- README 包表登记；api-lifecycle：本仓在 ADR-002 §三 第二批（清单随批次接入）
+go build/vet/test ./... 全绿（16 包）。
+Refs oagentkit/agent#174
+* docs(site): 重生成 reference 页与 llms.txt——收 agentiface 包（gen:reference --check 同步）
+Refs oagentkit/agent#174
+
+### 新增(examples)：五种标准入口样例矩阵 + 站点导航页（#46）
+
+按开发形态（非部署形态）组织的五个最小可跑样例，每形态 go run 即通、
+README ≤10 行 + tier/依赖标注：
+- simple：模型+工具最小闭环（Run）
+- react：自主多 Turn 循环（Run/Turn/ToolCall）
+- workflow：固定 Step 样例级拼装，语言步骤嵌 Run——定步执行器正主
+  = #39 条件立项（ADR-0010），样例不抢跑（缺口结论成文）
+- multiagent：blackboard.Convene 多专家轮转 + dispatch.Guard Handoff
+  白名单；两位专家两会话（W4 会话级 System/Tools 覆盖互不泄漏）。
+  ⚠️ 装配选择：agent/router 是 LLM 意图分类原语（eino 耦合），装配即把
+  eino 拖进主模块（破零 LLM SDK 声明面）——改装配 eino-free 的
+  blackboard+dispatch，边界结论进样例注释与站点页
+- longrunning：Interrupt 注入中断（Status 读出 failed）→ 同 ID Resume
+  （副作用不重放，Status 转 succeeded）——W5 观测面顺带展示
+站点：guide/entries.md 五形态导航页（跑一遍/tier 组合成本表/两条边界
+结论/七词词汇侧重）+ config.ts 入门栏注册；对接 matrix-tools#258 场景表
+互链与 agent#175 七词词汇基准。
+验证：五形态 CGO_ENABLED=0 go run 全通；go test ./... 全绿；
+check-links 35 页过；check-dep-edges 过；gen:reference 无漂移。
+#46
+
+### 修复(containerbackend)：OpenSandbox 真服务验收修线上契约差异——NDJSON 帧 + 端点归一化
+
+真服务（opensandbox-server + execd release-1.2.1）验收抓出与 spec 的字节面
+差异，按官方 SDK 口径对齐：①执行流实际是 NDJSON（裸 JSON 行 + 空行分隔），
+不是 data: 帧——解析器两帧都认、流尾事件收口（opensandboxexec.go）；②端点
+应答可无 scheme 与 headers，按 lifecycle scheme 补齐（opensandboxwire.go）。
+另钉住 execd 版本边界：argv 形态需 release-1.2.x+（v1.1.0 把 command 标
+required 会 400），不回退 shell 形态——注入面不请回来，宁可响亮失败。
+新增真服务验收用例（opensandbox_real_test.go，GAK_OSB_E2E_* 门控、缺省显式
+skip）：金线/非零退出/禁网下发读回三面；假服务夹具同步改真帧形态。
+
+- 文档(readme)：执行后端一节落地——三份参考实现接线/升级边界 + osb-e2e 真服务验收入口
+
+包注释一直指着「README 的执行后端一节」而该节不存在（悬空指针）——补齐：
+三份参考实现（Docker/K8s Job/OpenSandbox）的接线示例、Experimental 升级
+边界（照抄改造比锁版本稳）、两条实现侧前提（K8s 禁网档要 CNI 实现
+NetworkPolicy；OpenSandbox argv 形态要 execd release-1.2.x+）。Makefile 新增
+osb-e2e 真服务验收入口（前置缺失明确报错，不静默跳过），登记面指向 kernel
+的 docs/acceptance-paths.yaml；站点包导览表同步三实现口径。
+
+- 文档(site)：生成页随 Config.Journal 提交重生成——packages/llms 事实面追平
+
+368e329（账本与裁决缝上提装配层）落地后生成页同步校验红：llms.txt 与
+reference/packages.md 的仓库事实面落后。npm run gen:reference 重生成，
+--check 复核绿。
+
+- 文档(site)：生成页随 v0.9.0 重生成——releases 补 v0.9.0 段、llms 版本面追平
+
+npm run gen:reference 按仓库事实重算：预写段落 main 后 releases/llms
+的事实面变了（v0.9.0 tag 已打），预写时生成的产物已过期——CI 生成页
+同步校验的执行体（#43 同款后续）。
+
+
+- 格式：gofmt 清理存量(loop_test / llmchat_test / pgstore.journal)
+
 ## [v0.9.0] — 2026-11-28
 
 ### 新增(trace)：统一 Trace 可观测——run_id 贯通 + Session/Run/Turn 读模型 + 运营八问（#42 W5）

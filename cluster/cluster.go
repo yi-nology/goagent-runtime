@@ -50,7 +50,33 @@
 // agentloop.Loop 的快照序号是**进程内单调游标**，同一 Loop 的 Run 不得并发
 // 调用——本包的 worker 池**每个 worker 独占一个 Loop 实例**，互不共用；
 // 同一会话也不会被两个 worker 同时执行（认领 + 租约保证）。
-// 生命周期: Experimental（v0.9.0 定级基线；ADR-004 波次接入 api-lifecycle 清单）
+//
+// # 远程执行机（跨网段接待缝，issue #67，Experimental v0.11.0 起）
+//
+// 上面各节描述的执行能力都在**副本进程内**（worker 池 = 副本 goroutine）。
+// 执行机与控制面**跨网段**（执行机不可被控制面寻址、只能出站建连/主动拉取）
+// 时，唯一通用形态是执行机主动拉取。RemoteExecutor 给出这条接待缝：
+//
+//   - 机器面：注册/心跳（TTL 判离线——到期时刻与在线判定都由**数据库时钟**
+//     铸造，与 pgstore 各租约面同一纪律）+ 负载/并发上限自报（如实声明：
+//     执行槽按声明的上限起，心跳里报的负载是数出来的在途数）；
+//   - 拉取式派发：执行机凭身份（RemoteConfig.ID 即 taskboard.AgentID）向
+//     DB 认领任务——认领/续期/归还/收场走 taskboard Board 四原语，与进程内
+//     worker 跑**同一段**执行纪律（claimReadyTask / runClaimedTask 只此
+//     一份），不另造第二套；
+//   - 边界：机器归属/分组/配额等业务语义不进框架——Labels 是中性标签位
+//     （开放键，框架只搬运不解释），宿主凭它自行表达与消费。
+//
+// 结果回传与进程内 worker 同一面（PG 事件面）：控制面照旧用 Cluster 的
+// Wait / WaitSince 取回——执行在副本内还是跨网段执行机上，等待方无感。
+//
+// 网络面（控制面↔执行机的长连接、增量推送）是**可选增量，本期不做**：
+// 拉取式已是完整可用形态；扩展位在心跳/认领节拍上——长连接通道可在不改
+// 认领判据（Board 四原语 + 租约）的前提下叠加，登记面（pgref_machine）
+// 不动。
+//
+// 生命周期: Experimental（v0.9.0 定级基线；ADR-004 波次接入 api-lifecycle 清单；
+// 远程执行机接待缝 v0.11.0 起，issue #67）
 package cluster
 
 import (
@@ -158,6 +184,8 @@ type Cluster struct {
 	events  *pgstore.EventStore
 	bus     *eventbus.Bus
 	agentID taskboard.AgentID
+	// env 执行路径的共享依赖面（与 RemoteExecutor 同一份，见 execEnv）。
+	env *execEnv
 
 	workers []*executor
 	stop    func()
@@ -217,14 +245,21 @@ func New(ctx context.Context, cfg Config, dsn string) (*Cluster, error) {
 		return nil, errors.Wrap(err, "cluster: 建参考表失败", "schema", cfg.Schema)
 	}
 	store := pgstore.NewStore(pool)
+	board := store.Board()
 	c := &Cluster{
-		cfg:       cfg,
-		pool:      pool,
-		store:     store,
-		board:     store.Board(),
-		events:    store.Events(),
-		bus:       eventbus.New(),
-		agentID:   taskboard.AgentID("cluster-" + randomID()),
+		cfg:     cfg,
+		pool:    pool,
+		store:   store,
+		board:   board,
+		events:  store.Events(),
+		bus:     eventbus.New(),
+		agentID: taskboard.AgentID("cluster-" + randomID()),
+		env: &execEnv{
+			store:        store,
+			board:        board,
+			leaseTTL:     cfg.LeaseTTL,
+			gateIdentity: cfg.GateIdentity,
+		},
 		baselines: map[string]uint64{},
 		drainCh:   make(chan struct{}),
 	}

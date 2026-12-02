@@ -13,6 +13,8 @@
 //   - pgref_tail_cursor     尾随游标持久化（eventbus.CursorStore，#264 重启续读）
 //   - pgref_run             运行状态（控制面 Store 的落点，#278；任务成员由
 //     pgref_board_task.run_id 单源表达，不另存一份可写任务状态）
+//   - pgref_machine         远程执行机登记面（注册/心跳 TTL 判离线 + 负载/
+//     并发上限自报 + 中性标签位，issue #67）
 //   - pgref_control_version 控制面版本锚（单行全局修订号，#278）
 //   - pgref_control_effect  控制面效果裁决账（#278；权威接线优先用副作用闸）
 package pgstore
@@ -155,6 +157,20 @@ CREATE TABLE IF NOT EXISTS pgref_run (
     id     TEXT PRIMARY KEY,
     status TEXT   NOT NULL DEFAULT '',
     gen    BIGINT NOT NULL DEFAULT 0
+);
+
+-- 远程执行机登记面（issue #67）：注册/心跳（TTL 判离线）+ 负载/并发上限
+-- 自报 + 中性标签位。租约纪律与各租约面同款：until 由**存储自己的时钟**
+-- 铸造（now + ttl，时钟可注入），在线判定也用同一时钟——执行机的本地时钟
+-- 与存储的时钟可能对不上，跨网段时更不能假设一致。labels 是开放键
+-- （归属/分组/配额等业务语义不进框架，框架只搬运不解释）。
+CREATE TABLE IF NOT EXISTS pgref_machine (
+    id       TEXT PRIMARY KEY,
+    labels   JSONB       NOT NULL DEFAULT '{}'::jsonb,
+    max_conc INT         NOT NULL DEFAULT 0,
+    inflight INT         NOT NULL DEFAULT 0,
+    until    TIMESTAMPTZ NOT NULL,
+    seq      BIGINT      NOT NULL DEFAULT 0
 );
 `
 

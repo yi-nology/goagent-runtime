@@ -125,6 +125,20 @@ func newFakeOSB(t *testing.T, f *fakeOSB, opts ...OpenSandboxOption) (*OpenSandb
 	return o, f
 }
 
+// snapshotCreates 创建请求的锁内快照（会话驻留面用例，opensandboxsession_test.go）。
+func (f *fakeOSB) snapshotCreates() []osbCreateBody {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return append([]osbCreateBody(nil), f.createBodies...)
+}
+
+// snapshotDeletes 销毁记录的锁内快照（会话驻留面用例）。
+func (f *fakeOSB) snapshotDeletes() []string {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return append([]string(nil), f.deleted...)
+}
+
 // sseOK 成功收流（NDJSON——execd 的实际帧形态：裸 JSON + 空行分隔；
 // Content-Type 是 text/event-stream 但字节面不是 data: 帧）。
 func sseOK(stdout, stderr string) string {

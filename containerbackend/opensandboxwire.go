@@ -156,7 +156,7 @@ func (o *OpenSandbox) buildCreateBody(j backend.Job, env map[string]string) osbC
 	body := osbCreateBody{
 		Image:      &osbImageSpec{URI: j.Image},
 		Timeout:    o.sandboxTTLFor(j.Budget.WallClock),
-		EntryPoint: osbKeepAliveEntrypoint,
+		EntryPoint: keepAliveEntrypoint,
 		Env:        env,
 		Metadata:   osbMetadata(j.ExecutionID),
 	}

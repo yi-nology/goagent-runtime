@@ -88,6 +88,22 @@ func WithK8sTTLSeconds(sec int32) K8sJobOption {
 	return func(k *K8sJob) { k.ttlSeconds = sec }
 }
 
+// WithK8sSessionTTLSeconds 装配会话驻留 Pod 的 TTL 秒（泄漏兜底，不是预算；
+// issue #66）。缺省 3600s，低于 60s 的装配值在 Create 时抬到下限
+// （sessionTTLFor 的钳形，沿用 OpenSandbox 沙箱 TTL 的形状）。兑现点是
+// Pod 的 activeDeadlineSeconds（服务端强制）：到点 kubelet 强杀 Pod，
+// 会话随之终结——与一步式的 ttlSecondsAfterFinished（完成后回收）不同轴。
+func WithK8sSessionTTLSeconds(sec int) K8sJobOption {
+	return func(k *K8sJob) { k.sessionTTL = sec }
+}
+
+// WithK8sSessionReadyWait 覆盖会话 Pod 的就绪等待上限（缺省 60s）：
+// Create 等到 Pod Running 才返回（exec 子资源只对 Running 的 Pod 有意义）；
+// 镜像拉取慢的集群把它放大。
+func WithK8sSessionReadyWait(d time.Duration) K8sJobOption {
+	return func(k *K8sJob) { k.sessionReadyWait = d }
+}
+
 // WithK8sNetworkPolicy 控制是否逐作业创建 Egress 拒绝策略（缺省 true）。
 //
 // 集群 CNI 不实现 NetworkPolicy 时必须显式关闭：关闭后 Egress() 如实降为

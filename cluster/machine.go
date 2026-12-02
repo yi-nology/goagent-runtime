@@ -250,6 +250,7 @@ func (e *RemoteExecutor) Start(ctx context.Context) error {
 		Labels:        e.cfg.Labels,
 		MaxConcurrent: e.cfg.MaxConcurrent,
 	}, e.cfg.HeartbeatTTL); err != nil {
+		e.started.Store(false) // 启动失败 = 未在运行：允许重试 Start
 		return errors.Wrap(err, "cluster: 执行机注册失败", "machine", e.cfg.ID)
 	}
 
@@ -272,6 +273,7 @@ func (e *RemoteExecutor) Start(ctx context.Context) error {
 		// 注册已落库而执行能力没起来 ⇒ 注销登记，不留「已注册但永不心跳」
 		// 的幽灵行（TTL 虽然兜底，但当场注销让运维面立即诚实）。
 		_ = e.deregister()
+		e.started.Store(false) // 启动失败 = 未在运行：允许重试 Start
 		return errors.Wrap(err, "cluster: 执行机装配工具管线失败")
 	}
 	spec := loopSpec{
@@ -287,6 +289,7 @@ func (e *RemoteExecutor) Start(ctx context.Context) error {
 		if err != nil {
 			cancel()
 			_ = e.deregister()
+			e.started.Store(false) // 启动失败 = 未在运行：允许重试 Start
 			return errors.Wrap(err, "cluster: 执行机装配回合循环失败")
 		}
 		slot := &executor{id: e.cfg.ID + "/s" + itoa(i), loop: loop}

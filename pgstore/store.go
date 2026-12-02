@@ -90,6 +90,9 @@ func NewStore(pool *pgxpool.Pool) *Store {
 // Board 任务面。
 func (s *Store) Board() *BoardStore { return NewBoardStore(s.pool) }
 
+// Machines 远程执行机登记面（issue #67：注册/心跳 TTL 判离线 + 负载自报）。
+func (s *Store) Machines() *MachineStore { return NewMachineStore(s.pool) }
+
 // Effects 副作用面。
 func (s *Store) Effects() *EffectStore { return NewEffectStore(s.pool) }
 

@@ -9,11 +9,13 @@ import (
 	"github.com/oekit/concurrency/async"
 	"github.com/oekit/pkg/errors"
 
+	"github.com/oagentkit/agent/roundguard"
 	"github.com/yi-nology/goagent-kernel/eventbus"
 	"github.com/yi-nology/goagent-kernel/taskboard"
 	kw "github.com/yi-nology/goagent-kernel/worker"
 
 	"github.com/yi-nology/goagent-runtime/agentloop"
+	"github.com/yi-nology/goagent-runtime/chat"
 	"github.com/yi-nology/goagent-runtime/observe"
 	"github.com/yi-nology/goagent-runtime/pgstore"
 	"github.com/yi-nology/goagent-runtime/pipeline"
@@ -23,6 +25,46 @@ import (
 type executor struct {
 	id   string
 	loop *agentloop.Loop
+}
+
+// execEnv 执行路径的共享依赖面：进程内 worker（Cluster）与跨网段执行机
+// （RemoteExecutor）跑**同一段**执行纪律——认领判据、租约会话、收场同事务。
+// 纪律只写一份：第二份必然漂移（与 kernel 判据单点的理由同源）。
+type execEnv struct {
+	store        *pgstore.Store
+	board        *pgstore.BoardStore
+	leaseTTL     time.Duration
+	gateIdentity func(ctx context.Context, t taskboard.Task) context.Context
+}
+
+// loopSpec 回合循环的装配载荷（宿主注入面；Cluster.Config 与 RemoteConfig
+// 同名同义的字段收进这里，装配点只写一份）。
+type loopSpec struct {
+	model        chat.Model
+	system       string
+	budget       roundguard.Budget
+	approvalGate agentloop.ApprovalGateFunc
+	deltaSink    func(ctx context.Context, sessionID string, payload map[string]any)
+}
+
+// newExecLoop 装配一个执行槽的回合循环（每槽一个 Loop：Loop 的快照序号是
+// 进程内单调游标，共用即串扰）。Joint=c.store ⇒ 事件随快照单事务落 PG
+// （issue #9：孤儿事件/终态事件丢失的崩溃窗口结构闭合）；账本与 Joint 同源
+// pgstore（#62）：崩溃窗口恢复按账本同 callID 续跑、幂等键不漂移。
+// Emitter 不设：pgEmitter 的落库职责由联合提交承担（观测侧从 PG 事件面
+// 统一转发，语义不变）。
+func newExecLoop(store *pgstore.Store, pipe *pipeline.Pipeline, s loopSpec) (*agentloop.Loop, error) {
+	return agentloop.New(agentloop.Config{
+		Model:        s.model,
+		Tools:        pipe,
+		Store:        store.Snapshots(),
+		Joint:        store,
+		Journal:      store.Journal(),
+		Budget:       s.budget,
+		System:       s.system,
+		ApprovalGate: s.approvalGate,
+		DeltaSink:    s.deltaSink, // #61：增量交宿主通道（跨副本传输归宿主）
+	})
 }
 
 // Start 启动 worker 池与事件转发器。
@@ -44,25 +86,16 @@ func (c *Cluster) Start(ctx context.Context) error {
 		cancel()
 		return errors.Wrap(err, "cluster: 装配工具管线失败")
 	}
+	spec := loopSpec{
+		model:        c.cfg.Model,
+		system:       c.cfg.System,
+		budget:       c.cfg.Budget,
+		approvalGate: c.cfg.ApprovalGate,
+		deltaSink:    c.cfg.DeltaSink,
+	}
 	for i := 0; i < c.cfg.Workers; i++ {
-		// 每 worker 一个 Loop：Loop 的快照序号是进程内单调游标，共用即串扰。
-		// Joint=c.store ⇒ 事件随快照单事务落 PG（issue #9：孤儿事件/终态事件
-		// 丢失的崩溃窗口结构闭合）。Emitter 不设：pgEmitter 的落库职责由联合
-		// 提交承担，本副本不广播——Observer 的事件流走 forwardEvents 从 PG
-		// 事件面统一转发（Joint 提交后事件已在 PG，转发语义不变）。
-		loop, err := agentloop.New(agentloop.Config{
-			Model: c.cfg.Model,
-			Tools: pipe,
-			Store: c.store.Snapshots(),
-			Joint: c.store,
-			// 账本与 Joint 同源 pgstore（#62）：崩溃窗口恢复按账本同 callID
-			// 续跑、幂等键不漂移——与单机形态同一安全语义，不给静默降级口。
-			Journal:      c.store.Journal(),
-			Budget:       c.cfg.Budget,
-			System:       c.cfg.System,
-			ApprovalGate: c.cfg.ApprovalGate,
-			DeltaSink:    c.cfg.DeltaSink, // #61：增量交宿主通道（跨副本传输归宿主）
-		})
+		// 每 worker 一个 Loop（装配判据见 newExecLoop 注释）。
+		loop, err := newExecLoop(c.store, pipe, spec)
 		if err != nil {
 			cancel()
 			return errors.Wrap(err, "cluster: 装配回合循环失败")
@@ -123,11 +156,16 @@ func (c *Cluster) runWorker(ctx context.Context, w *executor) {
 			return
 		default:
 		}
-		c.execute(ctx, w, task)
+		runClaimedTask(ctx, c.env, w.loop, task)
 	}
 }
 
-// claimNext 领下一个可执行的任务。
+// claimNext 领下一个可执行的任务（判据与单次 Claim 形态见 claimReadyTask）。
+func (c *Cluster) claimNext(ctx context.Context, w *executor) (taskboard.Task, bool) {
+	return claimReadyTask(ctx, c.board, taskboard.AgentID(w.id), c.env.leaseTTL)
+}
+
+// claimReadyTask 领下一个可执行的任务（进程内 worker 与远程执行机共用）。
 //
 // 认领用 kernel 的 taskboard 判据：Claim 原子（并发认领同一任务只有
 // 一个赢家）、令牌与接管代次由存储铸造。被别人抢走（ErrTaken）不是错误
@@ -137,8 +175,8 @@ func (c *Cluster) runWorker(ctx context.Context, w *executor) {
 // Claim 一次。列表量随任务数单调涨的 O(n) List 是另一层病灶（方案 C②：
 // pgstore 实现 taskboard.ReadyBoard.ClaimReady 带就绪索引的单查询），
 // 与本改动正交、另行排期（见 issue runtime#24 裁定）。
-func (c *Cluster) claimNext(ctx context.Context, w *executor) (taskboard.Task, bool) {
-	tasks, err := c.board.List(ctx)
+func claimReadyTask(ctx context.Context, board *pgstore.BoardStore, agent taskboard.AgentID, leaseTTL time.Duration) (taskboard.Task, bool) {
+	tasks, err := board.List(ctx)
 	if err != nil {
 		return taskboard.Task{}, false
 	}
@@ -155,7 +193,7 @@ func (c *Cluster) claimNext(ctx context.Context, w *executor) (taskboard.Task, b
 		if taskboard.LeaseHeld(t, now) {
 			continue
 		}
-		claimed, err := c.board.Claim(ctx, t.ID, taskboard.AgentID(w.id), taskboard.ClaimRequest{TTL: c.cfg.LeaseTTL})
+		claimed, err := board.Claim(ctx, t.ID, agent, taskboard.ClaimRequest{TTL: leaseTTL})
 		if err != nil {
 			// ErrTaken = 别的副本抢到了；ErrNotFound/ErrTerminal = 状态已变。
 			// **单次 Claim 形态**（runtime#24 方案 C①，对齐 kernel/worker.Loop）：
@@ -168,15 +206,16 @@ func (c *Cluster) claimNext(ctx context.Context, w *executor) (taskboard.Task, b
 	return taskboard.Task{}, false
 }
 
-// execute 执行一次已认领的任务，并回传结果。
-func (c *Cluster) execute(ctx context.Context, w *executor, task taskboard.Task) {
-	lease, err := kw.NewLeaseSession(ctx, c.board, task, kw.LeaseSessionConfig{
-		TTL:           c.cfg.LeaseTTL,
-		RenewInterval: c.cfg.LeaseTTL / 3,
+// runClaimedTask 执行一次已认领的任务，并回传结果（进程内 worker 与远程
+// 执行机共用：租约会话、身份注入、收场同事务——纪律只此一份）。
+func runClaimedTask(ctx context.Context, env *execEnv, loop *agentloop.Loop, task taskboard.Task) {
+	lease, err := kw.NewLeaseSession(ctx, env.board, task, kw.LeaseSessionConfig{
+		TTL:           env.leaseTTL,
+		RenewInterval: env.leaseTTL / 3,
 	})
 	if err != nil {
 		// 租约会话开不起来（凭据缺失等）⇒ 归还任务，让别的副本接手。
-		_ = c.board.Release(ctx, task.ID, task.Lease.Token)
+		_ = env.board.Release(ctx, task.ID, task.Lease.Token)
 		return
 	}
 	defer func() { _ = lease.Close(context.WithoutCancel(ctx)) }()
@@ -185,15 +224,15 @@ func (c *Cluster) execute(ctx context.Context, w *executor, task taskboard.Task)
 	// 身份注入（#63）：GateIdentity 把 Task.Tenant 恢复进 ctx——闸与工具
 	// 读到的请求身份面与单机形态同源（宿主实现，runtime 只搬运字节）。
 	rctx := lease.Context()
-	if c.cfg.GateIdentity != nil {
-		rctx = c.cfg.GateIdentity(rctx, task)
+	if env.gateIdentity != nil {
+		rctx = env.gateIdentity(rctx, task)
 	}
-	res, runErr := w.loop.Run(rctx, string(task.ID), task.Title)
+	res, runErr := loop.Run(rctx, string(task.ID), task.Title)
 	if runErr != nil {
 		// 执行失败或租约失格（lease.Context 被取消）：归还任务。
 		// 归还用认领时的令牌——租约已易主时它会被判 ErrLeaseLost，忽略即可
 		// （新持有者已经接手，迟到者放不掉别人的闸正是判据要的）。
-		_ = c.board.Release(ctx, task.ID, lease.Token())
+		_ = env.board.Release(ctx, task.ID, lease.Token())
 		return
 	}
 
@@ -210,10 +249,10 @@ func (c *Cluster) execute(ctx context.Context, w *executor, task taskboard.Task)
 	payload, err := encodeResult(res)
 	if err != nil {
 		// 结果编码失败（不该发生）：归还任务，让别的副本接手。
-		_ = c.board.Release(ctx, task.ID, lease.Token())
+		_ = env.board.Release(ctx, task.ID, lease.Token())
 		return
 	}
-	if err := c.store.Finish(ctx, pgstore.FinishRequest{
+	if err := env.store.Finish(ctx, pgstore.FinishRequest{
 		TaskID: task.ID,
 		Token:  lease.Token(),
 		Event: eventbus.Event{

@@ -60,7 +60,7 @@ func TestK8sExecExecutionIDReconcileBeforeCreate(t *testing.T) {
 		preseeded: map[string]fakeJobSeed{
 			k8sStableJobName(testExecID): {
 				status: k8sJobStatus{Succeeded: 1, Conditions: []k8sJobCondition{{Type: "Complete", Status: "True"}}},
-				labels: map[string]string{k8sExecutionIDLabel: testExecID},
+				labels: map[string]string{executionIDLabel: testExecID},
 			},
 		},
 		pods: []k8sPod{terminatedPod("pod-1", 0)},
@@ -198,10 +198,10 @@ func TestK8sExecExecutionIDLabelBinding(t *testing.T) {
 	if job.Metadata.Name != k8sStableJobName(testExecID) {
 		t.Fatalf("Job 名未绑定执行标识：%s", job.Metadata.Name)
 	}
-	if job.Metadata.Labels[k8sExecutionIDLabel] != testExecID {
+	if job.Metadata.Labels[executionIDLabel] != testExecID {
 		t.Fatalf("Job 标签缺执行标识：%+v", job.Metadata.Labels)
 	}
-	if job.Spec.Template.Metadata.Labels[k8sExecutionIDLabel] != testExecID {
+	if job.Spec.Template.Metadata.Labels[executionIDLabel] != testExecID {
 		t.Fatalf("Pod 模板标签缺执行标识：%+v", job.Spec.Template.Metadata.Labels)
 	}
 }
@@ -238,7 +238,7 @@ func TestK8sExecExecutionIDForeignObjectRefused(t *testing.T) {
 		preseeded: map[string]fakeJobSeed{
 			k8sStableJobName(testExecID): {
 				status: k8sJobStatus{Active: 1},
-				labels: map[string]string{k8sExecutionIDLabel: "someone-elses-run"},
+				labels: map[string]string{executionIDLabel: "someone-elses-run"},
 			},
 		},
 	}

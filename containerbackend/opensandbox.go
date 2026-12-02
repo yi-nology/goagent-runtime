@@ -60,9 +60,10 @@ const (
 	openSandboxExecdPort = 44772
 )
 
-// osbKeepAliveEntrypoint 沙箱入口进程（保活形态，与官方 SDK 的
-// DefaultEntrypoint 同值）：作业经 execd 执行，入口进程只是执行面的载体。
-var osbKeepAliveEntrypoint = []string{"tail", "-f", "/dev/null"}
+// keepAliveEntrypoint 保活形态的入口进程（与官方 SDK 的 DefaultEntrypoint
+// 同值）：一步式沙箱经 execd 执行、会话驻留面（Docker 保活容器 / K8s 保活
+// Pod，issue #66）经各自执行通道执行——入口进程都只是执行面的载体。
+var keepAliveEntrypoint = []string{"tail", "-f", "/dev/null"}
 
 // ErrOpenSandboxCall OpenSandbox 调用失败（创建 / 对账 / 执行 / 端点解析任一步）。
 //

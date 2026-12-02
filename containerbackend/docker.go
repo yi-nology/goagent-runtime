@@ -18,6 +18,14 @@
 //   - OpenSandbox（opensandbox.go）：沙箱服务形态（lifecycle+execd+逐沙箱
 //     出站策略），stdlib net/http 不引官方 SDK；映射与边界见该文件包头。
 //
+// 三份实现还各自兑现**可选的会话驻留面**（issue #66，session.go 定契约，
+// Experimental since v0.11.0）：`Create(Spec) → Exec(call) → Destroy` 的
+// 分立生命周期，与一步式 Exec 并存、不改变既有判据语义。驻留形态各自适配：
+// Docker=保活容器（exec 子资源进同一容器，dockersession.go）、K8s=保活 Pod
+// （apiserver exec 子资源 + websocket v4 通道，k8sjobsession.go）、
+// OpenSandbox=原生沙箱会话（opensandboxsession.go）；ExecutionID 幂等对账
+// 复用现有机制，驻留对象 TTL 沿用 OpenSandbox 沙箱 TTL 形状。
+//
 // # 接线方式（宿主视角）
 //
 // 本包实现 `github.com/yi-nology/goagent-kernel/backend.Backend`；宿主把它
@@ -85,11 +93,12 @@ const (
 //   - 挂载一律过 MountPolicy 白名单（缺省拒绝一切挂载）——network=none 的
 //     出站隔离不许被一个 bind 绕开（见 MountPolicy，issue #187）。
 type Docker struct {
-	id       string
-	endpoint string // 引擎 HTTP 端点（unix:// 前缀 = socket，否则按 URL 直连）
-	apiVer   string
-	client   *http.Client
-	mounts   MountPolicy // 挂载白名单（零值 = 空白名单 = 全拒，fail-closed）
+	id         string
+	endpoint   string // 引擎 HTTP 端点（unix:// 前缀 = socket，否则按 URL 直连）
+	apiVer     string
+	client     *http.Client
+	mounts     MountPolicy   // 挂载白名单（零值 = 空白名单 = 全拒，fail-closed）
+	sessionTTL time.Duration // 会话驻留面的 TTL（泄漏兜底；0 = 缺省 3600s，dockersession.go）
 }
 
 // DockerOption Docker 实现的装配项。
@@ -147,11 +156,15 @@ func (d *Docker) Capable(b sandbox.Budget) bool {
 
 // createBody 引擎创建容器的请求体（只声明本实现用得到的字段；
 // 其余字段按引擎缺省——参考实现不假装覆盖整张引擎 API 表）。
+// Entrypoint 与 Labels 只由会话驻留面填写（dockersession.go：保活形态与
+// execution-id 对账标签）；一步式作业留空 = 按镜像缺省入口执行、无标签。
 type createBody struct {
-	Image      string   `json:"Image"`
-	Cmd        []string `json:"Cmd"`
-	Env        []string `json:"Env"`
-	WorkingDir string   `json:"WorkingDir,omitempty"`
+	Image      string            `json:"Image"`
+	Entrypoint []string          `json:"Entrypoint,omitempty"`
+	Labels     map[string]string `json:"Labels,omitempty"`
+	Cmd        []string          `json:"Cmd"`
+	Env        []string          `json:"Env"`
+	WorkingDir string            `json:"WorkingDir,omitempty"`
 	HostConfig struct {
 		Binds       []string `json:"Binds"`
 		Memory      int64    `json:"Memory"`

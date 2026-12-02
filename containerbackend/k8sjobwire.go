@@ -94,6 +94,10 @@ type k8sPodSpec struct {
 	InitContainers               []k8sContainer        `json:"initContainers,omitempty"`
 	Containers                   []k8sContainer        `json:"containers"`
 	Volumes                      []k8sVolume           `json:"volumes,omitempty"`
+	// ActiveDeadlineSeconds Pod 寿命上限（秒）：一步式 Job 不用它（Job 走
+	// spec.activeDeadlineSeconds，字段同名但落在 Job spec），会话驻留 Pod
+	// 用它做**服务端 TTL**（泄漏兜底，到点 kubelet 强杀 Pod）。
+	ActiveDeadlineSeconds int64 `json:"activeDeadlineSeconds,omitempty"`
 }
 
 type k8sTemplateMeta struct {
@@ -208,8 +212,8 @@ func buildK8sJob(name, ns string, j backend.Job, k *K8sJob) k8sJobObject {
 	labels := map[string]string{k8sJobLabel: name, k8sManagedByLabel: k8sManagedByValue}
 	podLabels := map[string]string{k8sJobLabel: name}
 	if j.ExecutionID != "" {
-		labels[k8sExecutionIDLabel] = j.ExecutionID
-		podLabels[k8sExecutionIDLabel] = j.ExecutionID
+		labels[executionIDLabel] = j.ExecutionID
+		podLabels[executionIDLabel] = j.ExecutionID
 	}
 	env := make([]k8sEnvVar, 0, len(j.Env))
 	for _, kv := range j.Env {

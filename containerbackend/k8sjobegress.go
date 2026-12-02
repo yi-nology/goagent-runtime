@@ -162,7 +162,7 @@ func k8sCouldSelectOurPods(p k8sNetworkPolicy, jobName, executionID string) bool
 	}
 	ours := map[string]string{k8sJobLabel: jobName, k8sManagedByLabel: k8sManagedByValue}
 	if executionID != "" {
-		ours[k8sExecutionIDLabel] = executionID
+		ours[executionIDLabel] = executionID
 	}
 	for key, want := range p.Spec.PodSelector.MatchLabels {
 		if got, ok := ours[key]; !ok || got != want {

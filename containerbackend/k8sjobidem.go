@@ -42,9 +42,11 @@ import (
 	"github.com/yi-nology/goagent-kernel/backend"
 )
 
-// k8sExecutionIDLabel 执行标识标签：幂等键在集群对象上的绑定点（Job 与 Pod
-// 模板都带，对账按它认人）。
-const k8sExecutionIDLabel = "harness.io/execution-id"
+// executionIDLabel 执行标识标签：幂等键在后端资源上的绑定点。本包级共用
+// 键（issue #66）：K8s Job/Pod 对象标签与会话驻留面的 Docker 容器标签、
+// 稳定 Pod 名对账都用它认人；OpenSandbox 走 metadata 词表（键名
+// "execution-id"，服务侧线上契约），不共用本键。
+const executionIDLabel = "harness.io/execution-id"
 
 // k8sStableJobName 执行标识 → DNS-1123 label 作业名：确定性派生（同标识同
 // 名，跨进程一致），语义前缀保留可读性，散列尾防碰撞。任何形态的标识都
@@ -94,7 +96,7 @@ func (k *K8sJob) k8sReconcileJob(ctx context.Context, ns, name, executionID stri
 	if !found {
 		return false, "", nil
 	}
-	if got := job.Metadata.Labels[k8sExecutionIDLabel]; got != executionID {
+	if got := job.Metadata.Labels[executionIDLabel]; got != executionID {
 		return false, "", errors.Wrap(ErrAPICall, fmt.Sprintf(
 			"对账命中同名作业 %s/%s 但执行标识不符（got=%q want=%q）——拒绝创建，不对别人的对象等终态",
 			ns, name, got, executionID))

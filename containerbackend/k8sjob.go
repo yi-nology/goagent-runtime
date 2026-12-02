@@ -85,24 +85,26 @@ var (
 type K8sJob struct {
 	id string
 
-	endpoint       string
-	namespace      string
-	execNamespace  string
-	serviceAccount string
-	tokenFile      string
-	tokenExplicit  bool
-	caFile         string
-	caExplicit     bool
-	pollInterval   time.Duration
-	orphanGrace    time.Duration
-	ttlSeconds     int32
-	networkPolicy  bool
-	probe          K8sEgressProbe
-	cniCap         K8sCNICapability
-	cniOnce        sync.Once
-	cniOK          bool
-	cniErr         error
-	mounts         MountPolicy
+	endpoint         string
+	namespace        string
+	execNamespace    string
+	serviceAccount   string
+	tokenFile        string
+	tokenExplicit    bool
+	caFile           string
+	caExplicit       bool
+	pollInterval     time.Duration
+	orphanGrace      time.Duration
+	ttlSeconds       int32
+	sessionTTL       int           // 会话驻留面的 TTL 秒（泄漏兜底；0 = 缺省 3600s，k8sjobsession.go）
+	sessionReadyWait time.Duration // 会话 Pod 就绪等待上限（0 = 缺省 60s）
+	networkPolicy    bool
+	probe            K8sEgressProbe
+	cniCap           K8sCNICapability
+	cniOnce          sync.Once
+	cniOK            bool
+	cniErr           error
+	mounts           MountPolicy
 
 	client *http.Client
 	cfgErr error

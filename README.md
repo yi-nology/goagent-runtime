@@ -154,6 +154,15 @@ b, err := reg.Resolve(backend.Spec{MinIsolation: backend.IsolationContainer, ...
 
 升级边界：照抄改造比锁版本稳（Experimental 不在兼容承诺内）。两条实现侧前提——K8s Job 的禁网档要 CNI 实现 NetworkPolicy（声明面门禁 + 出站探测，`k8sjobegress.go`）；OpenSandbox 的 argv 形态要 execd `release-1.2.x+`（v1.1.0 把 command 标 required 会 400，部署侧改 `execd_image` 即可）。真服务验收（线上契约的字节形态没有替身可证）：`make osb-e2e`，登记面见 kernel 的 `docs/acceptance-paths.yaml`。
 
+会话驻留面（issue #66，Experimental since v0.11.0）：与一步式 Exec 并存的可选面——`Create(Spec) → Exec(call) → Destroy` 三段分立生命周期，交互式命令序列（shell 会话、工作目录/依赖/私有 home 状态）随驻留环境跨调用延续。三后端各自适配：Docker=保活容器 + exec 子资源进同一容器；K8s=保活 Pod + apiserver exec 子资源（websocket v4 通道，kubectl 同款线上契约）；OpenSandbox=原生沙箱会话。判据面与一步式逐字同源：`backend.Result` 两层失败判据、`backend.Job.Validate` 词表、ExecutionID 幂等对账复用现有机制（确定性派生名 + 标签核对）、驻留对象 TTL 沿用 OpenSandbox 沙箱 TTL 形状（缺省 3600s / 下限 60s / 泄漏兜底不是预算）。面是可选接口（类型断言问询，与 kernel 的 EgressEnforcer/Capable 同一形状），契约与文档见 `session.go`：
+
+```go
+sb, ok := any(b).(containerbackend.SessionBackend) // 实现即声明；没有 ⇒ 走一步式
+sess, _ := sb.Create(ctx, containerbackend.SessionSpec{Image: "img@sha256:…", ExecutionID: "run-1"})
+res, _ := sess.Exec(ctx, containerbackend.SessionCall{CallID: "call-1", Args: []string{"bash", "-lc", "cd /w && make"}})
+_ = sess.Destroy(ctx)
+```
+
 ## 执行模型（Loop 与 Pipeline 分立）
 
 两种执行模型**分立**，边界判据是**谁决定下一步**：Loop 的下一步由模型定（自主决策），Pipeline（若立项）的下一步由依赖图定（确定性流程）——不压成一个执行模型。共享的是 Run / Step / Checkpoint / Event / Cancellation 语义与读面，不是控制流抽象；判据仍全部来自 kernel。家族组合规则：定步流程力学组合 `oekit/workflow`、Multi-Agent 拓扑守卫组合 `oagentkit/agent/dispatch`，本仓不自造流程引擎与拓扑守卫；工具副作用换执行模型不换闸。Pipeline 执行器条件立项（有消费方才建）。推导与拒收面见 [ADR-0010](docs/adr/ADR-0010-执行接口两模型分立共享语义不成模型.md)。

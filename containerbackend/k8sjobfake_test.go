@@ -7,6 +7,7 @@ import (
 	"io"
 	"net/http"
 	"net/http/httptest"
+	"net/url"
 	"sync"
 	"testing"
 	"time"
@@ -68,6 +69,32 @@ type fakeKube struct {
 	// POST 成功后、GET 读回前改写落库形态（读回校验用例）。
 	npStoreMutate func(json.RawMessage) json.RawMessage
 	createLost    bool // POST Job：先落对象再回 504（创建响应丢失）
+
+	// ── 会话驻留面（issue #66）的仿真面（字段定义见 k8sjobsessionfake_test.go）──
+	sessionPods    map[string]*fakeSessionPod
+	sessPodRaw     [][]byte
+	sessPodDeletes []fakePodDelete
+	sessPodGets    int
+	sessPodPhase   string // POST 落库时的 phase（空 = "Running"）
+	sessExecFrames [][]byte
+	sessExecStatus *k8sExecStatus
+	sessExecHang   bool
+	sessExecQuery  []url.Values
+	sessExecUpg    int
+}
+
+// fakeSessionPod 名册里的一只会话 Pod。
+type fakeSessionPod struct {
+	uid      string
+	labels   map[string]string
+	phase    string
+	deleting bool
+}
+
+// fakePodDelete 一次 Pod 删除的记录（名字 + 删除体，UID 前置条件断言用）。
+type fakePodDelete struct {
+	name string
+	body []byte
 }
 
 // fakeJobSeed 预置 Job 的对账应答。
@@ -88,6 +115,7 @@ func (f *fakeKube) handler() http.Handler {
 	}
 	f.mu.Unlock()
 	mux := http.NewServeMux()
+	f.sessionRoutes(mux) // 会话驻留面路由（k8sjobsessionfake_test.go；同一 mux，字面量段优先于通配段）
 	mux.HandleFunc("POST /apis/networking.k8s.io/v1/namespaces/{ns}/networkpolicies", func(w http.ResponseWriter, r *http.Request) {
 		raw := readBody(r)
 		f.mu.Lock()

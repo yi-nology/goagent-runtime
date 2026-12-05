@@ -142,7 +142,7 @@ res, err := session.Run(ctx, "帮我查一下 A 仓库存")
 
 ## 执行后端（containerbackend 参考实现）
 
-工具命令跑在哪：`containerbackend` 是任务式执行后端（按镜像 + 参数跑作业）的**参考实现**，三份都逐字实现 kernel 的 `backend.Backend` 契约、零第三方依赖（stdlib `net/http`）——Docker（`docker.go`）、Kubernetes Job（`k8sjob.go`）、OpenSandbox（`opensandbox.go`，沙箱服务形态）。分工照旧：**宿主抄它，不 import 它**（[ADR-0006](docs/adr/ADR-0006-容器后端是参考实现.md)）；生命周期 Experimental，随契约与真实引擎形态演进，不承诺兼容。
+工具命令跑在哪：`containerbackend` 是任务式执行后端（按镜像 + 参数跑作业）的**参考实现**，三份都逐字实现 kernel 的 `backend.Backend` 契约、**容器后端这三份实现只用标准库 `net/http`、不引入任何外部模块**——Docker（`docker.go`）、Kubernetes Job（`k8sjob.go`）、OpenSandbox（`opensandbox.go`，沙箱服务形态）。分工照旧：**宿主抄它，不 import 它**（[ADR-0006](docs/adr/ADR-0006-容器后端是参考实现.md)）；生命周期 Experimental，随契约与真实引擎形态演进，不承诺兼容。
 
 ```go
 var reg backend.Registry

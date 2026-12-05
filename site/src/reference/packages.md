@@ -22,7 +22,7 @@ title: 机器事实（包 × 依赖 × 能力）
 | `adjudicate` | 1 | 235 | `github.com/oekit/pkg`、`github.com/yi-nology/goagent-kernel` | 副作用未知态的周期裁决（证据回查 → 三态判定 → 落裁决；#1） | README 包表 |
 | `agentiface` | 3 | 170 | `github.com/oagentkit/agent`、`github.com/yi-nology/goagent-kernel` | 三入口 → `oagentkit/agent/iface` 窄接口适配器（agentloop / contract 边界两形态；agent#174——接口本体在 Agent 层，只有装配层能同时看见三套语义） | README 包表 |
 | `agentloop` | 4 | 1391 | `github.com/oagentkit/agent`、`github.com/oekit/pkg`、`github.com/yi-nology/goagent-kernel` | 可恢复回合循环（预算守卫 + 检查点 + 事件） | README 包表 |
-| `bridge/einochat/convert` | 1 | 88 | `github.com/cloudwego/eino/schema`、`github.com/eino-contrib/jsonschema` | 提供 eino↔chat 的**纯形状映射**（消息 / 工具规格 / 工具调用）。 | 包文档注释 |
+| `bridge/einochat/convert` | 1 | 90 | `github.com/cloudwego/eino/schema`、`github.com/eino-contrib/jsonschema` | 提供 eino↔chat 的**纯形状映射**（消息 / 工具规格 / 工具调用）。 | 包文档注释 |
 | `bridge/einotool` | 1 | 76 | `github.com/cloudwego/eino/components/tool` | 家族钦定适配器：eino `tool.InvokableTool` → `pipeline.Tool`（副作用闸字段不猜，宿主按业务补） | README 包表 |
 | `bridge/llmchat` | 1 | 153 | `github.com/cloudwego/eino/components/model`、`github.com/cloudwego/eino/schema`、`github.com/oagentkit/llm` | 家族钦定适配器：`oagentkit/llm`（eino 栈）→ `chat.Model`（**嵌套模块**——LLM SDK 边只在 bridge 内，主 module 零 LLM SDK import 的声明面不变） | README 包表 |
 | `chat` | 2 | 225 | 无 | 供应商中立的模型窄接口与消息类型 | README 包表 |

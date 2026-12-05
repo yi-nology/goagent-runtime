@@ -1,6 +1,6 @@
 // Package containerbackend 任务式执行后端的**容器参考实现**（issue #109 的示例半边）。
 //
-// 生命周期: Experimental（v0.35.0 定级）——随契约与真实引擎形态演进，不承诺兼容（定级理由见 api-lifecycle.yaml，规则见 docs/api-compat.md）。
+// 生命周期: Experimental（v0.9.0 定级基线）——随契约与真实引擎形态演进，不承诺兼容（定级理由见 api-lifecycle.yaml，规则见 docs/api-compat.md）。
 //
 // # 为什么它是示例而不是内核包
 //

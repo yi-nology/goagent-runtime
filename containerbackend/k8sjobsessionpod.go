@@ -4,7 +4,6 @@
 // 拆分只为满足单文件 400 行阈值：语义（Create/Exec/Destroy 的步骤契约）在
 // k8sjobsession.go，exec 子资源的 websocket 通道在 k8sjobsessionexec.go。
 // 安全约束与容器装配复用 k8sjobwire.go 的同一张表（不多一份真相）。
-// 生命周期: Experimental（v0.11.0 起，见 session.go 的定级说明）。
 package containerbackend
 
 import (

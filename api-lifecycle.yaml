@@ -30,6 +30,10 @@ packages:
     level: Experimental
     since: v0.9.0
     reason: LLM SDK 边适配（嵌套模块）——SDK 契约随上游演进，只承诺边界的可替换性
+  - pkg: bridge/einochat/convert
+    level: Experimental
+    since: v0.10.1
+    reason: eino↔chat 纯形状映射（嵌套模块）——llmchat 与宿主各持一份转换实现必然漂移，故收敛为一份（#60）；纯映射不含调用编排，随上游 SDK 演进
   - pkg: bridge/llmchat
     level: Experimental
     since: v0.9.0

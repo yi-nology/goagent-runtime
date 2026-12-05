@@ -21,8 +21,6 @@
 //     TTL，本实现的兜底是进程内 reaper（Create 时武装，Destroy 时解除）
 //     ——宿主进程崩溃后 reaper 随进程消失，容器泄漏要靠引擎侧的宿主运维
 //     （docker rm）或更高层的对账兜底。这是引擎契约的事实，不假装覆盖。
-//
-// 生命周期: Experimental（v0.11.0 起，见 session.go 的定级说明）。
 package containerbackend
 
 import (

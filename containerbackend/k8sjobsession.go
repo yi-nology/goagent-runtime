@@ -22,8 +22,6 @@
 //     覆盖；泄漏兜底不是预算），兑现点是 Pod 的 activeDeadlineSeconds
 //     （**服务端强制**，比 Docker 的进程内 reaper 更硬——引擎契约差异，
 //     两份实现各自如实取最强的可用面）。
-//
-// 生命周期: Experimental（v0.11.0 起，见 session.go 的定级说明）。
 package containerbackend
 
 import (

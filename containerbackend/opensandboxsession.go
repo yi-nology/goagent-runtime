@@ -19,8 +19,6 @@
 //   - TTL 沿用 OpenSandbox 沙箱 TTL 的**原形**：WithOpenSandboxTimeout 装配
 //     的同一值就是会话 TTL（秒，缺省 3600、下限 60），创建请求体的 timeout
 //     字段兑现——服务端强制收场，泄漏面天然有界，无需本侧 reaper。
-//
-// 生命周期: Experimental（v0.11.0 起，见 session.go 的定级说明）。
 package containerbackend
 
 import (

@@ -20,8 +20,6 @@
 //     形态，kubectl 同样从 message 里解析它）；
 //   - 客户端须对发出的全部帧掩码（RFC 6455 强制）；本实现只发 pong 与
 //     close（不喂 stdin——会话调用没有交互输入面）。
-//
-// 生命周期: Experimental（v0.11.0 起，见 session.go 的定级说明）。
 package containerbackend
 
 import (

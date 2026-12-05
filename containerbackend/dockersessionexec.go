@@ -4,7 +4,6 @@
 // 拆分只为满足单文件 400 行阈值：语义（创建/对账/销毁的步骤契约）在
 // dockersession.go。hijack 流的接法：引擎以 101 Switching Protocols 应答，
 // Go 的 http.Client 把底层连接作为 io.ReadWriteCloser 暴露在 resp.Body 上。
-// 生命周期: Experimental（v0.11.0 起，见 session.go 的定级说明）。
 package containerbackend
 
 import (

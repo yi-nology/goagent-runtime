@@ -23,9 +23,9 @@
 // 保持一步式不动，驻留面单列 Experimental 在参考实现侧演进：演进不构成
 // 对内核契约的任何改动，宿主抄参考实现时不背新兼容面。
 //
-// # 生命周期：Experimental（v0.11.0 起）
+// # 会话驻留面的定级
 //
-// 会话驻留面是实验性 API（since v0.11.0）：随真实引擎形态与宿主实测演进，
+// 会话驻留面是实验性 API（Experimental，since v0.11.0）：随真实引擎形态与宿主实测演进，
 // 可随时改、删、拆，不承诺兼容（定级规则见 api-lifecycle.yaml 与
 // docs/api-compat.md 的分级语义；包级定级基线见 api-lifecycle.yaml 的
 // containerbackend 条目）。

@@ -72,10 +72,10 @@ title: 机器事实（包 × 依赖 × 能力）
 | 模块 | 版本 | 直接 / 间接 |
 |---|---|---|
 | `github.com/jackc/pgx/v5` | `v5.13.0` | 直接 |
-| `github.com/oagentkit/agent` | `v0.17.0` | 直接 |
-| `github.com/oagentkit/guardx` | `v0.30.0` | 直接 |
-| `github.com/oekit/concurrency` | `v0.43.0` | 直接 |
-| `github.com/oekit/pkg` | `v0.68.2` | 直接 |
+| `github.com/oagentkit/agent` | `v0.17.1` | 直接 |
+| `github.com/oagentkit/guardx` | `v0.30.1` | 直接 |
+| `github.com/oekit/concurrency` | `v0.43.1` | 直接 |
+| `github.com/oekit/pkg` | `v0.70.0` | 直接 |
 | `github.com/yi-nology/goagent-kernel` | `v0.80.0` | 直接 |
 | `modernc.org/sqlite` | `v1.61.0` | 直接 |
 | `github.com/dustin/go-humanize` | `v1.1.0` | 间接 |

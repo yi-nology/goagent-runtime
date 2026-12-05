@@ -9,6 +9,8 @@
 //
 // 位置纪律：本包在 bridge 嵌套模块内（LLM SDK 边只出现在 bridge 内，主 module 的
 // 「模型接缝只有 chat.Model、生产代码零 LLM SDK import」声明面不变，ADR-0003）。
+//
+// 生命周期: Experimental（v0.10.1 定级基线；ADR-004 波次接入 api-lifecycle 清单）
 package convert
 
 import (

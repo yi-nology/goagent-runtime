@@ -4,10 +4,10 @@ go 1.27.4
 
 require (
 	github.com/jackc/pgx/v5 v5.13.0
-	github.com/oagentkit/agent v0.17.0
-	github.com/oagentkit/guardx v0.30.0
-	github.com/oekit/concurrency v0.43.0
-	github.com/oekit/pkg v0.68.2
+	github.com/oagentkit/agent v0.17.1
+	github.com/oagentkit/guardx v0.30.1
+	github.com/oekit/concurrency v0.43.1
+	github.com/oekit/pkg v0.70.0
 	github.com/yi-nology/goagent-kernel v0.80.0
 	modernc.org/sqlite v1.61.0
 )

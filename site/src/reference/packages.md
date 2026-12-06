@@ -11,7 +11,7 @@ title: 机器事实（包 × 依赖 × 能力）
 要改事实请改源头文件——**手抄一遍就等于多一份会静默失真的真相**。
 :::
 
-## 包清单（19 个包）
+## 包清单（22 个包）
 
 依赖列只列仓外 import；「无」表示只用标准库与本仓包。
 生产行数 = 非测试 .go 文件的非空行数（含注释）。
@@ -22,6 +22,9 @@ title: 机器事实（包 × 依赖 × 能力）
 | `adjudicate` | 1 | 235 | `github.com/oekit/pkg`、`github.com/yi-nology/goagent-kernel` | 副作用未知态的周期裁决（证据回查 → 三态判定 → 落裁决；#1） | README 包表 |
 | `agentiface` | 3 | 170 | `github.com/oagentkit/agent`、`github.com/yi-nology/goagent-kernel` | 三入口 → `oagentkit/agent/iface` 窄接口适配器（agentloop / contract 边界两形态；agent#174——接口本体在 Agent 层，只有装配层能同时看见三套语义） | README 包表 |
 | `agentloop` | 4 | 1391 | `github.com/oagentkit/agent`、`github.com/oekit/pkg`、`github.com/yi-nology/goagent-kernel` | 可恢复回合循环（预算守卫 + 检查点 + 事件） | README 包表 |
+| `artifactstore` | 1 | 135 | `github.com/oekit/pkg`、`github.com/yi-nology/goagent-kernel` | 产物存储 SPI：契约类型全部复用 kernel `artifact`（不可变引用 / 读前摘要校验 / 陈旧拒收 / 血缘双向查询）；本包只定义「存储必须兑现什么」，不存内容判据、不发布事件 | README 包表 |
+| `artifactstore/artifactstoretest` | 1 | 329 | `github.com/oekit/concurrency`、`github.com/yi-nology/goagent-kernel` | 产物存储 SPI 的共享契约套件（适配器接入即验收；含并发写与篡改内容负向用例，硬失败不跳过） | README 包表 |
+| `artifactstore/localfs` | 1 | 418 | `github.com/oekit/pkg`、`github.com/yi-nology/goagent-kernel` | 本地文件系统参考适配器（临时目录 + 原子改名、ID 按 sha256 分片；ID 本身不进路径）；单机形态，不承诺对象存储语义 | README 包表 |
 | `bridge/einochat/convert` | 1 | 90 | `github.com/cloudwego/eino/schema`、`github.com/eino-contrib/jsonschema` | 提供 eino↔chat 的**纯形状映射**（消息 / 工具规格 / 工具调用）。 | 包文档注释 |
 | `bridge/einotool` | 1 | 76 | `github.com/cloudwego/eino/components/tool` | 家族钦定适配器：eino `tool.InvokableTool` → `pipeline.Tool`（副作用闸字段不猜，宿主按业务补） | README 包表 |
 | `bridge/llmchat` | 1 | 153 | `github.com/cloudwego/eino/components/model`、`github.com/cloudwego/eino/schema`、`github.com/oagentkit/llm` | 家族钦定适配器：`oagentkit/llm`（eino 栈）→ `chat.Model`（**嵌套模块**——LLM SDK 边只在 bridge 内，主 module 零 LLM SDK import 的声明面不变） | README 包表 |
@@ -48,6 +51,9 @@ title: 机器事实（包 × 依赖 × 能力）
 | `adjudicate` | ✓ | ✓ |
 | `agentiface` | ✓ | ✓ |
 | `agentloop` | ✓ | ✓ |
+| `artifactstore` | ✓ | ✓ |
+| `artifactstore/artifactstoretest` | ✓ | ✓ |
+| `artifactstore/localfs` | ✓ | ✓ |
 | `bridge/einochat/convert` | ✗ | ✓ |
 | `bridge/einotool` | ✓ | ✓ |
 | `bridge/llmchat` | ✓ | ✓ |
@@ -78,7 +84,7 @@ title: 机器事实（包 × 依赖 × 能力）
 | `github.com/oagentkit/guardx` | `v0.30.1` | 直接 |
 | `github.com/oekit/concurrency` | `v0.43.2` | 直接 |
 | `github.com/oekit/pkg` | `v0.71.0` | 直接 |
-| `github.com/yi-nology/goagent-kernel` | `v0.81.1` | 直接 |
+| `github.com/yi-nology/goagent-kernel` | `v0.82.0` | 直接 |
 | `modernc.org/sqlite` | `v1.61.0` | 直接 |
 | `github.com/dustin/go-humanize` | `v1.1.0` | 间接 |
 | `github.com/google/uuid` | `v1.6.0` | 间接 |

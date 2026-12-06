@@ -4,6 +4,25 @@
 
 ## [v0.12.0] — 2026-12-06
 
+### 新增(artifactstore)：产物存储 SPI + 本地适配器（R-04 / #83）
+
+与 kernel artifact（K-04）契约对齐，Runtime 第一次有可寻址、可校验、可反查
+血缘的产物存储面；契约类型全部复用 kernel，不另起一套字段名。
+- artifactstore.Store SPI：Put/Get/Stat/List/Lineage/Derived；
+  不可变引用（同 ID 异内容 ErrImmutable）、读前摘要校验
+  （artifact.ErrDigestMismatch）、陈旧引用拒收（artifact.ErrStaleRef）、
+  同内容不同登记 ErrMetadataConflict；血缘双向查询（产物→输入、输入→下游）
+- artifactstore/localfs：本地文件系统参考适配器——临时目录 + 原子改名定胜负；
+  目录名由 ID 的 sha256 派生（ID 本身不进路径，无路径逃逸）
+- artifactstore/artifactstoretest：适配器共享契约套件（14 场景，含并发同内容
+  幂等 / 并发异内容单赢家 / 篡改内容拒收），硬失败不跳过；Corrupt 钩子让
+  「读前校验」有可观测差异
+- kernel 地板 v0.81.1 → v0.82.0（artifact 契约）；README 包表 / api-lifecycle /
+  CHANGELOG v0.12.0 / site 生成页同步
+验证：make check（vet/test/deps）全绿；artifactstore -race 通过；
+gen_reference_pages --check 通过。
+Refs #83
+
 ### 新增(externalharness)：通用 CLI Adapter + Codex Adapter（Refs #79）
 
 - CLIConfig / CLIAdapter：版本与健康探测（procx 进程组 + 超时 + 环境白名单）、

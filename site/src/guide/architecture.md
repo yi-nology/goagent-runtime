@@ -59,6 +59,7 @@ flowchart LR
         pg["pgstore"]
         runtimep["runtime"]
         observe["observe"]
+        workflowp["workflow"]
     end
     subgraph kernel仓
         kernel["goagent-kernel"]
@@ -69,9 +70,12 @@ flowchart LR
     end
 
     host --> runtimep
+    host --> workflowp
     runtimep --> agentloop
     runtimep --> storage
     runtimep --> observe
+    workflowp --> kernel
+    workflowp --> upstream
     agentloop --> chat
     agentloop --> pipeline
     agentloop --> kernel

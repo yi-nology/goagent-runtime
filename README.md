@@ -10,7 +10,7 @@ Agent 运行时装配层 —— oagentkit 模块矩阵 **tier 5**（装配层，
 
 ```
 宿主产品            只写领域：系统提示、工具实现、模型供应商适配
-goagent-runtime     本层：Loop / Pipeline / 存储 / 事件 的接线与默认口径
+goagent-runtime     本层：Loop / Workflow / 存储 / 事件 的接线与默认口径
 goagent-kernel      判据：状态机 / 副作用闸 / 回合守卫 / 检查点
 oagentkit / oekit   上游原语
 ```
@@ -57,6 +57,7 @@ cluster 的前置是 kernel 侧两项 P0 已修复并发布（控制面权威介
 - **任务模型**：一个任务 = 一次待执行的会话；任务 ID = 会话 ID；同一会话再次投递 = 下一轮（已终态任务重新打开；进行中投递返回 `taskboard.ErrTaken`）。
 - **前提**：接管后要「不重复施加副作用」，靠宿主声明**业务幂等键**（`pipeline.Tool.IdempotencyKey`，如订单号这类稳定键）——声明后同一业务动作无论由哪个副本施加都算同一次，闸判 `replayed`。未声明时沿用编排侧铸造的 `toolCallID`，此时跨副本接管这一步依赖模型给出稳定的 `tool_call_id`。
 - **证据**：集成用例跑**真 PostgreSQL**（`cluster/pg_cluster_test.go`）：投递 → worker 执行 → 结果经事件面回传；两个独立副本抢同一会话时工具只被施加一次；副本领了任务却不收场（模拟被 SIGKILL）后另一副本接管，已施加的副作用不再施加。CI 的 integration job 提供真 PostgreSQL 跑这批用例；没有库时用例显式 skip，不伪造结果。
+- **挂起审批 ≠ 完成**：执行返回 `waiting_approval` 时任务不 `Finish`——写 waiting 结果事件 + 归还任务（同一事务），认领面按 checkpoint 状态跳过 waiting 会话；`Cluster.Approve(ctx, sessionID, callID, approved)` 走「认领 → `agentloop.Loop.Approve` → 结果回传与收场同事务」，与单机 `Session.Approve` 同一条判据。并发审批只有一个赢家（taskboard 认领），陈旧 `callID` 被精确匹配拒绝；`Cluster.Pending` 只读取回 `PendingCallID`（挂起结果事件丢失时的恢复入口）；真 PG 回归见 `cluster/pg_cluster_approval_test.go`。
 - **失败模式矩阵**（`cluster/pg_cluster_failure_test.go`，真 PG，runtime#40）：长任务租约续期（执行 > 2×TTL 期间竞争认领恒被拒）；双活窗口（旧持有者带过期令牌回来收场被拒、其结论不得对外可见）；工具结果未知（`Uncertain` 经事件面回传等待方）；取消 vs 在途（封口有界返回、任务不悬空、接管后成功施加恰一次）；优雅关闭排空与超时回落。
 - **收尾语义**：`Close` = 立即取消在途（封口）→ 在途任务留待租约到期后被接管；`CloseGraceful(ctx)` = 停止认领新任务、在途**自然收场**后再关池，ctx 到期回落取消语义并**如实返回错误**（没排干净不许静默成成功）。两者幂等、可混用。已知边界：取消路径上 Safe 失败的副作用闸回收要等 `SideEffectTTL`（默认 30s，可配）才回到可认领——根治在 kernel 侧（清理 ctx 必须 cancel-proof），安全不变量（不重复施加）不破。
 
@@ -121,6 +122,7 @@ res, err := session.Run(ctx, "帮我查一下 A 仓库存")
 | `sqliteadapter` | SQLite（WAL）参考实现：11 面统一门面（自 kernel 迁入，判据套件同源） |
 | `pgstore` | PostgreSQL 参考实现：11 面统一门面 + SIGKILL 故障恢复 e2e（自 kernel 迁入） |
 | `runtime` | 模板装配（embedded / standalone） |
+| `workflow` | 定步流程执行器装配（Graph/Node + kernel `checkpoint.BuildPlan` 续跑 + 变量引用 + Human Gate；力学组合 `oekit/workflow`，ADR-0014） |
 | `preset` | 五形态标准装配（ADR-004 (a) 路径：Simple/ReAct/Workflow 步骤/MultiAgent/Longrunning——真装配非转发，与 `examples/` 五形态样例互为锚） |
 | `cluster` | 多副本模板装配（PG + worker 池：认领/租约/接管代次、跨副本事件面） |
 | `observe` | eventbus → 宿主回调（薄转发，不 Interpret 语义） |
@@ -168,9 +170,31 @@ res, _ := sess.Exec(ctx, containerbackend.SessionCall{CallID: "call-1", Args: []
 _ = sess.Destroy(ctx)
 ```
 
-## 执行模型（Loop 与 Pipeline 分立）
+## 执行模型（Loop 与 Workflow 分立）
 
-两种执行模型**分立**，边界判据是**谁决定下一步**：Loop 的下一步由模型定（自主决策），Pipeline（若立项）的下一步由依赖图定（确定性流程）——不压成一个执行模型。共享的是 Run / Step / Checkpoint / Event / Cancellation 语义与读面，不是控制流抽象；判据仍全部来自 kernel。家族组合规则：定步流程力学组合 `oekit/workflow`、Multi-Agent 拓扑守卫组合 `oagentkit/agent/dispatch`，本仓不自造流程引擎与拓扑守卫；工具副作用换执行模型不换闸。Pipeline 执行器条件立项（有消费方才建）。推导与拒收面见 [ADR-0010](docs/adr/ADR-0010-执行接口两模型分立共享语义不成模型.md)。
+两种执行模型**分立**，边界判据是**谁决定下一步**：Loop 的下一步由模型定（自主决策），Workflow 的下一步由依赖图定（确定性流程）——不压成一个执行模型。共享的是 Run / Step / Checkpoint / Event / Cancellation 语义与读面，不是控制流抽象；判据仍全部来自 kernel。家族组合规则：定步流程力学组合 `oekit/workflow`、Multi-Agent 拓扑守卫组合 `oagentkit/agent/dispatch`，本仓不自造流程引擎与拓扑守卫；工具副作用换执行模型不换闸。
+
+**Pipeline 执行模型已落地（runtime#80）**：包名 `workflow`——`pipeline` 仍是工具注册与副作用施加，两个面不再同名两义。`workflow` 只做身份/生命周期/持久化/变量/组合：续跑与依赖级联用 kernel `checkpoint.BuildPlan`，跨副本陈旧结果由 `StoreCAS` 拒绝，已终结运行不自动重开（显式 `Reopen` / `Rerun`）；控制流力学组合 `oekit/workflow`（Pipe / Parallel / Async / Switch）。
+
+**Human Gate（runtime#84）**：节点级挂起/恢复，决策令牌 = `节点ID#尝试号`；`Resume` 批准/拒绝、`ReturnTo` 退回指定节点（级联重跑）、`Gate.Timeout` 超时转 `expired`；批准绑定挂起时的**输入摘要**（走 kernel `artifact.Digest`，输入变了拒绝恢复 `ErrGateInputChanged`）。集群形态的挂起/审批见上一节。
+
+```go
+g, err := workflow.NewGraph(
+    workflow.ScriptNode("extract", extract),
+    workflow.AgentNode("summary", summaryPrompt, func(ctx context.Context, prompt string) (string, error) {
+        res, err := session.Run(ctx, prompt) // 步骤内跑 agentloop 回合链
+        if err != nil { return "", err }
+        return res.Final, nil
+    }, workflow.WithInputs(map[string]workflow.Binding{
+        "qty": workflow.BindTyped("extract", "qty", workflow.TypeNumber),
+    })),
+)
+eng, err := workflow.New(workflow.Config{Store: store.Checkpoints()}, g)
+res, err := eng.Run(ctx, "run-1", workflow.Values{"order": workflow.String(raw)})
+// res.Status / res.Steps / res.Outputs；挂起时 res.PendingToken → eng.Resume(...)
+```
+
+推导与拒收面见 [ADR-0010](docs/adr/ADR-0010-执行接口两模型分立共享语义不成模型.md) 与 [ADR-0014](docs/adr/ADR-0014-定步执行器装配与workflow命名裁决.md)；真实样例 `examples/workflow`。
 
 ## 运行时可观测（Trace）
 
@@ -186,7 +210,9 @@ _ = sess.Destroy(ctx)
 go test ./... -count=1     # 全量测试（含 kernel 契约套件在内存与 SQLite 上的两遍）
 CGO_ENABLED=0 go run ./examples/embedded-demo    # 中断→恢复，副作用不重放
 CGO_ENABLED=0 go run ./examples/standalone-demo  # SQLite 跨进程续跑
+CGO_ENABLED=0 go run ./examples/workflow         # 定步执行器：并行汇聚 + 条件分支 + Agent 步骤
 GAK_PGREF_DSN=postgres://postgres:postgres@localhost:5432/postgres go test ./cluster -count=1   # cluster 高可用用例（真 PG）
+GAK_PGREF_DSN=postgres://postgres:postgres@localhost:5432/postgres go test ./workflow -count=1  # workflow 真 PG（陈旧结果拒绝 + Gate 并发恢复）
 ```
 
 ## 许可证

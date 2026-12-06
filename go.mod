@@ -8,6 +8,7 @@ require (
 	github.com/oagentkit/guardx v0.30.1
 	github.com/oekit/concurrency v0.43.2
 	github.com/oekit/pkg v0.71.0
+	github.com/oekit/workflow v0.11.6
 	github.com/yi-nology/goagent-kernel v0.82.0
 	modernc.org/sqlite v1.61.0
 )

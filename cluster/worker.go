@@ -10,6 +10,8 @@ import (
 	"github.com/oekit/pkg/errors"
 
 	"github.com/oagentkit/agent/roundguard"
+	"github.com/yi-nology/goagent-kernel/checkpoint"
+	"github.com/yi-nology/goagent-kernel/contract"
 	"github.com/yi-nology/goagent-kernel/eventbus"
 	"github.com/yi-nology/goagent-kernel/taskboard"
 	kw "github.com/yi-nology/goagent-kernel/worker"
@@ -45,6 +47,17 @@ type loopSpec struct {
 	budget       roundguard.Budget
 	approvalGate agentloop.ApprovalGateFunc
 	deltaSink    func(ctx context.Context, sessionID string, payload map[string]any)
+}
+
+// loopSpec 汇总宿主注入面（Start 的 worker 槽与 Approve 的临时执行器同一份）。
+func (c *Cluster) loopSpec() loopSpec {
+	return loopSpec{
+		model:        c.cfg.Model,
+		system:       c.cfg.System,
+		budget:       c.cfg.Budget,
+		approvalGate: c.cfg.ApprovalGate,
+		deltaSink:    c.cfg.DeltaSink,
+	}
 }
 
 // newExecLoop 装配一个执行槽的回合循环（每槽一个 Loop：Loop 的快照序号是
@@ -86,13 +99,7 @@ func (c *Cluster) Start(ctx context.Context) error {
 		cancel()
 		return errors.Wrap(err, "cluster: 装配工具管线失败")
 	}
-	spec := loopSpec{
-		model:        c.cfg.Model,
-		system:       c.cfg.System,
-		budget:       c.cfg.Budget,
-		approvalGate: c.cfg.ApprovalGate,
-		deltaSink:    c.cfg.DeltaSink,
-	}
+	spec := c.loopSpec()
 	for i := 0; i < c.cfg.Workers; i++ {
 		// 每 worker 一个 Loop（装配判据见 newExecLoop 注释）。
 		loop, err := newExecLoop(c.store, pipe, spec)
@@ -162,7 +169,7 @@ func (c *Cluster) runWorker(ctx context.Context, w *executor) {
 
 // claimNext 领下一个可执行的任务（判据与单次 Claim 形态见 claimReadyTask）。
 func (c *Cluster) claimNext(ctx context.Context, w *executor) (taskboard.Task, bool) {
-	return claimReadyTask(ctx, c.board, taskboard.AgentID(w.id), c.env.leaseTTL)
+	return claimReadyTask(ctx, c.env, taskboard.AgentID(w.id), c.env.leaseTTL)
 }
 
 // claimReadyTask 领下一个可执行的任务（进程内 worker 与远程执行机共用）。
@@ -175,8 +182,8 @@ func (c *Cluster) claimNext(ctx context.Context, w *executor) (taskboard.Task, b
 // Claim 一次。列表量随任务数单调涨的 O(n) List 是另一层病灶（方案 C②：
 // pgstore 实现 taskboard.ReadyBoard.ClaimReady 带就绪索引的单查询），
 // 与本改动正交、另行排期（见 issue runtime#24 裁定）。
-func claimReadyTask(ctx context.Context, board *pgstore.BoardStore, agent taskboard.AgentID, leaseTTL time.Duration) (taskboard.Task, bool) {
-	tasks, err := board.List(ctx)
+func claimReadyTask(ctx context.Context, env *execEnv, agent taskboard.AgentID, leaseTTL time.Duration) (taskboard.Task, bool) {
+	tasks, err := env.board.List(ctx)
 	if err != nil {
 		return taskboard.Task{}, false
 	}
@@ -193,7 +200,13 @@ func claimReadyTask(ctx context.Context, board *pgstore.BoardStore, agent taskbo
 		if taskboard.LeaseHeld(t, now) {
 			continue
 		}
-		claimed, err := board.Claim(ctx, t.ID, agent, taskboard.ClaimRequest{TTL: leaseTTL})
+		// 挂起等审批的会话不认领：等待决策是**非终态但不推进**的状态，
+		// 若无脑重领会变成「Run → waiting → Release → Run」的空转风暴。
+		// 判据读 checkpoint 真相（taskboard 状态词表没有 waiting 态，不新造）。
+		if awaitingApproval(ctx, env.store, t.ID) {
+			continue
+		}
+		claimed, err := env.board.Claim(ctx, t.ID, agent, taskboard.ClaimRequest{TTL: leaseTTL})
 		if err != nil {
 			// ErrTaken = 别的副本抢到了；ErrNotFound/ErrTerminal = 状态已变。
 			// **单次 Claim 形态**（runtime#24 方案 C①，对齐 kernel/worker.Loop）：
@@ -204,6 +217,51 @@ func claimReadyTask(ctx context.Context, board *pgstore.BoardStore, agent taskbo
 		return claimed, true
 	}
 	return taskboard.Task{}, false
+}
+
+// awaitingApproval 会话是否挂起等审批（读 checkpoint 真相）。
+//
+// 读不到快照（从未执行）⇒ 不挂起；读失败 ⇒ 视为挂起（fail-closed：宁可少领
+// 一拍，也不把状态不明的任务再执行一遍）。
+func awaitingApproval(ctx context.Context, store *pgstore.Store, id taskboard.TaskID) bool {
+	snap, err := store.Snapshots().Load(ctx, string(id))
+	if err != nil {
+		return !errors.Is(err, checkpoint.ErrNotFound)
+	}
+	return snap.Status == contract.StatusWaitingApproval
+}
+
+// publishSuspended 挂起收场：写结果事件 + 归还任务（**不完成**），同一事务。
+//
+// 为什么不能沿用 Finish：Finish = 写事件 + Complete（任务标 done）。挂起不是
+// 完成——标 done 后任务不可再领，审批恢复入口就断了（issue #81/#84 的实锤
+// 断点）。归还后任务回 open；claimReadyTask 按快照状态跳过它，直到决策落库。
+//
+// 用脱离取消的 ctx：挂起本身就是要释放执行资源，停机窗口里更要落库。
+func publishSuspended(ctx context.Context, env *execEnv, task taskboard.Task, token string, res *agentloop.Result) {
+	payload, err := encodeResult(res)
+	if err != nil {
+		_ = env.board.Release(context.WithoutCancel(ctx), task.ID, token)
+		return
+	}
+	wctx := context.WithoutCancel(ctx)
+	err = env.store.Apply(wctx, func(ctx context.Context) error {
+		if _, ierr := env.store.Events().Insert(ctx, eventbus.Event{
+			SessionID:  string(task.ID),
+			Type:       ResultEventType,
+			Level:      "info",
+			Payload:    payload,
+			OccurredAt: time.Now(),
+		}); ierr != nil {
+			return errors.Wrap(ierr, "cluster: 写挂起事件失败", "task", string(task.ID))
+		}
+		return env.board.Release(ctx, task.ID, token)
+	})
+	if err != nil {
+		// 整批回滚：任务仍被认领，租约到期后可被接管；claimReadyTask 会按
+		// 快照状态跳过 waiting，不会空转。
+		return
+	}
 }
 
 // runClaimedTask 执行一次已认领的任务，并回传结果（进程内 worker 与远程
@@ -233,6 +291,13 @@ func runClaimedTask(ctx context.Context, env *execEnv, loop *agentloop.Loop, tas
 		// 归还用认领时的令牌——租约已易主时它会被判 ErrLeaseLost，忽略即可
 		// （新持有者已经接手，迟到者放不掉别人的闸正是判据要的）。
 		_ = env.board.Release(ctx, task.ID, lease.Token())
+		return
+	}
+
+	// 挂起 ≠ 完成：写 waiting 结果事件并归还任务，**不 Complete**。
+	// 审批恢复入口见 Cluster.Approve（认领 → Loop.Approve → 收场同事务）。
+	if res.Status == contract.StatusWaitingApproval {
+		publishSuspended(ctx, env, task, lease.Token(), res)
 		return
 	}
 

@@ -101,11 +101,15 @@ packages:
   - pkg: examples/workflow
     level: Experimental
     since: v0.10.0
-    reason: 教学样例（Workflow 形态，语言步骤走 preset.Simple）——定步执行器归 runtime#39，不承诺稳定
+    reason: 教学样例（真实定步执行器，依赖图 + 并行汇聚 + 条件分支 + Agent 步骤）——与 workflow 包互为锚，不承诺稳定
   - pkg: externalharness
     level: Experimental
     since: v0.11.0
     reason: 外部 Coding Harness 执行装配面（ADR-0012 / kernel#575）：Adapter 协议面 + 本地进程托管 + 结果三轴归并；首期只有本地执行与四条契约场景，容器隔离、会话续跑、用量采集随 runtime#79 补齐。
+  - pkg: workflow
+    level: Experimental
+    since: v0.14.0
+    reason: 定步流程执行器装配（Graph/Node、kernel checkpoint.BuildPlan 续跑、变量引用、Human Gate 退回/超时/输入摘要）——力学组合 oekit/workflow，判据归 kernel（ADR-0014/0015，runtime#80/#84）
   - pkg: observe
     level: Experimental
     since: v0.9.0

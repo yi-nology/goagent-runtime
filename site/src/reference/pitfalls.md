@@ -14,6 +14,7 @@ title: 坑速查
 
 | 症状 | 真因 | 处置 |
 |---|---|---|
+| 上游产物被覆盖后，旧审批/旧结论仍然被当成有效 | 审批与快照绑定的是路径或步骤 ID，不是被审批内容的内容摘要 | 用 kernel artifact.Ref / Digest 绑定输入版本：workflow 的人工闸已用 artifact.Digest 落 pending_digest，摘要不一致拒绝恢复；Artifact Store（runtime#83）按 artifact.Ref 存取 |
 | 副本接管后，同一个工具被执行了两次 | 未声明业务幂等键。跨副本接管重跑时，幂等闸只能沿用编排侧铸造的 toolCallID —— 这一步要靠模型给出稳定的 tool_call_id | 给工具声明 pipeline.Tool.IdempotencyKey（订单号这类业务稳定键）；声明后同一业务动作无论由哪个副本施加都算同一次，闸判 replayed |
 | 投递任务返回「已被认领」类错误，任务没跑 | 同一会话在集群内有且只有一个副本执行；重复投递命中 taskboard.ErrTaken | 把它当「已在执行」分支处理（等待事件面回传结果），不要重投；重投只会继续命中同一个租约 |
 | 进程重启恢复后直接报错，说历史不完整 | 检查点缺失（外部篡改或实现漂移），不是可猜的状态 | fail-closed 是设计，别绕：修数据源或实现，不要手改快照 |

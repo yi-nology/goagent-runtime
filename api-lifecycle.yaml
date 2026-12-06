@@ -118,6 +118,10 @@ packages:
     level: Experimental
     since: v0.14.0
     reason: 会话控制面装配（K-02 九类指令/能力协商/双条件 CAS 单赢家/会话队列/安全点消费与重启恢复）——判据归 kernel controlplane，运行侧只接 Poll/Ack（ADR-0017，runtime#81）
+  - pkg: profile
+    level: Experimental
+    since: v0.14.0
+    reason: Agent Execution Profile 契约与装配（版本化声明/工作区与权限校验/凭证只引用/K-05 能力匹配/输出 schema 终答校验/四形态 Settings）——函数值仍归宿主，判据归 kernel runner（ADR-0018，runtime#85）
   - pkg: observe
     level: Experimental
     since: v0.9.0

@@ -121,6 +121,8 @@ type RemoteConfig struct {
 	// Control 会话控制面（可选；与 Cluster.Config.Control 同名同义）。
 	// 控制存储必须跨执行机共享，否则暂停/取消只在本机可见。
 	Control agentloop.Control
+	// OutputValidator 终答契约校验（可选；与 Cluster.Config 同名同义）。
+	OutputValidator func(ctx context.Context, content string) error
 	// Schema PG schema 名；零值 = DefaultSchema。
 	Schema string
 }
@@ -281,12 +283,13 @@ func (e *RemoteExecutor) Start(ctx context.Context) error {
 		return errors.Wrap(err, "cluster: 执行机装配工具管线失败")
 	}
 	spec := loopSpec{
-		model:        e.cfg.Model,
-		system:       e.cfg.System,
-		budget:       e.cfg.Budget,
-		approvalGate: e.cfg.ApprovalGate,
-		deltaSink:    e.cfg.DeltaSink,
-		control:      e.cfg.Control,
+		model:           e.cfg.Model,
+		system:          e.cfg.System,
+		budget:          e.cfg.Budget,
+		approvalGate:    e.cfg.ApprovalGate,
+		deltaSink:       e.cfg.DeltaSink,
+		control:         e.cfg.Control,
+		outputValidator: e.cfg.OutputValidator,
 	}
 	// 执行槽 = 自报并发上限：每槽一个 Loop（同一 Loop 的 Run 不得并发）。
 	for i := 0; i < e.cfg.MaxConcurrent; i++ {

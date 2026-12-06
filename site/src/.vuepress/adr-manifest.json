@@ -73,5 +73,10 @@
     "file": "ADR-0017-会话控制面装配与安全点收敛.md",
     "id": "ADR-0017",
     "title": "会话控制面装配与安全点收敛"
+  },
+  {
+    "file": "ADR-0018-Agent-Execution-Profile契约与装配.md",
+    "id": "ADR-0018",
+    "title": "Agent Execution Profile 契约与装配"
   }
 ]

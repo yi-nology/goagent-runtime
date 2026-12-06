@@ -20,6 +20,7 @@
 | ADR-0015 | [Human Gate 持久化挂起与集群恢复](ADR-0015-Human-Gate持久化挂起与集群恢复.md) | 挂起等审批不是完成——Gate 增加输入摘要绑定、决策时限与退回指定节点；集群把 waiting 会话归还任务并按 checkpoint 状态跳过认领，`Cluster.Approve` 走认领 → Loop.Approve → 同事务收场。 | 已采纳 |
 | ADR-0016 | [Workspace 生命周期装配与多副本归属](ADR-0016-Workspace生命周期装配与多副本归属.md) | 工作空间是会话驻留面之上的资源装配——五类作用域各有显式判据，Prepare 按环境指纹幂等复用、Attach 校验归属与代次，快照产出 kernel 修订/清单，多副本靠「存储版本 + 记录代次」CAS 与租约保证同一工作区只有一个写者。 | 已采纳 |
 | ADR-0017 | [会话控制面装配与安全点收敛](ADR-0017-会话控制面装配与安全点收敛.md) | 会话控制面把 K-02 指令接到「持久化 + 双条件 CAS + 安全点消费」上——暂停是控制面事实（checkpoint 留 running 安全点），取消封口，Steer/Queue 用快照消费集合保恰一次，集群暂停任务归还而不完成、Resume 不重复追加输入。 | 已采纳 |
+| ADR-0018 | [Agent Execution Profile 契约与装配](ADR-0018-Agent-Execution-Profile契约与装配.md) | Profile 是版本化声明面（执行体/工作区/权限/凭证引用/预算/输出契约/能力要求），Go 函数值仍归宿主；能力匹配复用 K-05 `runner.Match`，输出契约在终答面校验（不合规不落 succeeded），一份 `Settings` 喂给 Runtime/SessionOptions/Cluster/Remote。 | 已采纳 |
 
 ## 写法约定
 

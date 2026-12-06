@@ -11,7 +11,7 @@ title: 机器事实（包 × 依赖 × 能力）
 要改事实请改源头文件——**手抄一遍就等于多一份会静默失真的真相**。
 :::
 
-## 包清单（26 个包）
+## 包清单（27 个包）
 
 依赖列只列仓外 import；「无」表示只用标准库与本仓包。
 生产行数 = 非测试 .go 文件的非空行数（含注释）。
@@ -21,7 +21,7 @@ title: 机器事实（包 × 依赖 × 能力）
 |---|---|---|---|---|---|
 | `adjudicate` | 1 | 235 | `github.com/oekit/pkg`、`github.com/yi-nology/goagent-kernel` | 副作用未知态的周期裁决（证据回查 → 三态判定 → 落裁决；#1） | README 包表 |
 | `agentiface` | 3 | 170 | `github.com/oagentkit/agent`、`github.com/yi-nology/goagent-kernel` | 三入口 → `oagentkit/agent/iface` 窄接口适配器（agentloop / contract 边界两形态；agent#174——接口本体在 Agent 层，只有装配层能同时看见三套语义） | README 包表 |
-| `agentloop` | 5 | 1687 | `github.com/oagentkit/agent`、`github.com/oekit/pkg`、`github.com/yi-nology/goagent-kernel` | 可恢复回合循环（预算守卫 + 检查点 + 事件） | README 包表 |
+| `agentloop` | 5 | 1706 | `github.com/oagentkit/agent`、`github.com/oekit/pkg`、`github.com/yi-nology/goagent-kernel` | 可恢复回合循环（预算守卫 + 检查点 + 事件） | README 包表 |
 | `artifactstore` | 1 | 135 | `github.com/oekit/pkg`、`github.com/yi-nology/goagent-kernel` | 产物存储 SPI：契约类型全部复用 kernel `artifact`（不可变引用 / 读前摘要校验 / 陈旧拒收 / 血缘双向查询）；本包只定义「存储必须兑现什么」，不存内容判据、不发布事件 | README 包表 |
 | `artifactstore/artifactstoretest` | 1 | 329 | `github.com/oekit/concurrency`、`github.com/yi-nology/goagent-kernel` | 产物存储 SPI 的共享契约套件（适配器接入即验收；含并发写与篡改内容负向用例，硬失败不跳过） | README 包表 |
 | `artifactstore/localfs` | 1 | 418 | `github.com/oekit/pkg`、`github.com/yi-nology/goagent-kernel` | 本地文件系统参考适配器（临时目录 + 原子改名、ID 按 sha256 分片；ID 本身不进路径）；单机形态，不承诺对象存储语义 | README 包表 |
@@ -30,7 +30,7 @@ title: 机器事实（包 × 依赖 × 能力）
 | `bridge/einotool` | 1 | 76 | `github.com/cloudwego/eino/components/tool` | 家族钦定适配器：eino `tool.InvokableTool` → `pipeline.Tool`（副作用闸字段不猜，宿主按业务补） | README 包表 |
 | `bridge/llmchat` | 1 | 153 | `github.com/cloudwego/eino/components/model`、`github.com/cloudwego/eino/schema`、`github.com/oagentkit/llm` | 家族钦定适配器：`oagentkit/llm`（eino 栈）→ `chat.Model`（**嵌套模块**——LLM SDK 边只在 bridge 内，主 module 零 LLM SDK import 的声明面不变） | README 包表 |
 | `chat` | 2 | 225 | 无 | 供应商中立的模型窄接口与消息类型 | README 包表 |
-| `cluster` | 4 | 1537 | `github.com/jackc/pgx/v5`、`github.com/oagentkit/agent`、`github.com/oekit/concurrency`、`github.com/oekit/pkg`、`github.com/yi-nology/goagent-kernel` | 多副本模板装配（PG + worker 池：认领/租约/接管代次、跨副本事件面） | README 包表 |
+| `cluster` | 4 | 1546 | `github.com/jackc/pgx/v5`、`github.com/oagentkit/agent`、`github.com/oekit/concurrency`、`github.com/oekit/pkg`、`github.com/yi-nology/goagent-kernel` | 多副本模板装配（PG + worker 池：认领/租约/接管代次、跨副本事件面） | README 包表 |
 | `containerbackend` | 21 | 4873 | `github.com/oagentkit/guardx`、`github.com/oekit/concurrency`、`github.com/oekit/pkg`、`github.com/yi-nology/goagent-kernel` | 容器执行后端参考实现（Docker / K8s Job / OpenSandbox）——**宿主抄它，不 import 它** | README 包表 |
 | `control` | 5 | 848 | `github.com/oekit/pkg`、`github.com/yi-nology/goagent-kernel` | 会话控制面（kernel `controlplane` 九类指令 + 能力协商 + 双条件 CAS 单赢家 + 会话队列 + 安全点 Pause/Resume/Cancel/Steer/Queue；持久化 Store 支持重启恢复，ADR-0017） | README 包表 |
 | `externalharness` | 5 | 907 | `github.com/oekit/pkg`、`github.com/yi-nology/goagent-kernel` | 外部 Coding Harness 执行装配面（kernel `delegate.Executor` 契约）：Adapter 描述命令/协议，Executor 做进程组托管、超时/取消/截断归并与结果三轴校验——不进入 agentloop（ADR-0010），首期仅本地执行 | README 包表 |
@@ -38,7 +38,8 @@ title: 机器事实（包 × 依赖 × 能力）
 | `pgstore` | 22 | 4211 | `github.com/jackc/pgx/v5`、`github.com/oekit/pkg`、`github.com/yi-nology/goagent-kernel` | PostgreSQL 参考实现：11 面统一门面 + SIGKILL 故障恢复 e2e（自 kernel 迁入） | README 包表 |
 | `pipeline` | 1 | 257 | `github.com/oekit/pkg`、`github.com/yi-nology/goagent-kernel` | 工具注册与副作用施加（幂等键/资源/重试安全性映射） | README 包表 |
 | `preset` | 1 | 183 | `github.com/oagentkit/agent` | 五形态标准装配（ADR-004 (a) 路径：Simple/ReAct/Workflow 步骤/MultiAgent/Longrunning——真装配非转发，与 `examples/` 五形态样例互为锚） | README 包表 |
-| `runtime` | 2 | 592 | `github.com/oagentkit/agent`、`github.com/oekit/pkg`、`github.com/yi-nology/goagent-kernel` | 模板装配（embedded / standalone） | README 包表 |
+| `profile` | 4 | 642 | `github.com/oagentkit/agent`、`github.com/oekit/pkg`、`github.com/yi-nology/goagent-kernel` | Agent Execution Profile 契约与装配（版本化声明 + 工作区/权限一致性 + 凭证只引用 + K-05 能力匹配 + 输出 schema 终答校验；一份 `Settings` 喂 Runtime/SessionOptions/Cluster/Remote，ADR-0018） | README 包表 |
+| `runtime` | 2 | 606 | `github.com/oagentkit/agent`、`github.com/oekit/pkg`、`github.com/yi-nology/goagent-kernel` | 模板装配（embedded / standalone） | README 包表 |
 | `sqliteadapter` | 21 | 4196 | `github.com/oekit/pkg`、`github.com/yi-nology/goagent-kernel`、`modernc.org/sqlite` | SQLite（WAL）参考实现：11 面统一门面（自 kernel 迁入，判据套件同源） | README 包表 |
 | `storage` | 3 | 528 | `github.com/oekit/pkg`、`github.com/yi-nology/goagent-kernel` | 存储判据面（Provider 契约 + 内存实现；**零驱动边**——纯判据包不带数据库驱动，见 #10） | README 包表 |
 | `storage/sqlitestore` | 1 | 56 | `github.com/yi-nology/goagent-kernel` | standalone 形态的 SQLite Provider 绑定（**驱动边只在这一包**：modernc 驱动不进 `storage` 纯判据包） | README 包表 |
@@ -71,6 +72,7 @@ title: 机器事实（包 × 依赖 × 能力）
 | `pgstore` | ✓ | ✓ |
 | `pipeline` | ✓ | ✓ |
 | `preset` | ✓ | ✓ |
+| `profile` | ✓ | ✓ |
 | `runtime` | ✓ | ✓ |
 | `sqliteadapter` | ✓ | ✓ |
 | `storage` | ✓ | ✓ |

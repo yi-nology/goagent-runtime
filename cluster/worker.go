@@ -44,23 +44,25 @@ type execEnv struct {
 // loopSpec 回合循环的装配载荷（宿主注入面；Cluster.Config 与 RemoteConfig
 // 同名同义的字段收进这里，装配点只写一份）。
 type loopSpec struct {
-	model        chat.Model
-	system       string
-	budget       roundguard.Budget
-	approvalGate agentloop.ApprovalGateFunc
-	deltaSink    func(ctx context.Context, sessionID string, payload map[string]any)
-	control      agentloop.Control
+	model           chat.Model
+	system          string
+	budget          roundguard.Budget
+	approvalGate    agentloop.ApprovalGateFunc
+	deltaSink       func(ctx context.Context, sessionID string, payload map[string]any)
+	control         agentloop.Control
+	outputValidator func(ctx context.Context, content string) error
 }
 
 // loopSpec 汇总宿主注入面（Start 的 worker 槽与 Approve 的临时执行器同一份）。
 func (c *Cluster) loopSpec() loopSpec {
 	return loopSpec{
-		model:        c.cfg.Model,
-		system:       c.cfg.System,
-		budget:       c.cfg.Budget,
-		approvalGate: c.cfg.ApprovalGate,
-		deltaSink:    c.cfg.DeltaSink,
-		control:      c.cfg.Control,
+		model:           c.cfg.Model,
+		system:          c.cfg.System,
+		budget:          c.cfg.Budget,
+		approvalGate:    c.cfg.ApprovalGate,
+		deltaSink:       c.cfg.DeltaSink,
+		control:         c.cfg.Control,
+		outputValidator: c.cfg.OutputValidator,
 	}
 }
 
@@ -72,16 +74,17 @@ func (c *Cluster) loopSpec() loopSpec {
 // 统一转发，语义不变）。
 func newExecLoop(store *pgstore.Store, pipe *pipeline.Pipeline, s loopSpec) (*agentloop.Loop, error) {
 	return agentloop.New(agentloop.Config{
-		Model:        s.model,
-		Tools:        pipe,
-		Store:        store.Snapshots(),
-		Joint:        store,
-		Journal:      store.Journal(),
-		Budget:       s.budget,
-		System:       s.system,
-		ApprovalGate: s.approvalGate,
-		DeltaSink:    s.deltaSink, // #61：增量交宿主通道（跨副本传输归宿主）
-		Control:      s.control,
+		Model:           s.model,
+		Tools:           pipe,
+		Store:           store.Snapshots(),
+		Joint:           store,
+		Journal:         store.Journal(),
+		Budget:          s.budget,
+		System:          s.system,
+		ApprovalGate:    s.approvalGate,
+		DeltaSink:       s.deltaSink, // #61：增量交宿主通道（跨副本传输归宿主）
+		Control:         s.control,
+		OutputValidator: s.outputValidator,
 	})
 }
 

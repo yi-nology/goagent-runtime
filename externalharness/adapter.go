@@ -19,6 +19,15 @@
 //     绝不全量继承宿主环境；
 //   - 进程组托管：超时/取消 TERM 整组，宽限后 SIGKILL（procx 单源）；
 //   - stdout/stderr 有采集上限，截断事实结构化透出——截断不得冒充完整成功。
+//
+// # 首批 Adapter
+//
+//   - `NewCLI`：通用 CLI 骨架（版本/健康探测、能力与续跑声明、Build/Parse 注入）；
+//   - `NewCodex`：`codex exec --json` 的协议适配（JSONL 事件、`--output-schema`、
+//     线程/会话标识、用量存在性；续跑通过 Constraints 的 `external_session=` 传入）。
+//
+// Claude Code / OpenCode 的真实二进制与协议适配仍待后续切片；未安装/未验证前
+// 不提供纸面支持。
 package externalharness
 
 import (

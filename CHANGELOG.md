@@ -2,6 +2,31 @@
 
 > 本文件由 `matrix-tools/scripts/gen_changelogs.py` 从 git 历史生成，按 tag 切段、取每段内的 conventional commit 渲染。
 
+## [v0.12.0] — 2026-12-06
+
+### 新增(externalharness)：通用 CLI Adapter + Codex Adapter（Refs #79）
+
+- CLIConfig / CLIAdapter：版本与健康探测（procx 进程组 + 超时 + 环境白名单）、
+  能力与续跑声明、Build/Parse 注入；配置自校验（缺 ID/Binary/VersionArgs/
+  Build/Parse/Offer 名/非法续跑声明即拒）
+- NewCodex：`codex exec --json` 协议适配——JSONL 事件解析（agent_message /
+  thread.started / usage / error）、`--output-schema` 后强制最终消息是合法
+  JSON、`exec resume <session>` 续跑（宿主通过 Constraints 的
+  external_session= 传入）、版本 `codex --version`；不 import Codex SDK
+- 测试：通用 CLI 用测试二进制当假 CLI（跨平台）；Codex 的 argv/解析/错误
+  路径用合成 JSONL；真实 codex 二进制做健康/版本探测（未安装时显式 skip，
+  不发起模型调用）
+- CHANGELOG：新增 v0.12.0 待发版段；补齐 v0.11.0 段缺失条目（生成器对账）
+- site 生成页同步（releases.md / packages.md / llms.txt）
+
+验证：go test ./externalharness、-race、make check（vet/test/deps）、
+site --check、matrix-tools gen_changelogs --check 全绿。
+
+Claude Code / OpenCode 的真实二进制与协议适配未验证，不提供纸面支持；按 #79
+后续切片推进。
+
+Refs #79
+
 ## [v0.11.0] — 2026-12-06
 
 ### 新增(externalharness)：消费 kernel v0.81.1——超时/取消改报 partial（Refs #79）
@@ -220,7 +245,11 @@ oekit 基座与矩阵模块都在高频发版 ⇒ 地板是**跑步机**，落�
 地板 bump：concurrency v0.40.0→v0.43.0、pkg v0.61.5→v0.68.2（logx v0.14.0 indirect 随升）。此前被 main 侧既有基线红（CHANGELOG v0.10.0 段缺失 + 站点生成物未同步，run 46279866801 起）卡住；红已由 #68 修复合入，本 PR 随之更新分支并补一次 packages.md 依赖版本面重生成（gen_reference_pages.mjs --check 绿），7 job 全绿。
 
 
-- 文档(site)：生成物追平 v0.11.0 待发版段
+- 文档(changelog)：预写 v0.11.0 待发版段
+
+* docs(site): 生成物追平 v0.11.0 待发版段
+* docs(changelog): v0.11.0 段补 site 生成物条目
+
 - 文档(site)：生成物追平——依赖地板抬升后的依赖面版本
 
 承接本 PR 的地板抬升（concurrency v0.43.2 / pkg v0.70.1 / logx v0.15.0）：

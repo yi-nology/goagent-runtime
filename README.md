@@ -122,7 +122,7 @@ res, err := session.Run(ctx, "帮我查一下 A 仓库存")
 | `sqliteadapter` | SQLite（WAL）参考实现：11 面统一门面（自 kernel 迁入，判据套件同源） |
 | `pgstore` | PostgreSQL 参考实现：11 面统一门面 + SIGKILL 故障恢复 e2e（自 kernel 迁入） |
 | `runtime` | 模板装配（embedded / standalone） |
-| `workflow` | 定步流程执行器装配（Graph/Node + kernel `checkpoint.BuildPlan` 续跑 + 变量引用 + Human Gate；力学组合 `oekit/workflow`，ADR-0014） |
+| `workflow` | 定步流程执行器装配（Graph/Node + kernel `checkpoint.BuildPlan` 续跑 + 变量引用 + Human Gate + K-03 产物摘要失效（`ArtifactBinder` → `sop.Invalidate`，上游覆盖则下游重跑、并行分支保留）；力学组合 `oekit/workflow`，ADR-0014） |
 | `workspace` | Workspace 生命周期装配（五类作用域 + 环境指纹复用 + Attach 代次 + 租约 + 快照修订 + TTL 回收；复用 `containerbackend` 驻留面，身份/冲突判据归 kernel `artifact`/`worktree`，ADR-0016） |
 | `control` | 会话控制面（kernel `controlplane` 九类指令 + 能力协商 + 双条件 CAS 单赢家 + 会话队列 + 安全点 Pause/Resume/Cancel/Steer/Queue；持久化 Store 支持重启恢复，ADR-0017） |
 | `profile` | Agent Execution Profile 契约与装配（版本化声明 + 工作区/权限一致性 + 凭证只引用 + K-05 能力匹配 + 输出 schema 终答校验；一份 `Settings` 喂 Runtime/SessionOptions/Cluster/Remote，ADR-0018） |

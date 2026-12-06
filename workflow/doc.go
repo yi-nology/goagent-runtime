@@ -16,6 +16,10 @@
 //
 //   - 续跑 / 依赖可信边界 / 已终结不自动重开：checkpoint.BuildPlan；
 //
+//   - 产物失效（可选 ArtifactBinder）：Rerun 前用 sop.Invalidate 按产物摘要
+//     级联失效——上游产物被覆盖则下游重跑、未受影响的并行分支保留；无记录
+//     时 fail-closed（无法判定就重跑，不静默放行）；
+//
 //   - 快照存储与跨进程单调：checkpoint.StoreCAS（Committer 管「抢序号 →
 //     落库 → 失败回滚」的顺序）；
 //

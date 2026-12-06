@@ -220,6 +220,7 @@ oekit 基座与矩阵模块都在高频发版 ⇒ 地板是**跑步机**，落�
 地板 bump：concurrency v0.40.0→v0.43.0、pkg v0.61.5→v0.68.2（logx v0.14.0 indirect 随升）。此前被 main 侧既有基线红（CHANGELOG v0.10.0 段缺失 + 站点生成物未同步，run 46279866801 起）卡住；红已由 #68 修复合入，本 PR 随之更新分支并补一次 packages.md 依赖版本面重生成（gen_reference_pages.mjs --check 绿），7 job 全绿。
 
 
+- 文档(site)：生成物追平 v0.11.0 待发版段
 - 文档(site)：生成物追平——依赖地板抬升后的依赖面版本
 
 承接本 PR 的地板抬升（concurrency v0.43.2 / pkg v0.70.1 / logx v0.15.0）：

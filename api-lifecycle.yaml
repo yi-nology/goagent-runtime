@@ -86,6 +86,10 @@ packages:
     level: Experimental
     since: v0.10.0
     reason: 教学样例（Workflow 形态，语言步骤走 preset.Simple）——定步执行器归 runtime#39，不承诺稳定
+  - pkg: externalharness
+    level: Experimental
+    since: v0.11.0
+    reason: 外部 Coding Harness 执行装配面（ADR-0012 / kernel#575）：Adapter 协议面 + 本地进程托管 + 结果三轴归并；首期只有本地执行与四条契约场景，容器隔离、会话续跑、用量采集随 runtime#79 补齐。
   - pkg: observe
     level: Experimental
     since: v0.9.0

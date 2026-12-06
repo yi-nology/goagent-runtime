@@ -156,6 +156,9 @@ type Node struct {
 	MaxAttempts int
 	// OnError 失败策略（零值 = abort）。
 	OnError ErrorPolicy
+	// Executor 执行体标识（宿主自定词表，如 codex / claude-code；空 = 未声明）。
+	// 本包只携带与投影（事件 step_started 的 executor 键），不解释语义。
+	Executor string
 
 	// AgentPrompt Agent 节点的提示词构造（KindAgent）。
 	AgentPrompt PromptFunc
@@ -197,6 +200,9 @@ func WithMaxAttempts(attempts int) NodeOption {
 
 // WithErrorPolicy 设置失败策略。
 func WithErrorPolicy(p ErrorPolicy) NodeOption { return func(n *Node) { n.OnError = p } }
+
+// WithExecutor 设置执行体标识（宿主自定词表，本包只携带）。
+func WithExecutor(id string) NodeOption { return func(n *Node) { n.Executor = id } }
 
 // WithSubOutput 设置子流程结果 → 本节点输出的映射。
 func WithSubOutput(fn func(res *Result) Values) NodeOption {

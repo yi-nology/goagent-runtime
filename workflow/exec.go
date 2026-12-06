@@ -203,6 +203,7 @@ func (e *Engine) runAttempts(ctx context.Context, st *runState, n Node, in Input
 		}
 		e.emit(ctx, st, EventStepStarted, map[string]any{
 			"node_id": n.ID, "kind": string(n.Kind), "attempt": attempt,
+			"executor": n.Executor,
 		})
 		out, ierr := e.invoke(ctx, st, n, in, attempt)
 		if ierr == nil {

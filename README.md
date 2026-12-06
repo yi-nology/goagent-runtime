@@ -125,6 +125,7 @@ res, err := session.Run(ctx, "帮我查一下 A 仓库存")
 | `workflow` | 定步流程执行器装配（Graph/Node + kernel `checkpoint.BuildPlan` 续跑 + 变量引用 + Human Gate；力学组合 `oekit/workflow`，ADR-0014） |
 | `workspace` | Workspace 生命周期装配（五类作用域 + 环境指纹复用 + Attach 代次 + 租约 + 快照修订 + TTL 回收；复用 `containerbackend` 驻留面，身份/冲突判据归 kernel `artifact`/`worktree`，ADR-0016） |
 | `control` | 会话控制面（kernel `controlplane` 九类指令 + 能力协商 + 双条件 CAS 单赢家 + 会话队列 + 安全点 Pause/Resume/Cancel/Steer/Queue；持久化 Store 支持重启恢复，ADR-0017） |
+| `profile` | Agent Execution Profile 契约与装配（版本化声明 + 工作区/权限一致性 + 凭证只引用 + K-05 能力匹配 + 输出 schema 终答校验；一份 `Settings` 喂 Runtime/SessionOptions/Cluster/Remote，ADR-0018） |
 | `preset` | 五形态标准装配（ADR-004 (a) 路径：Simple/ReAct/Workflow 步骤/MultiAgent/Longrunning——真装配非转发，与 `examples/` 五形态样例互为锚） |
 | `cluster` | 多副本模板装配（PG + worker 池：认领/租约/接管代次、跨副本事件面） |
 | `observe` | eventbus → 宿主回调（薄转发，不 Interpret 语义） |
@@ -199,6 +200,19 @@ dec, _ := ctrl.Submit(ctx, control.Request{
 // 运行在安全点收敛：Result.Paused=true；恢复：
 st, _ := sess.ControlState(ctx)
 dec, res, _ := sess.Resume(ctx, "resume-1", st.Epoch, "ops", "继续")
+```
+
+执行 Profile（issue #85，Experimental since v0.14.0）：把「执行体类型、工作区/权限、凭证引用、预算、输出契约、能力要求」收成一份版本化声明；Model/Tools/Observer 等 Go 函数值仍由宿主注入。能力匹配复用 K-05 `runner.Match`（缺能力/隔离不足/配额不足/亲和冲突原样带回），凭证只以引用出现（解析值只在 `Settings.CredentialEnv`），输出 schema 在终答面校验（不合规不落 succeeded）。一份 `Settings` 同时喂 Runtime / SessionOptions / Cluster / Remote。推导与边界见 [ADR-0018](docs/adr/ADR-0018-Agent-Execution-Profile契约与装配.md)。
+
+```go
+settings, _ := profile.Binding{
+    Profile: p, Descriptor: desc, Available: capacity,
+    Schemas: schemas, Credentials: creds,
+}.Resolve(ctx)
+rt, _ := runtime.NewEmbedded(runtime.Config{
+    Model: model, Tools: tools,
+    Budget: settings.Budget, OutputValidator: settings.OutputValidator(),
+})
 ```
 
 ## 执行模型（Loop 与 Workflow 分立）

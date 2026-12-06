@@ -156,6 +156,12 @@ type Config struct {
 	// Paused；Steer/Queue ⇒ 注入一条用户消息后继续。队列消费的幂等由快照
 	// 的 control_consumed 集合兜底（见 fieldControlConsumed）。
 	Control Control
+	// OutputValidator 终答校验（可选；nil = 不校验）。
+	//
+	// 只在模型给出**终答**（本轮没有工具调用）时调用；返回值非 nil ⇒ 本次
+	// 按 failed 收场（结果内容不当作 succeeded），错误上抛。结构化输出/契约
+	// 校验归宿主，本包只负责「不合规不当成功」这条判据。
+	OutputValidator func(ctx context.Context, content string) error
 }
 
 // Result 一次 Run 的结果。
@@ -614,6 +620,19 @@ func (l *Loop) drive(ctx context.Context, st *runState) (*Result, error) {
 		}
 
 		if len(calls) == 0 {
+			if l.cfg.OutputValidator != nil {
+				if err := l.cfg.OutputValidator(ctx, resp.Content); err != nil {
+					st.res.Status = contract.StatusFailed
+					l.emit(ctx, st, EventSessionState, map[string]any{
+						"status": contract.StatusFailed,
+						"error":  "输出不符合契约: " + err.Error(),
+					})
+					if cerr := l.commit(ctx, st, contract.StatusFailed); cerr != nil {
+						err = errors.Append(err, errors.Wrap(cerr, "失败状态落库失败"))
+					}
+					return st.res, errors.Wrap(err, "模型输出不符合契约", "session", st.sessionID)
+				}
+			}
 			st.res.Status = contract.StatusSucceeded
 			st.res.Final = resp.Content
 			break

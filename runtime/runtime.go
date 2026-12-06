@@ -80,6 +80,9 @@ type Config struct {
 	// 入口返回 control.ErrNotConfigured）。装上后运行在安全点消费
 	// Pause/Cancel/Steer/Queue，`Session.Resume` 从暂停点继续。
 	Controller *control.Controller
+	// OutputValidator 终答契约校验（可选；nil = 不校验）。返回值非 nil ⇒
+	// 本轮按 failed 收场，不把不合规内容当成 succeeded。
+	OutputValidator func(ctx context.Context, content string) error
 }
 
 // Runtime 装配完成的运行时。
@@ -306,19 +309,28 @@ func (r *Runtime) buildLoop(opts SessionOptions) (*agentloop.Loop, error) {
 		ctl = r.cfg.Controller
 	}
 	return agentloop.New(agentloop.Config{
-		Model:        r.cfg.Model,
-		Tools:        pipe,
-		Store:        r.store,
-		Emitter:      r.emitter,
-		Joint:        r.joint,
-		Bus:          r.loopBus,
-		Budget:       budget,
-		System:       system,
-		ApprovalGate: r.cfg.ApprovalGate,
-		Journal:      r.cfg.Journal,
-		Reconcile:    opts.Reconcile,
-		Control:      ctl,
+		Model:           r.cfg.Model,
+		Tools:           pipe,
+		Store:           r.store,
+		Emitter:         r.emitter,
+		Joint:           r.joint,
+		Bus:             r.loopBus,
+		Budget:          budget,
+		System:          system,
+		ApprovalGate:    r.cfg.ApprovalGate,
+		Journal:         r.cfg.Journal,
+		Reconcile:       opts.Reconcile,
+		Control:         ctl,
+		OutputValidator: outputValidator(opts.OutputValidator, r.cfg.OutputValidator),
 	})
+}
+
+// outputValidator 会话级覆盖优先；nil = 继承 Runtime 级。
+func outputValidator(override, base func(context.Context, string) error) func(context.Context, string) error {
+	if override != nil {
+		return override
+	}
+	return base
 }
 
 // durableEmitter 把 eventbus.DurablePublisher 包成 agentloop.Emitter。

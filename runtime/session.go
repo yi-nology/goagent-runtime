@@ -49,6 +49,9 @@ type SessionOptions struct {
 	// 按 sessionID 过滤（只收本会话事件）。detach 归 Runtime.Close——
 	// 会话对象没有 Close。
 	Observer observe.Sink
+	// OutputValidator 本会话终答契约校验；nil = 继承 Runtime 级（见
+	// runtime.Config.OutputValidator）。
+	OutputValidator func(ctx context.Context, content string) error
 	// Reconcile 本会话的账目裁决钩子（kernel invocation 契约的宿主裁决面；
 	// 可选，nil = 不裁决——恢复遇到 uncertain/executing 账目时只报告不裁决）。
 	//
@@ -276,7 +279,7 @@ func (r *Runtime) NewSession(_ context.Context, opts SessionOptions) (*Session, 
 		return nil, err
 	}
 	s := &Session{rt: r, id: opts.ID}
-	if opts.System != "" || opts.Budget != nil || opts.Tools != nil || opts.Reconcile != nil {
+	if opts.System != "" || opts.Budget != nil || opts.Tools != nil || opts.Reconcile != nil || opts.OutputValidator != nil {
 		loop, err := r.buildLoop(opts)
 		if err != nil {
 			return nil, errors.Wrap(err, "会话覆盖装配失败", "session", opts.ID)

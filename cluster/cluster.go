@@ -190,6 +190,9 @@ type Config struct {
 	// 消费 Pause/Cancel/Steer/Queue，暂停会话不重复认领；控制存储必须跨副本
 	// 共享（内存实现只适合单机/测试）。
 	Control agentloop.Control
+	// OutputValidator 终答契约校验（可选；nil = 不校验）。不合规结果不落
+	// succeeded。
+	OutputValidator func(ctx context.Context, content string) error
 }
 
 // Cluster 多副本集群运行时。

@@ -43,7 +43,7 @@ title: 机器事实（包 × 依赖 × 能力）
 | `storage/sqlitestore` | 1 | 56 | `github.com/yi-nology/goagent-kernel` | standalone 形态的 SQLite Provider 绑定（**驱动边只在这一包**：modernc 驱动不进 `storage` 纯判据包） | README 包表 |
 | `trace` | 2 | 559 | `github.com/yi-nology/goagent-kernel` | Trace 读模型：事件流 → Session/Run/Turn/ToolCall 层级投影 + 运营八问查询（#42） | README 包表 |
 | `workflow` | 9 | 2778 | `github.com/oekit/pkg`、`github.com/oekit/workflow`、`github.com/yi-nology/goagent-kernel` | 定步流程执行器装配（Graph/Node + kernel `checkpoint.BuildPlan` 续跑 + 变量引用 + Human Gate；力学组合 `oekit/workflow`，ADR-0014） | README 包表 |
-| `workspace` | 6 | 1720 | `github.com/oagentkit/guardx`、`github.com/oekit/pkg`、`github.com/yi-nology/goagent-kernel` | Workspace 生命周期装配（五类作用域 + 环境指纹复用 + Attach 代次 + 租约 + 快照修订 + TTL 回收；复用 `containerbackend` 驻留面，身份/冲突判据归 kernel `artifact`/`worktree`，ADR-0016） | README 包表 |
+| `workspace` | 6 | 1722 | `github.com/oagentkit/guardx`、`github.com/oekit/pkg`、`github.com/yi-nology/goagent-kernel` | Workspace 生命周期装配（五类作用域 + 环境指纹复用 + Attach 代次 + 租约 + 快照修订 + TTL 回收；复用 `containerbackend` 驻留面，身份/冲突判据归 kernel `artifact`/`worktree`，ADR-0016） | README 包表 |
 
 ## README 包表 ⇄ 磁盘目录（对账）
 

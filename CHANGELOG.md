@@ -2,6 +2,23 @@
 
 > 本文件由 `matrix-tools/scripts/gen_changelogs.py` 从 git 历史生成，按 tag 切段、取每段内的 conventional commit 渲染。
 
+## [v0.13.0] — 2026-12-06
+
+### 新增(artifactstore/s3)：对象存储适配器 + minio 真服务验收（R-04 / #83）
+
+- artifactstore/s3（嵌套模块）：AWS SDK 边只在模块内，主 module 的
+  「零对象存储 SDK」声明面不变；blob 内容寻址 + meta 条件创建
+  （If-None-Match: *），412 后读既有登记裁决不可变
+  （异摘要 ErrImmutable / 同摘要不同登记 ErrMetadataConflict）
+- 同一份 artifactstoretest 契约套件在真 minio 上跑第二遍（14 场景全绿）
+- make artifact-s3-e2e：本机起 minio server → 跑契约 → 拆；缺 minio 明确报错
+- CI 新增 artifact-s3 作业（嵌套模块 build/vet/单测，防腐化）
+- README 包表 / api-lifecycle 登记
+
+验证：go build/vet/test、artifact-s3-e2e（真 minio）、site 生成页同步。
+
+Refs #83
+
 ## [v0.12.0] — 2026-12-06
 
 ### 新增(artifactstore)：产物存储 SPI + 本地适配器（R-04 / #83）

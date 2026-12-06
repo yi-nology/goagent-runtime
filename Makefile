@@ -1,4 +1,4 @@
-.PHONY: check test vet build demo deps race
+.PHONY: check test vet build demo deps race artifact-s3-e2e
 
 check: vet test deps
 
@@ -150,3 +150,39 @@ osb-e2e:
 		go test ./containerbackend/ -run '^TestOpenSandboxRealServer' -v -count=1 -timeout 20m || { \
 	  echo "OpenSandbox 真服务验收未通过（见上方输出）"; exit 1; }
 	@echo "OpenSandbox 真服务验收 ✓（线上契约三面对齐）"
+
+# ── 对象存储真服务验收（产物存储 SPI 的线上契约）─────────────────────────
+#
+# 条件创建（If-None-Match: * 的 412）、内容寻址、分页列举这些线上语义没有
+# 替身可证——内存假服务只能证自家映射自洽。入口用真 minio server 起一个
+# 本地端点，把同一份 artifactstoretest 契约套件再跑一遍。
+#
+# 不进 check：需要真服务（与 k8s-e2e / osb-e2e 同一条纪律——check 必须在
+# 任何机器上一条命令可跑）。CI 的 artifact-s3 作业只做 build/vet/单测；
+# 真服务验收由本目标在装好 minio 的机器上执行。
+#
+# 前置：`minio` 在 PATH，或用 MINIO=/path/to/minio 指定；缺了**明确报错**。
+MINIO ?= minio
+S3_E2E_PORT ?= 19000
+artifact-s3-e2e:
+	@command -v $(MINIO) >/dev/null 2>&1 || { \
+	  echo "$(MINIO) 未找到：对象存储真服务验收需要 minio server（brew install minio 或 go install github.com/minio/minio@latest）。"; exit 1; }
+	@set -e; \
+	dir=$$(mktemp -d); \
+	log=$$dir/minio.log; \
+	MINIO_ROOT_USER=minioadmin MINIO_ROOT_PASSWORD=minioadmin \
+	  $(MINIO) server --address 127.0.0.1:$(S3_E2E_PORT) $$dir/data >$$log 2>&1 & \
+	pid=$$!; \
+	trap 'kill $$pid >/dev/null 2>&1 || true; wait $$pid 2>/dev/null || true; rm -rf $$dir' EXIT; \
+	for i in $$(seq 1 60); do \
+	  if curl -sf -o /dev/null "http://127.0.0.1:$(S3_E2E_PORT)/minio/health/live"; then break; fi; \
+	  sleep 1; \
+	done; \
+	curl -sf -o /dev/null "http://127.0.0.1:$(S3_E2E_PORT)/minio/health/live" || { echo "minio 60s 内没起来："; cat $$log; exit 1; }; \
+	echo "▸ 跑对象存储契约套件（真 minio @ 127.0.0.1:$(S3_E2E_PORT)）"; \
+	cd artifactstore/s3 && \
+	GAK_ARTIFACT_S3_ENDPOINT="http://127.0.0.1:$(S3_E2E_PORT)" \
+	GAK_ARTIFACT_S3_ACCESS_KEY=minioadmin \
+	GAK_ARTIFACT_S3_SECRET_KEY=minioadmin \
+	go test ./... -run '^TestContract' -v -count=1 -timeout 5m
+	@echo "对象存储真服务验收 ✓（同一份 artifactstoretest 套件第二遍全绿）"

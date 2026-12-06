@@ -131,6 +131,22 @@ jobs:
           go build ./...
           go vet ./...
           go test ./...
+  artifact-s3:
+    name: artifactstore/s3（嵌套模块：对象存储 SDK 边只在这里）
+    # 真服务（条件创建 412 / 内容寻址 / 分页列举）由 make artifact-s3-e2e 在
+    # 装有 minio 的机器上执行；本作业只守编译面与单测，保证嵌套模块不腐化。
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v6
+        with:
+          go-version: '1.27'
+      - name: build + vet + test（artifactstore/s3）
+        working-directory: artifactstore/s3
+        run: |
+          go build ./...
+          go vet ./...
+          go test ./... -count=1
   site:
     name: 站点构建（生成页同步 + 链接门禁 + 构建）
     # 站点的「机器事实 / 门禁体系 / 坑速查」三页是**生成物**：由

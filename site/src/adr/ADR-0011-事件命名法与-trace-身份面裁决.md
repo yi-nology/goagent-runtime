@@ -49,3 +49,15 @@ description: 事件命名法 snake_case 为法、`agent.*` 冻结不扩张、run
 
 （#42 修订输入第 3 条）Trace 投影不得把事件总线当可查询状态面——八问查询全部走本 ADR 定义的读模型（`trace.Collector`），事件只进投影、不被当库查。这与 #38 的「读模型不另造状态面」是同一条纪律的两面。
 
+
+---
+
+## 后续（2026-12-06，runtime#87）
+
+Trace 读模型在同一 **Session → Run** 读面下增加 **Step → Attempt** 层级
+（`workflow.*` 事件投影，单源仍是本仓 `workflow` 包的事件常量）。Step 带
+kind / executor / 人工闸令牌 / 被审批输入摘要，Attempt 带尝试号与失败原因；
+与 Loop 的 Turn/ToolCall 并列而不合并（ADR-0010：两种执行模型不压成一个）。
+用量改为两轴读：`Usage` = 已上报轮次合计，`UsageSummary` 另给已上报/未上报
+轮次数——「未上报」不再被静默当成 0。
+

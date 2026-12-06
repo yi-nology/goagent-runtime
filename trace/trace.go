@@ -3,9 +3,15 @@
 // # 定位：事件是真相，这里只投影
 //
 // kernel eventbus 给事件面判据，本包把事件流投影成
-// Session → Run → Turn → LLM Call / Tool Call 的层级视图，并回答运营侧
-// 的八问。**不落库、不解释判据、不改事件面**——层级是读模型，删掉它
+// Session → Run → {Turn → ToolCall | Step → Attempt} 的层级视图，并回答
+// 运营侧的八问。**不落库、不解释判据、不改事件面**——层级是读模型，删掉它
 // 不损失任何状态。
+//
+// 两种执行模型共享 Session→Run 读面、但控制流分层不同（ADR-0010）：
+// Loop 走 Turn/ToolCall（回合由模型驱动），Pipeline 走 Step/Attempt
+// （步骤由依赖图驱动）。Step 带 kind / executor / 人工闸令牌 / 被审批输入
+// 摘要；Attempt 带尝试号与失败原因——「谁执行的、第几次、审批绑定哪版」
+// 在同一查询面可答。
 //
 // # 挂载
 //
@@ -32,8 +38,9 @@
 //     + 挂起调用 ID）
 //  7. 为什么最终进入 failed？                → TerminalFailure（终态 failed
 //     的错误文本）
-//  8. 消耗了多少 Token？                     → Usage（chat.ChatResponse.Usage
-//     随 round 事件出面后聚合；模型未上报 = 零值，不猜）
+//  8. 消耗了多少 Token？                     → Usage / UsageSummary
+//     （chat.ChatResponse.Usage 随 round 事件出面后聚合；**未上报 = unknown，
+//     不补零**——Usage 只返回已知合计，UsageSummary 另给已上报/未上报轮次）
 //
 // # 层级与身份
 //
@@ -101,14 +108,26 @@ type RunTrace struct {
 	PendingCallID string
 	// Turns 回合（按 round_start 到达序）。
 	Turns []TurnTrace
-	// Usage 本 Run 的 Token 聚合（模型上报了才有；未上报为零值）。
+	// Steps 定步执行模型的步骤/尝试（workflow.* 事件投影；Loop 运行为空）。
+	// 与 Turns 并列：两种执行模型共享 Session→Run 读面，但控制流不同（ADR-0010）。
+	Steps []StepTrace
+	// Usage 本 Run 中**已上报**轮次的 Token 合计（未上报轮次不计入，
+	// 不补零——零值可能是「真零」也可能是「没数据」，两者由下面的计数区分）。
 	Usage chat.Usage
+	// UsageReportedTurns / UsageUnknownTurns 已上报 / 未上报用量的轮次数。
+	// 两者之和 = Turns 数（每个 round_start 恰好归入一类）。
+	UsageReportedTurns int
+	UsageUnknownTurns  int
 }
 
 // TurnTrace 一个回合（副本形态）。
 type TurnTrace struct {
 	Round     int
 	StartedAt time.Time
+	// Usage 本回合模型上报的用量；UsageReported=false 时本字段无意义
+	//（「未上报」不是「上报了 0」）。
+	Usage         chat.Usage
+	UsageReported bool
 	// ToolCalls 本回合的工具调用（按 call_id 配对计时）。
 	ToolCalls []ToolCallTrace
 }
@@ -149,15 +168,24 @@ func (c *Collector) Handle(ev eventbus.Event) {
 	}
 	run := sess.run(runID, at)
 
+	if handleWorkflow(run, ev.Type, ev.Payload, at) {
+		return
+	}
+
 	switch ev.Type {
 	case agentloop.EventRoundStart:
 		turn := TurnTrace{Round: payloadInt(ev.Payload, "round"), StartedAt: at}
-		run.Turns = append(run.Turns, turn)
 		if u, ok := payloadUsage(ev.Payload["usage"]); ok {
+			turn.Usage = u
+			turn.UsageReported = true
 			run.Usage.PromptTokens += u.PromptTokens
 			run.Usage.CompletionTokens += u.CompletionTokens
 			run.Usage.TotalTokens += u.TotalTokens
+			run.UsageReportedTurns++
+		} else {
+			run.UsageUnknownTurns++
 		}
+		run.Turns = append(run.Turns, turn)
 	case agentloop.EventToolCall:
 		call := ToolCallTrace{
 			CallID:    payloadString(ev.Payload, "call_id"),
@@ -318,17 +346,42 @@ func (c *Collector) TerminalFailure(sessionID string) (string, bool) {
 	return "", false
 }
 
-// Usage 问 8：会话 Token 聚合（全部 Run 求和；模型未上报的轮次不计——
-// 零值是「没数据」不是「没消耗」，不猜）。
+// UsageSummary 问 8 的完整读数：已知合计 + 已上报/未上报轮次。
+//
+// 为什么不能只返回 chat.Usage：零值同时表示「模型上报了 0」与「模型没上报」，
+// 成本/配额判断必须能把两者分开（外部 Harness 常不回报用量）。
+type UsageSummary struct {
+	// Known 已上报轮次的合计（未上报轮次不计入）。
+	Known chat.Usage
+	// ReportedTurns / UnknownTurns 已上报 / 未上报用量的轮次数。
+	ReportedTurns int
+	UnknownTurns  int
+}
+
+// Complete 报告用量的「可知性」是否完整：没有未上报轮次。
+//
+// 注意它不表示「用量大于 0」——完整上报的全零用量也是 Complete。
+func (u UsageSummary) Complete() bool { return u.UnknownTurns == 0 }
+
+// Usage 问 8：会话 Token 的**已知合计**（全部 Run 中已上报轮次求和）。
+//
+// 未上报轮次不计入（不补零）。需要区分「真零」与「未知」用 UsageSummary。
 func (c *Collector) Usage(sessionID string) chat.Usage {
+	return c.UsageSummary(sessionID).Known
+}
+
+// UsageSummary 问 8 的完整读数（已知合计 + 未知轮次数）。
+func (c *Collector) UsageSummary(sessionID string) UsageSummary {
 	c.mu.Lock()
 	defer c.mu.Unlock()
-	var out chat.Usage
+	var out UsageSummary
 	if s := c.sessions[sessionID]; s != nil {
 		for _, run := range s.Runs {
-			out.PromptTokens += run.Usage.PromptTokens
-			out.CompletionTokens += run.Usage.CompletionTokens
-			out.TotalTokens += run.Usage.TotalTokens
+			out.Known.PromptTokens += run.Usage.PromptTokens
+			out.Known.CompletionTokens += run.Usage.CompletionTokens
+			out.Known.TotalTokens += run.Usage.TotalTokens
+			out.ReportedTurns += run.UsageReportedTurns
+			out.UnknownTurns += run.UsageUnknownTurns
 		}
 	}
 	return out
@@ -359,6 +412,12 @@ func (r RunTrace) clone() RunTrace {
 			if r.Turns[i].ToolCalls != nil {
 				out.Turns[i].ToolCalls = append([]ToolCallTrace(nil), r.Turns[i].ToolCalls...)
 			}
+		}
+	}
+	if r.Steps != nil {
+		out.Steps = make([]StepTrace, len(r.Steps))
+		for i := range r.Steps {
+			out.Steps[i] = r.Steps[i].clone()
 		}
 	}
 	return out

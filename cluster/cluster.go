@@ -186,6 +186,10 @@ type Config struct {
 	// 注入后的 ctx 同时是模型调用与工具执行的 ctx ⇒ 工具/闸都能读到身份面。
 	// nil = 不注入（闸在 worker 侧读不到请求身份，宿主自行兜底）。
 	GateIdentity func(ctx context.Context, t taskboard.Task) context.Context
+	// Control 会话控制面（可选；nil = 不接控制面）。非 nil 时 worker 在安全点
+	// 消费 Pause/Cancel/Steer/Queue，暂停会话不重复认领；控制存储必须跨副本
+	// 共享（内存实现只适合单机/测试）。
+	Control agentloop.Control
 }
 
 // Cluster 多副本集群运行时。
@@ -272,6 +276,7 @@ func New(ctx context.Context, cfg Config, dsn string) (*Cluster, error) {
 			board:        board,
 			leaseTTL:     cfg.LeaseTTL,
 			gateIdentity: cfg.GateIdentity,
+			control:      cfg.Control,
 		},
 		baselines: map[string]uint64{},
 		drainCh:   make(chan struct{}),
@@ -437,6 +442,12 @@ type resultPayload struct {
 	// PendingCallID 挂起等审批的调用 ID（Status=waiting_approval 时有值；
 	// Cluster.Approve 的锚点）。挂起结果经事件面回传，等待方据此落决策。
 	PendingCallID string `json:"pending_call_id,omitempty"`
+	// Paused 控制面暂停收敛（Status=running；任务已归还，等 Resume）。
+	Paused bool `json:"paused,omitempty"`
+	// ControlCommandID 触发暂停/取消的指令 ID。
+	ControlCommandID string `json:"control_command_id,omitempty"`
+	// ControlAckFailed 控制面 Ack 失败次数（进度已提交、控制面未收口）。
+	ControlAckFailed int `json:"control_ack_failed,omitempty"`
 }
 
 // encodeResult 结果 → 事件载荷。
@@ -445,13 +456,16 @@ func encodeResult(res *agentloop.Result) (map[string]any, error) {
 		return nil, errors.New("cluster: 结果为空（无内容可回传）")
 	}
 	raw, err := json.Marshal(resultPayload{
-		RunID:         res.RunID,
-		Status:        res.Status,
-		Final:         res.Final,
-		Rounds:        res.Rounds,
-		ToolCalls:     res.ToolCalls,
-		Uncertain:     res.Uncertain,
-		PendingCallID: res.PendingCallID,
+		RunID:            res.RunID,
+		Status:           res.Status,
+		Final:            res.Final,
+		Rounds:           res.Rounds,
+		ToolCalls:        res.ToolCalls,
+		Uncertain:        res.Uncertain,
+		PendingCallID:    res.PendingCallID,
+		Paused:           res.Paused,
+		ControlCommandID: res.ControlCommandID,
+		ControlAckFailed: res.ControlAckFailed,
 	})
 	if err != nil {
 		return nil, errors.Wrap(err, "cluster: 结果序列化失败")
@@ -470,13 +484,16 @@ func decodeResult(payload map[string]any) (*agentloop.Result, error) {
 		return nil, errors.Wrap(err, "cluster: 结果载荷解析失败")
 	}
 	return &agentloop.Result{
-		RunID:         p.RunID,
-		Status:        p.Status,
-		Final:         p.Final,
-		Rounds:        p.Rounds,
-		ToolCalls:     p.ToolCalls,
-		Uncertain:     p.Uncertain,
-		PendingCallID: p.PendingCallID,
+		RunID:            p.RunID,
+		Status:           p.Status,
+		Final:            p.Final,
+		Rounds:           p.Rounds,
+		ToolCalls:        p.ToolCalls,
+		Uncertain:        p.Uncertain,
+		PendingCallID:    p.PendingCallID,
+		Paused:           p.Paused,
+		ControlCommandID: p.ControlCommandID,
+		ControlAckFailed: p.ControlAckFailed,
 	}, nil
 }
 

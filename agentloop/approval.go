@@ -120,12 +120,20 @@ func (l *Loop) Approve(ctx context.Context, sessionID string, callID string, app
 	if err := l.committer.SeedFromStore(ctx, sessionID); err != nil {
 		return nil, errors.Wrap(err, "回灌快照序号基线失败", "session", sessionID)
 	}
-	snap, messages, done, err := l.loadHistory(ctx, sessionID)
+	snap, messages, done, consumed, err := l.loadHistory(ctx, sessionID)
 	if err != nil {
 		return nil, err
 	}
 	if snap == nil || snap.Status != StatusAwaitingApproval {
 		return nil, errors.Newf("会话不在挂起等审批状态（无待答复调用）: %s", sessionID)
+	}
+	st := newRunState(sessionID, l.newRunID(), messages, done, consumed, snap)
+	res := st.res
+	// 取消封口优先于审批：已取消的会话不因迟到的 Approve 再施加一次副作用。
+	if cancelled, err := l.controlCancelled(ctx, st); err != nil {
+		return res, err
+	} else if cancelled {
+		return res, nil
 	}
 	pending := pendingCallID(messages)
 	if pending == "" {
@@ -135,8 +143,6 @@ func (l *Loop) Approve(ctx context.Context, sessionID string, callID string, app
 		return nil, errors.Newf("callID 不匹配挂起调用: 挂起=%s 传入=%s", pending, callID)
 	}
 
-	st := newRunState(sessionID, l.newRunID(), messages, done, snap)
-	res := st.res
 	if approved {
 		// 恢复**完整**调用（含参数）：获批的是带参数的具体动作，只恢复
 		// ID+工具名会让执行体收到空参数（施加的不是获批的动作）。

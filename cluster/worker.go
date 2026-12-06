@@ -37,6 +37,8 @@ type execEnv struct {
 	board        *pgstore.BoardStore
 	leaseTTL     time.Duration
 	gateIdentity func(ctx context.Context, t taskboard.Task) context.Context
+	// control 会话控制面（可选；nil = 不接控制面，暂停/取消不可用）。
+	control agentloop.Control
 }
 
 // loopSpec 回合循环的装配载荷（宿主注入面；Cluster.Config 与 RemoteConfig
@@ -47,6 +49,7 @@ type loopSpec struct {
 	budget       roundguard.Budget
 	approvalGate agentloop.ApprovalGateFunc
 	deltaSink    func(ctx context.Context, sessionID string, payload map[string]any)
+	control      agentloop.Control
 }
 
 // loopSpec 汇总宿主注入面（Start 的 worker 槽与 Approve 的临时执行器同一份）。
@@ -57,6 +60,7 @@ func (c *Cluster) loopSpec() loopSpec {
 		budget:       c.cfg.Budget,
 		approvalGate: c.cfg.ApprovalGate,
 		deltaSink:    c.cfg.DeltaSink,
+		control:      c.cfg.Control,
 	}
 }
 
@@ -77,6 +81,7 @@ func newExecLoop(store *pgstore.Store, pipe *pipeline.Pipeline, s loopSpec) (*ag
 		System:       s.system,
 		ApprovalGate: s.approvalGate,
 		DeltaSink:    s.deltaSink, // #61：增量交宿主通道（跨副本传输归宿主）
+		Control:      s.control,
 	})
 }
 
@@ -203,7 +208,12 @@ func claimReadyTask(ctx context.Context, env *execEnv, agent taskboard.AgentID, 
 		// 挂起等审批的会话不认领：等待决策是**非终态但不推进**的状态，
 		// 若无脑重领会变成「Run → waiting → Release → Run」的空转风暴。
 		// 判据读 checkpoint 真相（taskboard 状态词表没有 waiting 态，不新造）。
-		if awaitingApproval(ctx, env.store, t.ID) {
+		if awaitingApproval(ctx, env.store, t.ID) && !cancelledSession(ctx, env.control, t.ID) {
+			continue
+		}
+		// 暂停收敛的会话不认领：等宿主投递 Resume 后控制面不再返回 Pause，
+		// 任务才重新可领（否则会 Run → Paused → Release → Run 空转）。
+		if pausedSession(ctx, env.control, t.ID) {
 			continue
 		}
 		claimed, err := env.board.Claim(ctx, t.ID, agent, taskboard.ClaimRequest{TTL: leaseTTL})
@@ -229,6 +239,42 @@ func awaitingApproval(ctx context.Context, store *pgstore.Store, id taskboard.Ta
 		return !errors.Is(err, checkpoint.ErrNotFound)
 	}
 	return snap.Status == contract.StatusWaitingApproval
+}
+
+// cancelledSession 会话是否已被控制面取消（读失败按未取消处理——取消只影响
+// 是否允许认领等待审批的任务，误判成取消会让挂起任务被提前收场）。
+func cancelledSession(ctx context.Context, ctl agentloop.Control, id taskboard.TaskID) bool {
+	if ctl == nil {
+		return false
+	}
+	signals, err := ctl.Poll(ctx, string(id))
+	if err != nil {
+		return false
+	}
+	for _, sig := range signals {
+		if sig.Type == agentloop.SignalCancel {
+			return true
+		}
+	}
+	return false
+}
+
+// pausedSession 会话是否处于控制面暂停（读控制面真相；读失败按暂停处理，
+// 宁可少领一拍也不在暂停期间再执行一轮）。
+func pausedSession(ctx context.Context, ctl agentloop.Control, id taskboard.TaskID) bool {
+	if ctl == nil {
+		return false
+	}
+	signals, err := ctl.Poll(ctx, string(id))
+	if err != nil {
+		return true
+	}
+	for _, sig := range signals {
+		if sig.Type == agentloop.SignalPause {
+			return true
+		}
+	}
+	return false
 }
 
 // publishSuspended 挂起收场：写结果事件 + 归还任务（**不完成**），同一事务。
@@ -285,7 +331,23 @@ func runClaimedTask(ctx context.Context, env *execEnv, loop *agentloop.Loop, tas
 	if env.gateIdentity != nil {
 		rctx = env.gateIdentity(rctx, task)
 	}
-	res, runErr := loop.Run(rctx, string(task.ID), task.Title)
+	// 暂停收敛后的续跑不追加任务标题：快照里的暂停标记说明用户输入已经在
+	// 历史里（或在 preflight 前尚未追加——那种情况没有暂停快照，走 Run）。
+	resume := false
+	if snap, serr := env.store.Snapshots().Load(rctx, string(task.ID)); serr == nil {
+		resume = agentloop.IsPausedSnapshot(&snap)
+	} else if !errors.Is(serr, checkpoint.ErrNotFound) {
+		// 读不到快照就无法判定该 Run 还是 Resume；先归还任务，别猜着重跑。
+		_ = env.board.Release(ctx, task.ID, lease.Token())
+		return
+	}
+	var res *agentloop.Result
+	var runErr error
+	if resume {
+		res, runErr = loop.Resume(rctx, string(task.ID))
+	} else {
+		res, runErr = loop.Run(rctx, string(task.ID), task.Title)
+	}
 	if runErr != nil {
 		// 执行失败或租约失格（lease.Context 被取消）：归还任务。
 		// 归还用认领时的令牌——租约已易主时它会被判 ErrLeaseLost，忽略即可
@@ -296,7 +358,7 @@ func runClaimedTask(ctx context.Context, env *execEnv, loop *agentloop.Loop, tas
 
 	// 挂起 ≠ 完成：写 waiting 结果事件并归还任务，**不 Complete**。
 	// 审批恢复入口见 Cluster.Approve（认领 → Loop.Approve → 收场同事务）。
-	if res.Status == contract.StatusWaitingApproval {
+	if res.Status == contract.StatusWaitingApproval || res.Paused {
 		publishSuspended(ctx, env, task, lease.Token(), res)
 		return
 	}

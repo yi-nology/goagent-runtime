@@ -118,6 +118,9 @@ type RemoteConfig struct {
 	// HeartbeatInterval 心跳间隔；零值 = DefaultHeartbeatInterval。
 	// 建议 TTL ≈ 数倍间隔（缺省 3 倍）：一次丢拍不误判离线。
 	HeartbeatInterval time.Duration
+	// Control 会话控制面（可选；与 Cluster.Config.Control 同名同义）。
+	// 控制存储必须跨执行机共享，否则暂停/取消只在本机可见。
+	Control agentloop.Control
 	// Schema PG schema 名；零值 = DefaultSchema。
 	Schema string
 }
@@ -226,6 +229,7 @@ func NewRemoteExecutor(ctx context.Context, cfg RemoteConfig, dsn string) (*Remo
 			board:        board,
 			leaseTTL:     cfg.LeaseTTL,
 			gateIdentity: cfg.GateIdentity,
+			control:      cfg.Control,
 		},
 		agent:   taskboard.AgentID(cfg.ID),
 		drainCh: make(chan struct{}),
@@ -282,6 +286,7 @@ func (e *RemoteExecutor) Start(ctx context.Context) error {
 		budget:       e.cfg.Budget,
 		approvalGate: e.cfg.ApprovalGate,
 		deltaSink:    e.cfg.DeltaSink,
+		control:      e.cfg.Control,
 	}
 	// 执行槽 = 自报并发上限：每槽一个 Loop（同一 Loop 的 Run 不得并发）。
 	for i := 0; i < e.cfg.MaxConcurrent; i++ {

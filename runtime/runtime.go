@@ -40,6 +40,7 @@ import (
 
 	"github.com/yi-nology/goagent-runtime/agentloop"
 	"github.com/yi-nology/goagent-runtime/chat"
+	"github.com/yi-nology/goagent-runtime/control"
 	"github.com/yi-nology/goagent-runtime/observe"
 	"github.com/yi-nology/goagent-runtime/pipeline"
 	"github.com/yi-nology/goagent-runtime/storage"
@@ -75,6 +76,10 @@ type Config struct {
 	// 同一业务动作就可能被再施加一遍（账本补的就是这段）。nil = 退化为旧
 	// 语义（历史快照单独保证幂等键）。
 	Journal invocation.Store
+	// Controller 会话控制面控制器（可选；nil = 不接控制面，Session 的控制
+	// 入口返回 control.ErrNotConfigured）。装上后运行在安全点消费
+	// Pause/Cancel/Steer/Queue，`Session.Resume` 从暂停点继续。
+	Controller *control.Controller
 }
 
 // Runtime 装配完成的运行时。
@@ -296,6 +301,10 @@ func (r *Runtime) buildLoop(opts SessionOptions) (*agentloop.Loop, error) {
 	if opts.Budget != nil {
 		budget = *opts.Budget
 	}
+	var ctl agentloop.Control
+	if r.cfg.Controller != nil {
+		ctl = r.cfg.Controller
+	}
 	return agentloop.New(agentloop.Config{
 		Model:        r.cfg.Model,
 		Tools:        pipe,
@@ -308,6 +317,7 @@ func (r *Runtime) buildLoop(opts SessionOptions) (*agentloop.Loop, error) {
 		ApprovalGate: r.cfg.ApprovalGate,
 		Journal:      r.cfg.Journal,
 		Reconcile:    opts.Reconcile,
+		Control:      ctl,
 	})
 }
 

@@ -46,6 +46,7 @@ import (
 	"time"
 
 	"github.com/jackc/pgx/v5/pgxpool"
+	"github.com/oekit/concurrency/async"
 	"github.com/oekit/pkg/errors"
 
 	"github.com/oagentkit/agent/roundguard"
@@ -151,6 +152,10 @@ type RemoteConfig struct {
 	QuotaAmount int64
 	// QuotaTTL 预占有效期；<=0 = DefaultQuotaTTL。
 	QuotaTTL time.Duration
+	// QuotaSweepInterval 配额回收扫描周期；<=0 = DefaultQuotaSweepInterval。
+	QuotaSweepInterval time.Duration
+	// OnQuotaError 配额回收扫描失败回调（可选）。
+	OnQuotaError func(error)
 	// Schema PG schema 名；零值 = DefaultSchema。
 	Schema string
 }
@@ -183,6 +188,9 @@ func remoteWithDefaults(cfg RemoteConfig) RemoteConfig {
 	}
 	if cfg.QuotaTTL <= 0 {
 		cfg.QuotaTTL = DefaultQuotaTTL
+	}
+	if cfg.QuotaSweepInterval <= 0 {
+		cfg.QuotaSweepInterval = DefaultQuotaSweepInterval
 	}
 	return cfg
 }
@@ -402,11 +410,19 @@ func (e *RemoteExecutor) Start(ctx context.Context) error {
 		slot := &executor{id: slotSpec.executor, loop: loop}
 		e.slotWg.Add(1)
 		e.wg.Add(1)
-		go func() {
+		async.GoSafe(func() {
 			defer e.wg.Done()
 			defer e.slotWg.Done()
 			e.pullLoop(runCtx, slot)
-		}()
+		})
+	}
+	// 配额回收节拍（判据在 QuotaStore；本函数只给周期）。
+	if e.cfg.Quota != nil {
+		e.wg.Add(1)
+		async.GoSafe(func() {
+			defer e.wg.Done()
+			RunQuotaSweeper(runCtx, e.cfg.Quota, e.cfg.QuotaSweepInterval, e.cfg.OnQuotaError)
+		})
 	}
 	return nil
 }

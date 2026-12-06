@@ -175,6 +175,14 @@ func (c *Cluster) Start(ctx context.Context) error {
 		defer c.wg.Done()
 		c.forwardEvents(runCtx)
 	})
+	// 配额回收节拍：Quota 非 nil 时周期 SweepExpired（判据在 QuotaStore）。
+	if c.cfg.Quota != nil {
+		c.wg.Add(1)
+		async.GoSafe(func() {
+			defer c.wg.Done()
+			RunQuotaSweeper(runCtx, c.cfg.Quota, c.cfg.QuotaSweepInterval, c.cfg.OnQuotaError)
+		})
+	}
 	return nil
 }
 

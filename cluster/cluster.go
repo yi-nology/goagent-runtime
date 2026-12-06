@@ -221,6 +221,11 @@ type Config struct {
 	QuotaAmount int64
 	// QuotaTTL 预占有效期；<=0 = DefaultQuotaTTL。
 	QuotaTTL time.Duration
+	// QuotaSweepInterval 配额回收扫描周期；<=0 = DefaultQuotaSweepInterval。
+	// 仅 Quota 非 nil 时启用。
+	QuotaSweepInterval time.Duration
+	// OnQuotaError 配额回收扫描失败回调（可选；nil = 只跳过本拍）。
+	OnQuotaError func(error)
 }
 
 // Cluster 多副本集群运行时。
@@ -361,6 +366,9 @@ func withDefaults(cfg Config) Config {
 	}
 	if cfg.QuotaTTL <= 0 {
 		cfg.QuotaTTL = DefaultQuotaTTL
+	}
+	if cfg.QuotaSweepInterval <= 0 {
+		cfg.QuotaSweepInterval = DefaultQuotaSweepInterval
 	}
 	return cfg
 }

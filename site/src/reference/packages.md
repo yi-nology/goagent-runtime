@@ -11,7 +11,7 @@ title: 机器事实（包 × 依赖 × 能力）
 要改事实请改源头文件——**手抄一遍就等于多一份会静默失真的真相**。
 :::
 
-## 包清单（18 个包）
+## 包清单（19 个包）
 
 依赖列只列仓外 import；「无」表示只用标准库与本仓包。
 生产行数 = 非测试 .go 文件的非空行数（含注释）。
@@ -28,6 +28,7 @@ title: 机器事实（包 × 依赖 × 能力）
 | `chat` | 2 | 225 | 无 | 供应商中立的模型窄接口与消息类型 | README 包表 |
 | `cluster` | 3 | 1221 | `github.com/jackc/pgx/v5`、`github.com/oagentkit/agent`、`github.com/oekit/concurrency`、`github.com/oekit/pkg`、`github.com/yi-nology/goagent-kernel` | 多副本模板装配（PG + worker 池：认领/租约/接管代次、跨副本事件面） | README 包表 |
 | `containerbackend` | 21 | 4873 | `github.com/oagentkit/guardx`、`github.com/oekit/concurrency`、`github.com/oekit/pkg`、`github.com/yi-nology/goagent-kernel` | 容器执行后端参考实现（Docker / K8s Job / OpenSandbox）——**宿主抄它，不 import 它** | README 包表 |
+| `externalharness` | 2 | 318 | `github.com/oekit/pkg`、`github.com/yi-nology/goagent-kernel` | 外部 Coding Harness 执行装配面（kernel `delegate.Executor` 契约）：Adapter 描述命令/协议，Executor 做进程组托管、超时/取消/截断归并与结果三轴校验——不进入 agentloop（ADR-0010），首期仅本地执行 | README 包表 |
 | `observe` | 1 | 34 | `github.com/oekit/concurrency`、`github.com/yi-nology/goagent-kernel` | eventbus → 宿主回调（薄转发，不 Interpret 语义） | README 包表 |
 | `pgstore` | 22 | 4211 | `github.com/jackc/pgx/v5`、`github.com/oekit/pkg`、`github.com/yi-nology/goagent-kernel` | PostgreSQL 参考实现：11 面统一门面 + SIGKILL 故障恢复 e2e（自 kernel 迁入） | README 包表 |
 | `pipeline` | 1 | 257 | `github.com/oekit/pkg`、`github.com/yi-nology/goagent-kernel` | 工具注册与副作用施加（幂等键/资源/重试安全性映射） | README 包表 |
@@ -53,6 +54,7 @@ title: 机器事实（包 × 依赖 × 能力）
 | `chat` | ✓ | ✓ |
 | `cluster` | ✓ | ✓ |
 | `containerbackend` | ✓ | ✓ |
+| `externalharness` | ✓ | ✓ |
 | `observe` | ✓ | ✓ |
 | `pgstore` | ✓ | ✓ |
 | `pipeline` | ✓ | ✓ |
@@ -76,7 +78,7 @@ title: 机器事实（包 × 依赖 × 能力）
 | `github.com/oagentkit/guardx` | `v0.30.1` | 直接 |
 | `github.com/oekit/concurrency` | `v0.43.2` | 直接 |
 | `github.com/oekit/pkg` | `v0.71.0` | 直接 |
-| `github.com/yi-nology/goagent-kernel` | `v0.80.0` | 直接 |
+| `github.com/yi-nology/goagent-kernel` | `v0.81.0` | 直接 |
 | `modernc.org/sqlite` | `v1.61.0` | 直接 |
 | `github.com/dustin/go-humanize` | `v1.1.0` | 间接 |
 | `github.com/google/uuid` | `v1.6.0` | 间接 |

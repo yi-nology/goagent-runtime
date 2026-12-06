@@ -7,10 +7,13 @@ import (
 
 	"github.com/oagentkit/agent/roundguard"
 	"github.com/yi-nology/goagent-kernel/checkpoint"
+	"github.com/yi-nology/goagent-kernel/contract"
+	"github.com/yi-nology/goagent-kernel/controlplane"
 	"github.com/yi-nology/goagent-kernel/eventbus"
 	"github.com/yi-nology/goagent-kernel/invocation"
 
 	"github.com/yi-nology/goagent-runtime/agentloop"
+	"github.com/yi-nology/goagent-runtime/control"
 	"github.com/yi-nology/goagent-runtime/observe"
 	"github.com/yi-nology/goagent-runtime/pipeline"
 )
@@ -138,6 +141,124 @@ func (s *Session) Approve(ctx context.Context, callID string, approved bool) (*a
 		return nil, err
 	}
 	return s.loopOf().Approve(ctx, s.id, callID, approved)
+}
+
+// Submit 投递一条会话干预指令（Pause/Resume/Cancel/Steer/Queue/... 的统一
+// 入口）。
+//
+// 指令目标默认补成本会话 ID；显式给了别的会话 ID 一律拒绝（跨会话串指令）。
+// Terminal 事实从本会话快照状态补齐（终局运行只接受 Reopen/RerunFrom）。
+// 裁决归 kernel controlplane.Decide；控制效果与单赢家由 control.Controller
+// 的 CAS 保证。
+func (s *Session) Submit(ctx context.Context, req control.Request, opts control.SubmitOptions) (controlplane.Decision, error) {
+	if err := s.rt.ensureOpen(); err != nil {
+		return controlplane.Decision{}, err
+	}
+	ctrl := s.rt.cfg.Controller
+	if ctrl == nil {
+		return controlplane.Decision{}, control.ErrNotConfigured
+	}
+	if req.Command.Target.RunID == "" {
+		req.Command.Target.RunID = s.id
+	}
+	if req.Command.Target.RunID != s.id {
+		return controlplane.Decision{}, errors.Wrap(control.ErrInvalidRequest,
+			"指令目标不是当前会话", "session", s.id, "target", req.Command.Target.RunID)
+	}
+	if !opts.Terminal {
+		st, err := s.Status(ctx)
+		if err != nil {
+			return controlplane.Decision{}, errors.Wrap(err, "读会话状态失败（终局事实无法判定）", "session", s.id)
+		}
+		if st.Exists && contract.IsTerminalStatus(st.Status) {
+			opts.Terminal = true
+		}
+	}
+	return ctrl.Submit(ctx, req, opts)
+}
+
+// ControlState 读本会话的控制状态（暂停/取消/队列/指令留痕）。
+func (s *Session) ControlState(ctx context.Context) (control.State, error) {
+	if err := s.rt.ensureOpen(); err != nil {
+		return control.State{}, err
+	}
+	if s.rt.cfg.Controller == nil {
+		return control.State{}, control.ErrNotConfigured
+	}
+	return s.rt.cfg.Controller.State(ctx, s.id)
+}
+
+// Queue 读本会话的消息队列（深拷贝）。
+func (s *Session) Queue(ctx context.Context) ([]control.Item, error) {
+	if err := s.rt.ensureOpen(); err != nil {
+		return nil, err
+	}
+	if s.rt.cfg.Controller == nil {
+		return nil, control.ErrNotConfigured
+	}
+	return s.rt.cfg.Controller.Queue(ctx, s.id)
+}
+
+// Continue 在 Resume 指令已被控制面接受后，从最后一次安全点快照继续
+// （不追加用户消息）。控制面仍处于暂停/取消时，运行侧 preflight 会再次
+// 收敛并返回 Paused/Cancelled。
+func (s *Session) Continue(ctx context.Context) (*agentloop.Result, error) {
+	if err := s.rt.ensureOpen(); err != nil {
+		return nil, err
+	}
+	return s.loopOf().Resume(ctx, s.id)
+}
+
+// Pause 投递暂停指令；运行在下一个安全点收敛（Result.Paused=true）。
+func (s *Session) Pause(ctx context.Context, id string, expected uint64, operator, basis string) (controlplane.Decision, error) {
+	return s.submitSimple(ctx, id, controlplane.ActionPause, expected, operator, basis, "")
+}
+
+// Cancel 投递取消指令；取消封口后不再接受其它指令，运行在新 Run 的
+// preflight 或活动运行的下一个安全点收敛。
+func (s *Session) Cancel(ctx context.Context, id string, expected uint64, operator, basis string) (controlplane.Decision, error) {
+	return s.submitSimple(ctx, id, controlplane.ActionCancel, expected, operator, basis, "")
+}
+
+// Steer 投递立即转向消息（在安全点注入模型历史）。
+func (s *Session) Steer(ctx context.Context, id, content string, expected uint64, operator, basis string) (controlplane.Decision, error) {
+	return s.submitSimple(ctx, id, controlplane.ActionSteer, expected, operator, basis, content)
+}
+
+// Enqueue 投递排队消息（在安全点按顺序注入模型历史）。
+func (s *Session) Enqueue(ctx context.Context, id, content string, expected uint64, operator, basis string) (controlplane.Decision, error) {
+	return s.submitSimple(ctx, id, controlplane.ActionQueue, expected, operator, basis, content)
+}
+
+// Resume 投递 Resume 指令并在被接受后从安全点继续。
+//
+// 返回 (裁决, 运行结果, 错误)：裁决未被接受时结果为 nil、错误为 nil——
+// 宿主按裁决原因决定刷新代次/换执行体/重新开单。
+func (s *Session) Resume(ctx context.Context, id string, expected uint64, operator, basis string) (controlplane.Decision, *agentloop.Result, error) {
+	dec, err := s.submitSimple(ctx, id, controlplane.ActionResume, expected, operator, basis, "")
+	if err != nil {
+		return dec, nil, err
+	}
+	if !dec.Accepted() {
+		return dec, nil, nil
+	}
+	res, err := s.Continue(ctx)
+	return dec, res, err
+}
+
+// submitSimple 构造统一 Command 并投递。
+func (s *Session) submitSimple(ctx context.Context, id string, typ controlplane.CommandType, expected uint64, operator, basis, content string) (controlplane.Decision, error) {
+	return s.Submit(ctx, control.Request{
+		Command: controlplane.Command{
+			ID:                 id,
+			Type:               typ,
+			Target:             controlplane.CommandTarget{RunID: s.id},
+			ExpectedGeneration: expected,
+			Operator:           operator,
+			Basis:              basis,
+		},
+		Content: content,
+	}, control.SubmitOptions{})
 }
 
 // NewSession 打开会话（issue #38：应用开发入口的对象面；#41 配置分层）。

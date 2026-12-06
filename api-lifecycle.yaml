@@ -114,6 +114,10 @@ packages:
     level: Experimental
     since: v0.14.0
     reason: Workspace 生命周期装配（五类作用域/环境指纹复用/Attach 代次/租约/快照修订/TTL 回收）——会话驻留面复用 containerbackend，产物与冲突判据归 kernel artifact/worktree（ADR-0016，runtime#82）
+  - pkg: control
+    level: Experimental
+    since: v0.14.0
+    reason: 会话控制面装配（K-02 九类指令/能力协商/双条件 CAS 单赢家/会话队列/安全点消费与重启恢复）——判据归 kernel controlplane，运行侧只接 Poll/Ack（ADR-0017，runtime#81）
   - pkg: observe
     level: Experimental
     since: v0.9.0

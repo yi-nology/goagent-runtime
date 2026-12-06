@@ -124,6 +124,7 @@ res, err := session.Run(ctx, "帮我查一下 A 仓库存")
 | `runtime` | 模板装配（embedded / standalone） |
 | `workflow` | 定步流程执行器装配（Graph/Node + kernel `checkpoint.BuildPlan` 续跑 + 变量引用 + Human Gate；力学组合 `oekit/workflow`，ADR-0014） |
 | `workspace` | Workspace 生命周期装配（五类作用域 + 环境指纹复用 + Attach 代次 + 租约 + 快照修订 + TTL 回收；复用 `containerbackend` 驻留面，身份/冲突判据归 kernel `artifact`/`worktree`，ADR-0016） |
+| `control` | 会话控制面（kernel `controlplane` 九类指令 + 能力协商 + 双条件 CAS 单赢家 + 会话队列 + 安全点 Pause/Resume/Cancel/Steer/Queue；持久化 Store 支持重启恢复，ADR-0017） |
 | `preset` | 五形态标准装配（ADR-004 (a) 路径：Simple/ReAct/Workflow 步骤/MultiAgent/Longrunning——真装配非转发，与 `examples/` 五形态样例互为锚） |
 | `cluster` | 多副本模板装配（PG + worker 池：认领/租约/接管代次、跨副本事件面） |
 | `observe` | eventbus → 宿主回调（薄转发，不 Interpret 语义） |
@@ -182,6 +183,22 @@ h, _ := mgr.Prepare(ctx, workspace.Spec{
 res, _ := h.Exec(ctx, containerbackend.SessionCall{Args: []string{"bash", "-lc", "cd /w && make"}})
 man, rev, _ := h.Snapshot(ctx) // kernel artifact.Manifest + 递增 WorkspaceRevision
 _ = h.Destroy(ctx)
+```
+
+会话控制面（issue #81，Experimental since v0.14.0）：在回合循环的安全点（已提交快照的步骤边界）消费 Pause/Resume/Cancel/Steer/Queue。指令判据全部来自 kernel `controlplane`（能力协商 + `Decide` 固定裁决次序）；本仓补「持久化 + 存储版本/运行代次双条件 CAS + 单赢家 + 会话队列 + 重启恢复」。暂停是控制面事实，checkpoint 留 `running` 安全点并写 `control_paused`；Steer/Queue 用快照 `control_consumed` 集合保恰一次注入；集群暂停任务归还而不完成，重新认领走 `Loop.Resume`。推导与边界见 [ADR-0017](docs/adr/ADR-0017-会话控制面装配与安全点收敛.md)。
+
+```go
+fs, _ := control.OpenFile("/var/lib/agent/control.json")
+ctrl, _ := control.New(fs)
+ctrl.Declare(ctx, "sess-1", controlplane.FullCommandSupport())
+dec, _ := ctrl.Submit(ctx, control.Request{
+    Command: controlplane.Command{ID: "pause-1", Type: controlplane.ActionPause,
+        Target: controlplane.CommandTarget{RunID: "sess-1"}, ExpectedGeneration: 1,
+        Operator: "ops", Basis: "方案需要修改"},
+}, control.SubmitOptions{})
+// 运行在安全点收敛：Result.Paused=true；恢复：
+st, _ := sess.ControlState(ctx)
+dec, res, _ := sess.Resume(ctx, "resume-1", st.Epoch, "ops", "继续")
 ```
 
 ## 执行模型（Loop 与 Workflow 分立）

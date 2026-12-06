@@ -93,8 +93,8 @@ func (c *Cluster) Approve(ctx context.Context, sessionID, callID string, approve
 		return nil, errors.Wrap(runErr, "cluster: 审批落库/续跑失败", "session", sessionID)
 	}
 
-	// 审批后又挂起（多工具逐个审批）：写 waiting 事件并归还任务。
-	if res.Status == contract.StatusWaitingApproval {
+	// 审批后又挂起（多工具逐个审批）或控制面暂停：写挂起结果并归还任务。
+	if res.Status == contract.StatusWaitingApproval || res.Paused {
 		publishSuspended(ctx, c.env, task, lease.Token(), res)
 		return res, nil
 	}

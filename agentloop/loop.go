@@ -28,6 +28,7 @@ import (
 	"crypto/rand"
 	"encoding/hex"
 	"encoding/json"
+	"slices"
 	"strings"
 	"sync/atomic"
 	"time"
@@ -46,6 +47,12 @@ import (
 
 // fieldHistory 快照 Fields 里会话历史的键。
 const fieldHistory = "history"
+
+// fieldControlConsumed 快照 Fields 里已消费控制信号的 ID 集合（JSON 数组）。
+//
+// 它是队列/Steer「恰一次注入」的唯一判据：控制面的 Ack 可能丢失，但快照
+// 与消息同段提交；恢复后按这份集合跳过已进历史的条目，再补 Ack。
+const fieldControlConsumed = "control_consumed"
 
 // defaultForceFinalPrompt 强制收尾提示词缺省文案（宿主未注入 ForceFinalPrompt
 // 时回落到这里；文案逐字保留=兼容基线）。
@@ -142,6 +149,13 @@ type Config struct {
 	// 事：远端到底生效没有，只有宿主知道。钩子返回 applied（已生效，附结果）
 	// 或 executing（未生效，可重做）；其它返回值一律判红。
 	Reconcile func(ctx context.Context, sessionID string, e invocation.Entry) (invocation.State, []byte, error)
+	// Control 会话控制面读取接缝（可选；nil = 不接控制面，行为与旧版一致）。
+	//
+	// 非 nil 时，Run/Resume 在安全点（已提交快照的步骤边界）Poll 控制信号：
+	// Cancel ⇒ 提交 cancelled 终态；Pause ⇒ 提交 running 安全点并返回
+	// Paused；Steer/Queue ⇒ 注入一条用户消息后继续。队列消费的幂等由快照
+	// 的 control_consumed 集合兜底（见 fieldControlConsumed）。
+	Control Control
 }
 
 // Result 一次 Run 的结果。
@@ -166,6 +180,14 @@ type Result struct {
 	// PendingCallID 挂起等审批的调用 ID（Status=waiting_approval 时有值；
 	// Approve 落决策的锚点）。
 	PendingCallID string
+	// Paused 控制面在安全点收敛了暂停（Status 仍为 running——暂停是控制面
+	// 事实，checkpoint 保留可恢复的 running 快照；用 Resume 继续）。
+	Paused bool
+	// ControlCommandID 触发本次暂停/取消的指令 ID（Paused / cancelled 时有效）。
+	ControlCommandID string
+	// ControlAckFailed 控制面 Ack 失败次数（队列/暂停/取消信号已进快照但
+	// 控制面未收口；下一次 Poll 会重发同一 ID，按 control_consumed 去重）。
+	ControlAckFailed int
 }
 
 // Loop 可恢复的回合循环。
@@ -208,6 +230,8 @@ type runState struct {
 	// seq 本次执行的快照序号游标（**按会话隔离**：从该会话已落库的快照
 	// 续起；不与其他会话共享，避免跨会话回退）。
 	seq uint64
+	// controlConsumed 已注入历史的控制信号 ID（随快照 Fields 持久化）。
+	controlConsumed map[string]bool
 }
 
 // New 装配循环（装配期校验，fail fast）。
@@ -244,20 +268,62 @@ func New(cfg Config) (*Loop, error) {
 // sessionID 是快照 RunID：同一 sessionID 的多次 Run 共享历史——进程重启后
 // 用同一 ID 再 Run 即恢复。user 是本次的用户输入（追加到历史尾部）。
 func (l *Loop) Run(ctx context.Context, sessionID, user string) (*Result, error) {
+	return l.start(ctx, sessionID, &user)
+}
+
+// Resume 从最后一次已提交快照继续，**不追加用户消息**。
+//
+// 只在该会话已被控制面 Pause 收敛、且宿主已投递并接受 Resume 指令后调用；
+// 控制面尚未解除暂停时 preflight 会再看一次暂停信号并返回 Paused。
+func (l *Loop) Resume(ctx context.Context, sessionID string) (*Result, error) {
+	return l.start(ctx, sessionID, nil)
+}
+
+// start Run/Resume 的共同入口：恢复点 → 控制面 preflight → 追加用户消息
+// （仅 Run）→ 主驱动。控制面 preflight 在账本续跑之前：已暂停/已取消的
+// 会话不该先补施加崩溃窗口里的工具副作用。
+func (l *Loop) start(ctx context.Context, sessionID string, user *string) (*Result, error) {
 	// 回灌序号基线：进程内单调闸重启后是空的，不回灌则陈旧快照能盖掉新进度。
 	if err := l.committer.SeedFromStore(ctx, sessionID); err != nil {
 		return nil, errors.Wrap(err, "回灌快照序号基线失败", "session", sessionID)
 	}
-	snap, messages, done, err := l.loadHistory(ctx, sessionID)
+	snap, messages, done, consumed, err := l.loadHistory(ctx, sessionID)
 	if err != nil {
 		return nil, err
 	}
+	st := newRunState(sessionID, l.newRunID(), messages, done, consumed, snap)
 	// 挂起中的会话 Run 短路：awaiting 状态下模型协议上不接受「assistant
 	// 工具请求悬而未决」的历史继续对话——先走 Approve 落决策再续跑。
+	// 例外：控制面已取消 ⇒ 取消封口优先于等待审批（不再接受任何新输入）。
 	if snap != nil && snap.Status == StatusAwaitingApproval {
+		if cancelled, err := l.controlCancelled(ctx, st); err != nil {
+			return st.res, err
+		} else if cancelled {
+			return st.res, nil
+		}
 		return &Result{Status: StatusAwaitingApproval, PendingCallID: pendingCallID(messages)}, nil
 	}
-	st := newRunState(sessionID, l.newRunID(), messages, done, snap)
+	// Resume 不得续跑已经终局的快照（重开是 Reopen 的事，不是 Resume）。
+	if user == nil && snap != nil && contract.IsTerminalStatus(snap.Status) {
+		return &Result{Status: snap.Status}, nil
+	}
+	// Run 撞上暂停收敛点：不追加新用户消息（否则恢复时会重复输入），
+	// 要求宿主走 Resume。控制面状态丢失时这条仍能兜住；但取消优先于暂停。
+	if user != nil && IsPausedSnapshot(snap) {
+		if cancelled, err := l.controlCancelled(ctx, st); err != nil {
+			return st.res, err
+		} else if cancelled {
+			return st.res, nil
+		}
+		return &Result{Status: contract.StatusRunning, Paused: true}, nil
+	}
+	// Run 只 preflight 取消：暂停要让新输入先落进安全点快照再收敛，否则
+	// 这条输入会丢。Resume 不追加输入，暂停信号直接短路。
+	if stopped, err := l.controlPreflight(ctx, st, user == nil); err != nil {
+		return st.res, err
+	} else if stopped {
+		return st.res, nil
+	}
 	// 账本模式：先按账本续跑未完成的调用，再谈下一轮。
 	//
 	// ★ 顺序是**协议要求**：历史里有未答复的工具调用时，模型协议不接受把它
@@ -270,24 +336,169 @@ func (l *Loop) Run(ctx context.Context, sessionID, user string) (*Result, error)
 			return st.res, err
 		}
 	}
-	st.messages = append(st.messages, chat.Message{Role: chat.RoleUser, Content: user})
+	if user != nil {
+		st.messages = append(st.messages, chat.Message{Role: chat.RoleUser, Content: *user})
+	}
 	return l.drive(ctx, st)
 }
 
 // newRunState 建一次执行的局部状态。snap 为 nil = 首次执行（序号从 0 起）。
-func newRunState(sessionID, runID string, messages []chat.Message, done []string, snap *checkpoint.Snapshot) *runState {
+func newRunState(sessionID, runID string, messages []chat.Message, done, consumed []string, snap *checkpoint.Snapshot) *runState {
+	consumedSet := make(map[string]bool, len(consumed))
+	for _, id := range consumed {
+		consumedSet[id] = true
+	}
 	st := &runState{
-		sessionID: sessionID,
-		runID:     runID,
-		messages:  messages,
-		done:      done,
-		used:      roundguard.Used{Tools: map[string]int{}},
-		res:       &Result{Status: contract.StatusRunning, RunID: runID},
+		sessionID:       sessionID,
+		runID:           runID,
+		messages:        messages,
+		done:            done,
+		used:            roundguard.Used{Tools: map[string]int{}},
+		res:             &Result{Status: contract.StatusRunning, RunID: runID},
+		controlConsumed: consumedSet,
 	}
 	if snap != nil {
 		st.seq = snap.Seq
 	}
 	return st
+}
+
+// controlCancelled 在挂起等审批的会话上只看取消信号（暂停不打断等待审批）。
+func (l *Loop) controlCancelled(ctx context.Context, st *runState) (bool, error) {
+	if l.cfg.Control == nil {
+		return false, nil
+	}
+	signals, err := l.cfg.Control.Poll(ctx, st.sessionID)
+	if err != nil {
+		return false, errors.Wrap(err, "控制面读取失败", "session", st.sessionID)
+	}
+	for _, sig := range signals {
+		if sig.Type != SignalCancel {
+			continue
+		}
+		st.res.Status = contract.StatusCancelled
+		st.res.ControlCommandID = sig.ID
+		l.ackControl(ctx, st, []string{sig.ID})
+		return true, nil
+	}
+	return false, nil
+}
+
+// controlPreflight 在 Run/Resume 开始前看一次控制面：已取消/已暂停的会话
+// 不应先追加用户消息或补施加账本里的工具副作用。
+func (l *Loop) controlPreflight(ctx context.Context, st *runState, allowPause bool) (stop bool, err error) {
+	if l.cfg.Control == nil {
+		return false, nil
+	}
+	signals, err := l.cfg.Control.Poll(ctx, st.sessionID)
+	if err != nil {
+		return true, errors.Wrap(err, "控制面读取失败", "session", st.sessionID)
+	}
+	for _, sig := range signals {
+		switch sig.Type {
+		case SignalCancel:
+			st.res.Status = contract.StatusCancelled
+			st.res.ControlCommandID = sig.ID
+			l.ackControl(ctx, st, []string{sig.ID})
+			return true, nil
+		case SignalPause:
+			if !allowPause {
+				continue
+			}
+			st.res.Paused = true
+			st.res.ControlCommandID = sig.ID
+			if err := l.cfg.Control.Ack(ctx, st.sessionID, []string{sig.ID}); err != nil {
+				return true, errors.Wrap(err, "控制面暂停确认失败", "session", st.sessionID)
+			}
+			return true, nil
+		}
+	}
+	return false, nil
+}
+
+// controlAtSafePoint 在回合边界消费控制信号。
+//
+// 调用点必须是**已提交快照的步骤边界**（外层循环顶部）：此刻历史里没有
+// 悬而未决的工具调用，提交 running/cancelled 快照都能通过历史完整性检查。
+func (l *Loop) controlAtSafePoint(ctx context.Context, st *runState) (stop bool, err error) {
+	if l.cfg.Control == nil {
+		return false, nil
+	}
+	signals, err := l.cfg.Control.Poll(ctx, st.sessionID)
+	if err != nil {
+		return true, errors.Wrap(err, "控制面读取失败", "session", st.sessionID)
+	}
+	if len(signals) == 0 {
+		return false, nil
+	}
+	//  Cancel 优先：取消封口后不再注入队列/暂停。
+	for _, sig := range signals {
+		if sig.Type != SignalCancel {
+			continue
+		}
+		st.res.Status = contract.StatusCancelled
+		st.res.ControlCommandID = sig.ID
+		l.emit(ctx, st, EventSessionState, map[string]any{
+			"status": contract.StatusCancelled, "control_command_id": sig.ID,
+		})
+		if err := l.commit(ctx, st, contract.StatusCancelled); err != nil {
+			return true, err
+		}
+		l.ackControl(ctx, st, []string{sig.ID})
+		return true, nil
+	}
+	// Pause 次之：安全点提交 running 快照后返回，队列等 Resume 后再注入。
+	for _, sig := range signals {
+		if sig.Type != SignalPause {
+			continue
+		}
+		st.res.Paused = true
+		st.res.ControlCommandID = sig.ID
+		l.emit(ctx, st, EventSessionState, map[string]any{
+			"status": contract.StatusRunning, "paused": true, "control_command_id": sig.ID,
+		})
+		if err := l.commit(ctx, st, contract.StatusRunning); err != nil {
+			return true, err
+		}
+		l.ackControl(ctx, st, []string{sig.ID})
+		return true, nil
+	}
+	// Steer/Queue：注入用户消息；先提交带 control_consumed 的快照，再 Ack。
+	var ids []string
+	injected := false
+	for _, sig := range signals {
+		if sig.Type != SignalSteer && sig.Type != SignalQueue {
+			continue
+		}
+		ids = append(ids, sig.ID)
+		if st.controlConsumed[sig.ID] {
+			continue // 崩溃后重投：已进历史，不再注入
+		}
+		st.messages = append(st.messages, chat.Message{Role: chat.RoleUser, Content: sig.Content})
+		st.controlConsumed[sig.ID] = true
+		injected = true
+	}
+	if len(ids) == 0 {
+		return false, nil
+	}
+	if injected {
+		if err := l.commit(ctx, st, contract.StatusRunning); err != nil {
+			return true, err
+		}
+	}
+	l.ackControl(ctx, st, ids)
+	return false, nil
+}
+
+// ackControl 尽力收口控制信号；失败只计数（快照里的 control_consumed 已
+// 保证不重复注入，下一次 Poll 会重发同一 ID 并补 Ack）。
+func (l *Loop) ackControl(ctx context.Context, st *runState, ids []string) {
+	if l.cfg.Control == nil || len(ids) == 0 {
+		return
+	}
+	if err := l.cfg.Control.Ack(ctx, st.sessionID, ids); err != nil {
+		st.res.ControlAckFailed++
+	}
 }
 
 // drive 主回合驱动循环：预算闸 → 模型调用 → 审批闸 → 工具施加 → 快照提交。
@@ -296,6 +507,11 @@ func (l *Loop) drive(ctx context.Context, st *runState) (*Result, error) {
 	forced := false // 收尾轮标记：预算用尽后给模型的最后一次机会
 
 	for {
+		if stop, err := l.controlAtSafePoint(ctx, st); err != nil {
+			return st.res, err
+		} else if stop {
+			return st.res, nil
+		}
 		if !forced {
 			v := roundguard.CheckRounds(l.cfg.Budget, st.used)
 			if !v.Allowed {
@@ -544,7 +760,7 @@ func (l *Loop) drive(ctx context.Context, st *runState) (*Result, error) {
 // loadHistory 读恢复点：历史 + 已完成工具调用。首次运行（ErrNotFound）
 // 返回初始历史（仅系统提示）。awaiting 状态的快照放行「最后一条 assistant
 // 消息存在未答复调用」（挂起形态），更早消息的未答复仍是篡改。
-func (l *Loop) loadHistory(ctx context.Context, sessionID string) (*checkpoint.Snapshot, []chat.Message, []string, error) {
+func (l *Loop) loadHistory(ctx context.Context, sessionID string) (*checkpoint.Snapshot, []chat.Message, []string, []string, error) {
 	snap, err := l.cfg.Store.Load(ctx, sessionID)
 	if err != nil {
 		if errors.Is(err, checkpoint.ErrNotFound) {
@@ -552,9 +768,9 @@ func (l *Loop) loadHistory(ctx context.Context, sessionID string) (*checkpoint.S
 			if l.cfg.System != "" {
 				msgs = append(msgs, chat.Message{Role: chat.RoleSystem, Content: l.cfg.System})
 			}
-			return nil, msgs, nil, nil
+			return nil, msgs, nil, nil, nil
 		}
-		return nil, nil, nil, errors.Wrap(err, "读取会话快照失败", "session", sessionID)
+		return nil, nil, nil, nil, errors.Wrap(err, "读取会话快照失败", "session", sessionID)
 	}
 	allowPending := snap.Status == StatusAwaitingApproval
 	// 账本放行面：**合法未完成调用**（崩溃窗口的产物）由账本背书——账本里
@@ -562,18 +778,24 @@ func (l *Loop) loadHistory(ctx context.Context, sessionID string) (*checkpoint.S
 	// fail-closed 不变。
 	legitimate, err := l.journalLegitimate(ctx, sessionID)
 	if err != nil {
-		return nil, nil, nil, err
+		return nil, nil, nil, nil, err
 	}
 	if err := verifyHistory(snap.Fields[fieldHistory], allowPending, legitimate); err != nil {
-		return nil, nil, nil, errors.Wrap(err, "会话快照历史不完整", "session", sessionID)
+		return nil, nil, nil, nil, errors.Wrap(err, "会话快照历史不完整", "session", sessionID)
 	}
 	var messages []chat.Message
 	if raw := snap.Fields[fieldHistory]; raw != "" {
 		if err := json.Unmarshal([]byte(raw), &messages); err != nil {
-			return nil, nil, nil, errors.Wrap(err, "会话快照历史反序列化失败", "session", sessionID)
+			return nil, nil, nil, nil, errors.Wrap(err, "会话快照历史反序列化失败", "session", sessionID)
 		}
 	}
-	return &snap, messages, append([]string(nil), snap.Done...), nil
+	var consumed []string
+	if raw := snap.Fields[fieldControlConsumed]; raw != "" {
+		if err := json.Unmarshal([]byte(raw), &consumed); err != nil {
+			return nil, nil, nil, nil, errors.Wrap(err, "控制面消费记录反序列化失败", "session", sessionID)
+		}
+	}
+	return &snap, messages, append([]string(nil), snap.Done...), consumed, nil
 }
 
 // commit 落一次进度快照（序号严格递增），历史整体序列化进 Fields。
@@ -594,12 +816,28 @@ func (l *Loop) commit(ctx context.Context, st *runState, status string) error {
 		return errors.Wrap(err, "会话历史序列化失败", "session", st.sessionID)
 	}
 	st.seq++
+	fields := map[string]string{fieldHistory: string(raw)}
+	if st.res.Paused {
+		fields[ControlPausedField] = "true"
+	}
+	if len(st.controlConsumed) > 0 {
+		ids := make([]string, 0, len(st.controlConsumed))
+		for id := range st.controlConsumed {
+			ids = append(ids, id)
+		}
+		slices.Sort(ids)
+		consumed, err := json.Marshal(ids)
+		if err != nil {
+			return errors.Wrap(err, "控制面消费记录序列化失败", "session", st.sessionID)
+		}
+		fields[fieldControlConsumed] = string(consumed)
+	}
 	snap := checkpoint.Snapshot{
 		RunID:  st.sessionID,
 		Seq:    st.seq,
 		Status: status,
 		Done:   append([]string(nil), st.done...),
-		Fields: map[string]string{fieldHistory: string(raw)},
+		Fields: fields,
 	}
 	if l.cfg.Joint != nil {
 		events := st.pendings

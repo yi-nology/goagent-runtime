@@ -39,6 +39,12 @@ type execEnv struct {
 	gateIdentity func(ctx context.Context, t taskboard.Task) context.Context
 	// control 会话控制面（可选；nil = 不接控制面，暂停/取消不可用）。
 	control agentloop.Control
+	// matchTask 拉取式能力匹配（可选；nil = 全部接单）。返回 false 的任务
+	// 跳过，留给能匹配的执行机。
+	matchTask func(ctx context.Context, t taskboard.Task) bool
+	// takeoverGate 失联接管前的对账闸（可选；nil = 不设闸）。过期租约的
+	// 任务先过此闸；false/error 都按「不接管」处理（fail-closed）。
+	takeoverGate func(ctx context.Context, t taskboard.Task) bool
 }
 
 // loopSpec 回合循环的装配载荷（宿主注入面；Cluster.Config 与 RemoteConfig
@@ -242,6 +248,18 @@ func claimReadyTask(ctx context.Context, env *execEnv, agent taskboard.AgentID, 
 		// 任务才重新可领（否则会 Run → Paused → Release → Run 空转）。
 		if pausedSession(ctx, env.control, t.ID) {
 			continue
+		}
+		// 拉取式能力/隔离/亲和匹配：本执行机不满足任务要求就跳过，留给
+		// 能匹配的执行机（判据是 kernel runner.Match，本包不另写）。
+		if env.matchTask != nil && !env.matchTask(ctx, t) {
+			continue
+		}
+		// 失联接管前的宿主对账闸：过期租约的任务先问宿主「旧执行体是否
+		// 仍在跑/是否已施加副作用」，判定不了就不接管。
+		if t.State == taskboard.StateClaimed && !taskboard.LeaseHeld(t, now) && env.takeoverGate != nil {
+			if !env.takeoverGate(ctx, t) {
+				continue
+			}
 		}
 		claimed, err := env.board.Claim(ctx, t.ID, agent, taskboard.ClaimRequest{TTL: leaseTTL})
 		if err != nil {

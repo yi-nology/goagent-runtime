@@ -78,5 +78,10 @@
     "file": "ADR-0018-Agent-Execution-Profile契约与装配.md",
     "id": "ADR-0018",
     "title": "Agent Execution Profile 契约与装配"
+  },
+  {
+    "file": "ADR-0019-执行机能力声明与拉取式匹配.md",
+    "id": "ADR-0019",
+    "title": "执行机能力声明与拉取式匹配"
   }
 ]

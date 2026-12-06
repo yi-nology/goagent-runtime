@@ -165,12 +165,15 @@ CREATE TABLE IF NOT EXISTS pgref_run (
 -- 与存储的时钟可能对不上，跨网段时更不能假设一致。labels 是开放键
 -- （归属/分组/配额等业务语义不进框架，框架只搬运不解释）。
 CREATE TABLE IF NOT EXISTS pgref_machine (
-    id       TEXT PRIMARY KEY,
-    labels   JSONB       NOT NULL DEFAULT '{}'::jsonb,
-    max_conc INT         NOT NULL DEFAULT 0,
-    inflight INT         NOT NULL DEFAULT 0,
-    until    TIMESTAMPTZ NOT NULL,
-    seq      BIGINT      NOT NULL DEFAULT 0
+    id         TEXT PRIMARY KEY,
+    labels     JSONB       NOT NULL DEFAULT '{}'::jsonb,
+    max_conc   INT         NOT NULL DEFAULT 0,
+    inflight   INT         NOT NULL DEFAULT 0,
+    until      TIMESTAMPTZ NOT NULL,
+    seq        BIGINT      NOT NULL DEFAULT 0,
+    -- 类型化能力声明（kernel runner.Descriptor JSON；NULL = 未声明，
+    -- 保持 issue #67 的「自由标签」旧行为）。
+    descriptor JSONB
 );
 `
 
@@ -371,6 +374,12 @@ ALTER TABLE pgref_effect_action ADD COLUMN IF NOT EXISTS id_payload_hash TEXT;`
 		// 失败整体回滚——迁移不会留下「列加了但主键没换」的半截 schema。
 		if _, err := tx.Exec(ctx, tenantDDL); err != nil {
 			return fmt.Errorf("pgstore: 租户/控制面迁移失败（schema %s）: %w", schema, err)
+		}
+		// 执行机类型化能力列（issue #86）：旧表幂等补列；新表已在
+		// CREATE TABLE 里。与其余迁移同事务，失败整体回滚。
+		const machineDDL = `ALTER TABLE pgref_machine ADD COLUMN IF NOT EXISTS descriptor JSONB;`
+		if _, err := tx.Exec(ctx, machineDDL); err != nil {
+			return fmt.Errorf("pgstore: 执行机能力列迁移失败（schema %s）: %w", schema, err)
 		}
 		return nil
 	})

@@ -41,8 +41,8 @@
 
 ## 事实快照
 - 模块: `github.com/yi-nology/goagent-runtime` · Go `1.27.4` · MIT
-- 能力包 19 个（生产代码 19083 行 / 92 个文件）
-- kernel 地板版本: `v0.81.0`；判据全部来自 kernel 契约面
+- 能力包 19 个（生产代码 19091 行 / 92 个文件）
+- kernel 地板版本: `v0.81.1`；判据全部来自 kernel 契约面
 - 第一方依赖 7 个（直接）/ 15 个（间接）
 - 模板: `NewEmbedded`（内存）/ `NewStandalone`（SQLite 单文件）/ `cluster`（PG + worker 池，多副本）
 - 已发布版本 18 个，最新 `v0.10.0`；决策记录 11 篇

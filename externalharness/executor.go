@@ -152,8 +152,12 @@ func synthesize(out RunOutput, reason string) (delegate.Receipt, delegate.Result
 	switch {
 	case out.TimedOut:
 		result.Lifecycle = delegate.LifecycleTimeout
+		result.Completeness = delegate.CompletenessPartial
+		result.Missing = []string{"执行超时：请求范围内的工作未完成"}
 	case out.Cancelled:
 		result.Lifecycle = delegate.LifecycleCancelled
+		result.Completeness = delegate.CompletenessPartial
+		result.Missing = []string{"执行被取消：请求范围内的工作未完成"}
 	}
 	return delegate.Receipt{Status: delegate.StatusFailed, Failure: reason}, result
 }
@@ -161,6 +165,8 @@ func synthesize(out RunOutput, reason string) (delegate.Receipt, delegate.Result
 // applyProcessFacts 用进程事实覆盖 Adapter 的解析结果。
 //
 // 三条不可协商：超时不是完成、取消不是完成、截断不是完整成功。
+// 超时/取消前可能已产出部分结果（kernel v0.81.1 起 Completeness 与
+// Lifecycle 正交）⇒ 一律报 partial + 缺失面，不能把「没跑完」写成 full。
 // Adapter 解析出的 Summary/Artifacts 在非完成态保留，但生命周期与完整性
 // 以进程事实为准。
 func applyProcessFacts(out RunOutput, receipt *delegate.Receipt, result *delegate.Result) {
@@ -170,9 +176,10 @@ func applyProcessFacts(out RunOutput, receipt *delegate.Receipt, result *delegat
 		*receipt = delegate.Receipt{Status: delegate.StatusFailed, Failure: reason}
 		*result = delegate.Result{
 			Lifecycle:       delegate.LifecycleTimeout,
-			Completeness:    delegate.CompletenessFull,
+			Completeness:    delegate.CompletenessPartial,
 			Certainty:       delegate.CertaintyKnown,
 			Reason:          reason,
+			Missing:         appendOnce(result.Missing, "执行超时：请求范围内的工作未完成"),
 			ExternalSession: result.ExternalSession,
 			UsageReporting:  result.UsageReporting,
 			Artifacts:       result.Artifacts,
@@ -183,9 +190,10 @@ func applyProcessFacts(out RunOutput, receipt *delegate.Receipt, result *delegat
 		*receipt = delegate.Receipt{Status: delegate.StatusFailed, Failure: reason}
 		*result = delegate.Result{
 			Lifecycle:       delegate.LifecycleCancelled,
-			Completeness:    delegate.CompletenessFull,
+			Completeness:    delegate.CompletenessPartial,
 			Certainty:       delegate.CertaintyKnown,
 			Reason:          reason,
+			Missing:         appendOnce(result.Missing, "执行被取消：请求范围内的工作未完成"),
 			ExternalSession: result.ExternalSession,
 			UsageReporting:  result.UsageReporting,
 			Artifacts:       result.Artifacts,

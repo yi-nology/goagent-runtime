@@ -44,8 +44,11 @@ func TestStartTimeoutIsNotCompletion(t *testing.T) {
 	if result.Lifecycle != delegate.LifecycleTimeout {
 		t.Fatalf("超时生命周期 %q，期望 timeout", result.Lifecycle)
 	}
-	if result.Completeness != delegate.CompletenessFull {
-		t.Fatalf("超时不得报 partial（当前契约只允许 completed+partial），得到 %q", result.Completeness)
+	if result.Completeness != delegate.CompletenessPartial {
+		t.Fatalf("超时前的工作未完成，必须报 partial（kernel v0.81.1 起 Completeness 与 Lifecycle 正交），得到 %q", result.Completeness)
+	}
+	if len(result.Missing) == 0 {
+		t.Fatal("超时的 partial 结果必须带缺失面")
 	}
 }
 
@@ -82,6 +85,12 @@ func TestCancelStopsRunningAttempt(t *testing.T) {
 		}
 		if got.result.Lifecycle != delegate.LifecycleCancelled {
 			t.Fatalf("取消后的生命周期 %q，期望 cancelled", got.result.Lifecycle)
+		}
+		if got.result.Completeness != delegate.CompletenessPartial {
+			t.Fatalf("取消前的工作未完成，必须报 partial，得到 %q", got.result.Completeness)
+		}
+		if len(got.result.Missing) == 0 {
+			t.Fatal("取消的 partial 结果必须带缺失面")
 		}
 	case <-time.After(10 * time.Second):
 		t.Fatal("取消后执行未收敛（进程组没有被收掉）")

@@ -14,7 +14,7 @@ set -uo pipefail
 cd "$(dirname "$0")/.."
 
 # 声明面：纯判据包（只有契约与判据实现，零驱动边）。
-PURE_PKGS=${PURE_PKGS:-"./storage"}
+PURE_PKGS=${PURE_PKGS:-"./storage ./artifactstore ./artifactstore/localfs ./artifactstore/artifactstoretest"}
 
 # 被禁的驱动：它们在 init 里往进程级全局表注册驱动名，
 # 同名第二次注册直接 panic（宿主侧事故的机制面）。
@@ -49,8 +49,24 @@ for pkg in $PURE_PKGS; do
   check_pkg "$pkg" "-test" "测试"
 done
 
+# 对象存储 SDK 边只允许在嵌套模块（artifactstore/s3）——主 module 的
+# 「零对象存储 SDK」声明面靠这里机器判定，不靠 review 记得。
+OBJ_SDKS="github.com/aws/aws-sdk-go-v2 github.com/minio/minio-go cloud.google.com/go/storage"
+if ! root_deps=$(go list -deps ./... 2>&1); then
+  echo "✗ go list -deps ./... 失败——对象 SDK 判据跑不起来不许报绿："
+  printf '%s\n' "$root_deps" | head -5
+  fail=1
+else
+  for sdk in $OBJ_SDKS; do
+    if printf '%s\n' "$root_deps" | grep -q "^${sdk}"; then
+      echo "✗ 主 module 链入对象存储 SDK $sdk —— SDK 边只许在 artifactstore/s3 嵌套模块"
+      fail=1
+    fi
+  done
+fi
+
 if [ "$fail" -ne 0 ]; then
-  echo "依赖面门禁判红：纯判据包带了驱动边（宿主侧同名驱动会在 init 阶段 panic）"
+  echo "依赖面门禁判红：纯判据包带了驱动边，或主 module 链入了对象存储 SDK"
   exit 1
 fi
-echo "✅ 依赖面门禁通过：${PURE_PKGS} 的生产与测试依赖面均无数据库驱动"
+echo "✅ 依赖面门禁通过：${PURE_PKGS} 的生产与测试依赖面均无数据库驱动；主 module 无对象存储 SDK"

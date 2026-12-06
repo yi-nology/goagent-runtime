@@ -18,6 +18,7 @@
 | ADR-0011 | [事件命名法与 Trace 身份面裁决](ADR-0011-事件命名法与-trace-身份面裁决.md) | 事件命名法 snake_case 为法、`agent.*` 冻结不扩张、run 身份走载荷键不新造事件族、worker 身份留在任务板——trace 投影是词表唯一合成点，不建第三份词表。 | 已采纳 |
 | ADR-0014 | [定步执行器装配与 workflow 命名裁决](ADR-0014-定步执行器装配与workflow命名裁决.md) | 定步执行器以 `workflow` 包落地——图决定下一步，力学组合 `oekit/workflow`，续跑/重开/陈旧拒绝全用 kernel 判据；`pipeline` 仍是工具副作用闸，两义不再同名。 | 已采纳 |
 | ADR-0015 | [Human Gate 持久化挂起与集群恢复](ADR-0015-Human-Gate持久化挂起与集群恢复.md) | 挂起等审批不是完成——Gate 增加输入摘要绑定、决策时限与退回指定节点；集群把 waiting 会话归还任务并按 checkpoint 状态跳过认领，`Cluster.Approve` 走认领 → Loop.Approve → 同事务收场。 | 已采纳 |
+| ADR-0016 | [Workspace 生命周期装配与多副本归属](ADR-0016-Workspace生命周期装配与多副本归属.md) | 工作空间是会话驻留面之上的资源装配——五类作用域各有显式判据，Prepare 按环境指纹幂等复用、Attach 校验归属与代次，快照产出 kernel 修订/清单，多副本靠「存储版本 + 记录代次」CAS 与租约保证同一工作区只有一个写者。 | 已采纳 |
 
 ## 写法约定
 

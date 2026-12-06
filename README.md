@@ -123,6 +123,7 @@ res, err := session.Run(ctx, "帮我查一下 A 仓库存")
 | `pgstore` | PostgreSQL 参考实现：11 面统一门面 + SIGKILL 故障恢复 e2e（自 kernel 迁入） |
 | `runtime` | 模板装配（embedded / standalone） |
 | `workflow` | 定步流程执行器装配（Graph/Node + kernel `checkpoint.BuildPlan` 续跑 + 变量引用 + Human Gate；力学组合 `oekit/workflow`，ADR-0014） |
+| `workspace` | Workspace 生命周期装配（五类作用域 + 环境指纹复用 + Attach 代次 + 租约 + 快照修订 + TTL 回收；复用 `containerbackend` 驻留面，身份/冲突判据归 kernel `artifact`/`worktree`，ADR-0016） |
 | `preset` | 五形态标准装配（ADR-004 (a) 路径：Simple/ReAct/Workflow 步骤/MultiAgent/Longrunning——真装配非转发，与 `examples/` 五形态样例互为锚） |
 | `cluster` | 多副本模板装配（PG + worker 池：认领/租约/接管代次、跨副本事件面） |
 | `observe` | eventbus → 宿主回调（薄转发，不 Interpret 语义） |
@@ -168,6 +169,19 @@ sb, ok := any(b).(containerbackend.SessionBackend) // 实现即声明；没有 �
 sess, _ := sb.Create(ctx, containerbackend.SessionSpec{Image: "img@sha256:…", ExecutionID: "run-1"})
 res, _ := sess.Exec(ctx, containerbackend.SessionCall{CallID: "call-1", Args: []string{"bash", "-lc", "cd /w && make"}})
 _ = sess.Destroy(ctx)
+```
+
+工作空间生命周期（issue #82，Experimental since v0.14.0）：在驻留面之上补「资源语义」——五类作用域（task/run/session/shared-readonly/isolated-writable）、环境指纹复用、Attach 归属与代次校验、可写区冲突拒绝、TTL 回收、kernel `artifact.Manifest` 快照修订。多副本用「存储版本 + 记录代次」双条件 CAS 与可写租约保证同一工作区只有一个写者；凭证只以 `CredentialRef` 出现，由宿主解析器在创建时注入，不落记录。生命周期与推导见 [ADR-0016](docs/adr/ADR-0016-Workspace生命周期装配与多副本归属.md)，契约与边界见 `workspace/doc.go`。
+
+```go
+mgr, _ := workspace.New(sb, workspace.NewMemStore(), workspace.WithSnapshotter(snap))
+h, _ := mgr.Prepare(ctx, workspace.Spec{
+    ID: "run-1/workspace", Scope: workspace.ScopeRun, Owner: "run-1", Executor: "worker-1",
+    Image: "img@sha256:…", Writable: []string{"out/"},
+})
+res, _ := h.Exec(ctx, containerbackend.SessionCall{Args: []string{"bash", "-lc", "cd /w && make"}})
+man, rev, _ := h.Snapshot(ctx) // kernel artifact.Manifest + 递增 WorkspaceRevision
+_ = h.Destroy(ctx)
 ```
 
 ## 执行模型（Loop 与 Workflow 分立）

@@ -63,5 +63,10 @@
     "file": "ADR-0015-Human-Gate持久化挂起与集群恢复.md",
     "id": "ADR-0015",
     "title": "Human Gate 持久化挂起与集群恢复"
+  },
+  {
+    "file": "ADR-0016-Workspace生命周期装配与多副本归属.md",
+    "id": "ADR-0016",
+    "title": "Workspace 生命周期装配与多副本归属"
   }
 ]

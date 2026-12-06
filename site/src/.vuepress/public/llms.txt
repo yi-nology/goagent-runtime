@@ -41,13 +41,13 @@
 
 ## 事实快照
 - 模块: `github.com/yi-nology/goagent-runtime` · Go `1.27.4` · MIT
-- 能力包 24 个（生产代码 24256 行 / 111 个文件）
+- 能力包 25 个（生产代码 25978 行 / 117 个文件）
 - kernel 地板版本: `v0.85.0`；判据全部来自 kernel 契约面
 - 第一方依赖 8 个（直接）/ 15 个（间接）
 - 模板: `NewEmbedded`（内存）/ `NewStandalone`（SQLite 单文件）/ `cluster`（PG + worker 池，多副本）
-- 已发布版本 21 个，最新 `v0.13.0`；决策记录 13 篇
+- 已发布版本 21 个，最新 `v0.13.0`；决策记录 14 篇
 
-## 包一览（24）
+## 包一览（25）
 - `adjudicate` — 副作用未知态的周期裁决（证据回查 → 三态判定 → 落裁决
 - `agentiface` — 三入口 → `oagentkit/agent/iface` 窄接口适配器（agentloop / contract 边界…
 - `agentloop` — 可恢复回合循环（预算守卫 + 检查点 + 事件）
@@ -72,3 +72,4 @@
 - `storage/sqlitestore` — standalone 形态的 SQLite Provider 绑定（**驱动边只在这一包**：modernc 驱动不进 …
 - `trace` — Trace 读模型：事件流 → Session/Run/Turn/ToolCall 层级投影 + 运营八问查询（#42）
 - `workflow` — 定步流程执行器装配（Graph/Node + kernel `checkpoint.BuildPlan` 续跑 + 变量…
+- `workspace` — Workspace 生命周期装配（五类作用域 + 环境指纹复用 + Attach 代次 + 租约 + 快照修订 + TT…

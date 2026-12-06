@@ -53,5 +53,15 @@
     "file": "ADR-0011-事件命名法与-trace-身份面裁决.md",
     "id": "ADR-0011",
     "title": "事件命名法与 Trace 身份面裁决"
+  },
+  {
+    "file": "ADR-0014-定步执行器装配与workflow命名裁决.md",
+    "id": "ADR-0014",
+    "title": "定步执行器装配与 `workflow` 命名裁决"
+  },
+  {
+    "file": "ADR-0015-Human-Gate持久化挂起与集群恢复.md",
+    "id": "ADR-0015",
+    "title": "Human Gate 持久化挂起与集群恢复"
   }
 ]

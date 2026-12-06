@@ -13,8 +13,8 @@
 //
 //   - Simple     一次性执行（装配→会话→Run→Close 一体）——examples/simple
 //   - ReAct      多轮工具循环：零值 Budget 补默认回合上限——examples/react
-//   - Workflow   固定流程的「语言步骤」= Simple（定步执行器归 runtime#39，
-//     本包刻意不做——流程骨架是宿主的代码，不是平台的）——examples/workflow
+//   - Workflow   定步骨架由 `workflow` 包提供（依赖图/续跑/人工闸）；
+//     本包只保留其 Agent 步骤的装配口径（= Simple）——examples/workflow
 //   - MultiAgent 共享黑板多专家轮转：专家会话装配 + 贡献闭包 + Convene
 //     ——examples/multiagent
 //   - Longrunning 可恢复执行：同一 store + 同一 sessionID 再调即从快照恢复

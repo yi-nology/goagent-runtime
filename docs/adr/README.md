@@ -16,6 +16,8 @@
 | ADR-0009 | [流式接缝走 push 回调 + 框架归并器](ADR-0009-流式接缝走-push-回调加框架归并器.md) | 流式接缝走 push 回调 + 框架归并器——宿主只产片段，归并规则归框架一份，增量是观测面不进状态面。 | 已采纳 |
 | ADR-0010 | [执行接口两模型分立，共享语义不成模型](ADR-0010-执行接口两模型分立共享语义不成模型.md) | 执行接口两模型分立——Loop 与 Pipeline 不压成一个执行模型，共享的是 Run/Step/Checkpoint/Event/Cancellation 语义与读面；流程力学组合 `oekit/workflow`，本仓不自造引擎。 | 已采纳 |
 | ADR-0011 | [事件命名法与 Trace 身份面裁决](ADR-0011-事件命名法与-trace-身份面裁决.md) | 事件命名法 snake_case 为法、`agent.*` 冻结不扩张、run 身份走载荷键不新造事件族、worker 身份留在任务板——trace 投影是词表唯一合成点，不建第三份词表。 | 已采纳 |
+| ADR-0014 | [定步执行器装配与 workflow 命名裁决](ADR-0014-定步执行器装配与workflow命名裁决.md) | 定步执行器以 `workflow` 包落地——图决定下一步，力学组合 `oekit/workflow`，续跑/重开/陈旧拒绝全用 kernel 判据；`pipeline` 仍是工具副作用闸，两义不再同名。 | 已采纳 |
+| ADR-0015 | [Human Gate 持久化挂起与集群恢复](ADR-0015-Human-Gate持久化挂起与集群恢复.md) | 挂起等审批不是完成——Gate 增加输入摘要绑定、决策时限与退回指定节点；集群把 waiting 会话归还任务并按 checkpoint 状态跳过认领，`Cluster.Approve` 走认领 → Loop.Approve → 同事务收场。 | 已采纳 |
 
 ## 写法约定
 

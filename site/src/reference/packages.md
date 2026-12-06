@@ -11,7 +11,7 @@ title: 机器事实（包 × 依赖 × 能力）
 要改事实请改源头文件——**手抄一遍就等于多一份会静默失真的真相**。
 :::
 
-## 包清单（23 个包）
+## 包清单（24 个包）
 
 依赖列只列仓外 import；「无」表示只用标准库与本仓包。
 生产行数 = 非测试 .go 文件的非空行数（含注释）。
@@ -30,7 +30,7 @@ title: 机器事实（包 × 依赖 × 能力）
 | `bridge/einotool` | 1 | 76 | `github.com/cloudwego/eino/components/tool` | 家族钦定适配器：eino `tool.InvokableTool` → `pipeline.Tool`（副作用闸字段不猜，宿主按业务补） | README 包表 |
 | `bridge/llmchat` | 1 | 153 | `github.com/cloudwego/eino/components/model`、`github.com/cloudwego/eino/schema`、`github.com/oagentkit/llm` | 家族钦定适配器：`oagentkit/llm`（eino 栈）→ `chat.Model`（**嵌套模块**——LLM SDK 边只在 bridge 内，主 module 零 LLM SDK import 的声明面不变） | README 包表 |
 | `chat` | 2 | 225 | 无 | 供应商中立的模型窄接口与消息类型 | README 包表 |
-| `cluster` | 3 | 1221 | `github.com/jackc/pgx/v5`、`github.com/oagentkit/agent`、`github.com/oekit/concurrency`、`github.com/oekit/pkg`、`github.com/yi-nology/goagent-kernel` | 多副本模板装配（PG + worker 池：认领/租约/接管代次、跨副本事件面） | README 包表 |
+| `cluster` | 4 | 1455 | `github.com/jackc/pgx/v5`、`github.com/oagentkit/agent`、`github.com/oekit/concurrency`、`github.com/oekit/pkg`、`github.com/yi-nology/goagent-kernel` | 多副本模板装配（PG + worker 池：认领/租约/接管代次、跨副本事件面） | README 包表 |
 | `containerbackend` | 21 | 4873 | `github.com/oagentkit/guardx`、`github.com/oekit/concurrency`、`github.com/oekit/pkg`、`github.com/yi-nology/goagent-kernel` | 容器执行后端参考实现（Docker / K8s Job / OpenSandbox）——**宿主抄它，不 import 它** | README 包表 |
 | `externalharness` | 5 | 907 | `github.com/oekit/pkg`、`github.com/yi-nology/goagent-kernel` | 外部 Coding Harness 执行装配面（kernel `delegate.Executor` 契约）：Adapter 描述命令/协议，Executor 做进程组托管、超时/取消/截断归并与结果三轴校验——不进入 agentloop（ADR-0010），首期仅本地执行 | README 包表 |
 | `observe` | 1 | 34 | `github.com/oekit/concurrency`、`github.com/yi-nology/goagent-kernel` | eventbus → 宿主回调（薄转发，不 Interpret 语义） | README 包表 |
@@ -42,6 +42,7 @@ title: 机器事实（包 × 依赖 × 能力）
 | `storage` | 3 | 528 | `github.com/oekit/pkg`、`github.com/yi-nology/goagent-kernel` | 存储判据面（Provider 契约 + 内存实现；**零驱动边**——纯判据包不带数据库驱动，见 #10） | README 包表 |
 | `storage/sqlitestore` | 1 | 56 | `github.com/yi-nology/goagent-kernel` | standalone 形态的 SQLite Provider 绑定（**驱动边只在这一包**：modernc 驱动不进 `storage` 纯判据包） | README 包表 |
 | `trace` | 1 | 395 | `github.com/yi-nology/goagent-kernel` | Trace 读模型：事件流 → Session/Run/Turn/ToolCall 层级投影 + 运营八问查询（#42） | README 包表 |
+| `workflow` | 8 | 2577 | `github.com/oekit/pkg`、`github.com/oekit/workflow`、`github.com/yi-nology/goagent-kernel` | 定步流程执行器装配（Graph/Node + kernel `checkpoint.BuildPlan` 续跑 + 变量引用 + Human Gate；力学组合 `oekit/workflow`，ADR-0014） | README 包表 |
 
 ## README 包表 ⇄ 磁盘目录（对账）
 
@@ -72,12 +73,13 @@ title: 机器事实（包 × 依赖 × 能力）
 | `storage` | ✓ | ✓ |
 | `storage/sqlitestore` | ✓ | ✓ |
 | `trace` | ✓ | ✓ |
+| `workflow` | ✓ | ✓ |
 
 **当前有 1 处对不上**：磁盘有而 README 表没有 → `bridge/einochat/convert`；改完源头文件重跑生成器，本段会自动收口。
 
 ## 依赖（go.mod）
 
-直接依赖 7 个，间接依赖 15 个。
+直接依赖 8 个，间接依赖 15 个。
 
 | 模块 | 版本 | 直接 / 间接 |
 |---|---|---|
@@ -86,6 +88,7 @@ title: 机器事实（包 × 依赖 × 能力）
 | `github.com/oagentkit/guardx` | `v0.30.1` | 直接 |
 | `github.com/oekit/concurrency` | `v0.43.2` | 直接 |
 | `github.com/oekit/pkg` | `v0.71.0` | 直接 |
+| `github.com/oekit/workflow` | `v0.11.6` | 直接 |
 | `github.com/yi-nology/goagent-kernel` | `v0.82.0` | 直接 |
 | `modernc.org/sqlite` | `v1.61.0` | 直接 |
 | `github.com/dustin/go-humanize` | `v1.1.0` | 间接 |

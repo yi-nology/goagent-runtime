@@ -6,6 +6,11 @@
       "heading": "使用者：跑起来才会遇到",
       "rows": [
         {
+          "symptom": "上游产物被覆盖后，旧审批/旧结论仍然被当成有效",
+          "cause": "审批与快照绑定的是路径或步骤 ID，不是被审批内容的内容摘要",
+          "fix": "用 kernel artifact.Ref / Digest 绑定输入版本：workflow 的人工闸已用 artifact.Digest 落 pending_digest，摘要不一致拒绝恢复；Artifact Store（runtime#83）按 artifact.Ref 存取"
+        },
+        {
           "symptom": "副本接管后，同一个工具被执行了两次",
           "cause": "未声明业务幂等键。跨副本接管重跑时，幂等闸只能沿用编排侧铸造的 toolCallID —— 这一步要靠模型给出稳定的 tool_call_id",
           "fix": "给工具声明 pipeline.Tool.IdempotencyKey（订单号这类业务稳定键）；声明后同一业务动作无论由哪个副本施加都算同一次，闸判 replayed"

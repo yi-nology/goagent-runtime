@@ -318,7 +318,7 @@ func (e *RemoteExecutor) pullLoop(ctx context.Context, slot *executor) {
 			return
 		default:
 		}
-		task, ok := claimReadyTask(ctx, e.env.board, e.agent, e.env.leaseTTL)
+		task, ok := claimReadyTask(ctx, e.env, e.agent, e.env.leaseTTL)
 		if !ok {
 			if !sleepCtx(ctx, e.cfg.PollInterval) {
 				return

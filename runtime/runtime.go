@@ -6,7 +6,7 @@
 // 「一个普通 Go 团队不读几十个包也能用」的运行时。装配语义：
 //
 //	宿主产品          只写领域：系统提示、工具实现、模型供应商适配
-//	goagent-runtime   本层：Loop/Pipeline/存储/事件 的接线与默认口径
+//	goagent-runtime   本层：Loop/Workflow/存储/事件 的接线与默认口径
 //	goagent-kernel    判据：状态/幂等/栅栏/预算/恢复
 //
 // 向下只依赖 kernel 契约，不向上依赖任何宿主——本层不含领域概念，

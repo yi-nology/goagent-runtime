@@ -45,6 +45,19 @@
 // 走事件面而不是新增「结果表」：结果面不是判据面，事件面已经有跨副本
 // 的次序与补灌语义，另造一张表等于让「同一事实有两份真相」。
 //
+// # 挂起审批 ≠ 完成（issue #81/#84）
+//
+// 执行返回 `waiting_approval` 时，任务**不得**标完成：完成态不可再领，
+// 审批恢复入口就断了。本包的处置是「写 waiting 结果事件 + 归还任务」同一
+// 事务（pgstore.Apply），**不 Complete**；认领面按 checkpoint 状态跳过
+// waiting 会话（taskboard 状态词表没有 waiting 态，本包不新造）。
+//
+// 恢复入口 `Cluster.Approve(ctx, sessionID, callID, approved)`：认领任务
+// （taskboard 原子判据）→ `agentloop.Loop.Approve`（与单机 Session.Approve
+// 同一条判据，callID 精确匹配）→ 结果回传与任务收场同一事务；若审批后又
+// 触发挂起，则再写 waiting 事件并归还任务。并发 Approve 只有一个赢家，
+// 输家拿 ErrTaken/ErrTerminal，副作用不会重复施加。
+//
 // # 并发前提
 //
 // agentloop.Loop 的快照序号是**进程内单调游标**，同一 Loop 的 Run 不得并发
@@ -300,6 +313,9 @@ func (c *Cluster) Effects() *pgstore.EffectStore { return c.store.Effects() }
 
 // Submit 投递一次待执行的会话（同 sessionID 再次投递 = 同一会话的下一轮）。
 //
+// 挂起等审批的会话**不走 Submit 恢复**：它已在队列里（open），Submit 是
+// 幂等无操作；恢复入口是 Approve（见 approve.go）。
+//
 // 投递**前**记下事件面水位线（等待起点）：本轮的结果事件必然在它之后
 // （事件 ID 单调无空洞）⇒ 等待方从这条线往后取，不会把上一轮的结果当成
 // 本轮的返回。
@@ -418,6 +434,9 @@ type resultPayload struct {
 	Rounds    int      `json:"rounds"`
 	ToolCalls int      `json:"tool_calls"`
 	Uncertain []string `json:"uncertain,omitempty"`
+	// PendingCallID 挂起等审批的调用 ID（Status=waiting_approval 时有值；
+	// Cluster.Approve 的锚点）。挂起结果经事件面回传，等待方据此落决策。
+	PendingCallID string `json:"pending_call_id,omitempty"`
 }
 
 // encodeResult 结果 → 事件载荷。
@@ -426,12 +445,13 @@ func encodeResult(res *agentloop.Result) (map[string]any, error) {
 		return nil, errors.New("cluster: 结果为空（无内容可回传）")
 	}
 	raw, err := json.Marshal(resultPayload{
-		RunID:     res.RunID,
-		Status:    res.Status,
-		Final:     res.Final,
-		Rounds:    res.Rounds,
-		ToolCalls: res.ToolCalls,
-		Uncertain: res.Uncertain,
+		RunID:         res.RunID,
+		Status:        res.Status,
+		Final:         res.Final,
+		Rounds:        res.Rounds,
+		ToolCalls:     res.ToolCalls,
+		Uncertain:     res.Uncertain,
+		PendingCallID: res.PendingCallID,
 	})
 	if err != nil {
 		return nil, errors.Wrap(err, "cluster: 结果序列化失败")
@@ -450,12 +470,13 @@ func decodeResult(payload map[string]any) (*agentloop.Result, error) {
 		return nil, errors.Wrap(err, "cluster: 结果载荷解析失败")
 	}
 	return &agentloop.Result{
-		RunID:     p.RunID,
-		Status:    p.Status,
-		Final:     p.Final,
-		Rounds:    p.Rounds,
-		ToolCalls: p.ToolCalls,
-		Uncertain: p.Uncertain,
+		RunID:         p.RunID,
+		Status:        p.Status,
+		Final:         p.Final,
+		Rounds:        p.Rounds,
+		ToolCalls:     p.ToolCalls,
+		Uncertain:     p.Uncertain,
+		PendingCallID: p.PendingCallID,
 	}, nil
 }
 

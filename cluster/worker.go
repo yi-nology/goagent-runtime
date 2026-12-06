@@ -13,6 +13,7 @@ import (
 	"github.com/yi-nology/goagent-kernel/checkpoint"
 	"github.com/yi-nology/goagent-kernel/contract"
 	"github.com/yi-nology/goagent-kernel/eventbus"
+	"github.com/yi-nology/goagent-kernel/scheduling"
 	"github.com/yi-nology/goagent-kernel/taskboard"
 	kw "github.com/yi-nology/goagent-kernel/worker"
 
@@ -45,6 +46,12 @@ type execEnv struct {
 	// takeoverGate 失联接管前的对账闸（可选；nil = 不设闸）。过期租约的
 	// 任务先过此闸；false/error 都按「不接管」处理（fail-closed）。
 	takeoverGate func(ctx context.Context, t taskboard.Task) bool
+	// quota 跨副本配额原语（可选；nil = 不记账）。
+	quota         scheduling.QuotaStore
+	quotaResource string
+	quotaAmount   int64
+	quotaTTL      time.Duration
+	quotaOwner    string
 }
 
 // loopSpec 回合循环的装配载荷（宿主注入面；Cluster.Config 与 RemoteConfig
@@ -355,6 +362,26 @@ func publishSuspended(ctx context.Context, env *execEnv, task taskboard.Task, to
 	}
 }
 
+// reserveQuota 在任务执行前预占配额；返回释放函数（nil = 未配置配额）。
+func (env *execEnv) reserveQuota(ctx context.Context, task taskboard.Task) (func(), error) {
+	if env.quota == nil {
+		return nil, nil
+	}
+	lease, err := env.quota.ReserveLease(ctx, scheduling.QuotaRequest{
+		Resource: env.quotaResource,
+		Amount:   env.quotaAmount,
+		TaskID:   string(task.ID),
+		Owner:    env.quotaOwner,
+		TTL:      env.quotaTTL,
+	})
+	if err != nil {
+		return nil, errors.Wrap(err, "cluster: 配额预占失败", "task", string(task.ID))
+	}
+	return func() {
+		_ = env.quota.Release(context.WithoutCancel(ctx), lease)
+	}, nil
+}
+
 // runClaimedTask 执行一次已认领的任务，并回传结果（进程内 worker 与远程
 // 执行机共用：租约会话、身份注入、收场同事务——纪律只此一份）。
 func runClaimedTask(ctx context.Context, env *execEnv, loop *agentloop.Loop, task taskboard.Task) {
@@ -368,6 +395,18 @@ func runClaimedTask(ctx context.Context, env *execEnv, loop *agentloop.Loop, tas
 		return
 	}
 	defer func() { _ = lease.Close(context.WithoutCancel(ctx)) }()
+
+	// 配额预占：先占额度再执行；余额不足就归还任务、不跑（不超卖）。
+	// 预占与 Release 都凭存储铸造的 Token；正常收场显式归还，崩溃/失联由
+	// TTL + 宿主 SweepExpired 回收。
+	releaseQuota, qerr := env.reserveQuota(ctx, task)
+	if qerr != nil {
+		_ = env.board.Release(context.WithoutCancel(ctx), task.ID, lease.Token())
+		return
+	}
+	if releaseQuota != nil {
+		defer releaseQuota()
+	}
 
 	// 会话 ID = 任务 ID；本次用户输入 = 任务标题（Task.Title）。
 	// 身份注入（#63）：GateIdentity 把 Task.Tenant 恢复进 ctx——闸与工具

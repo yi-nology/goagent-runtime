@@ -104,6 +104,7 @@ import (
 
 	"github.com/oagentkit/agent/roundguard"
 	"github.com/yi-nology/goagent-kernel/eventbus"
+	"github.com/yi-nology/goagent-kernel/scheduling"
 	"github.com/yi-nology/goagent-kernel/taskboard"
 
 	"github.com/yi-nology/goagent-runtime/agentloop"
@@ -138,6 +139,8 @@ const (
 	// 调大它 = 给长工具施加段更宽的持有窗。取消路径的闸回收缺陷（清理
 	// ctx 已取消 ⇒ Abandon 静默失败 ⇒ 扣到 TTL）见 goagent-kernel 侧议题。
 	DefaultSideEffectTTL = 30 * time.Second
+	// DefaultQuotaTTL 配额预占的缺省有效期（崩溃兜底；正常路径显式 Release）。
+	DefaultQuotaTTL = time.Hour
 )
 
 // Config 集群模板装配配置（宿主注入面 + 集群口径）。
@@ -206,6 +209,18 @@ type Config struct {
 	// 副作用」；返回 false 或 error 都按「不接管」处理（fail-closed）。
 	// 对账本体归 sideeffect/handoff/adjudicate，本包只提供接缝。
 	ReconcileTakeover func(ctx context.Context, t taskboard.Task) (bool, error)
+	// Quota 跨副本共享的配额原语（kernel scheduling.QuotaStore；可选）。
+	//
+	// 非 nil 时每个任务执行前 ReserveLease（Resource/Amount 本配置给出），
+	// 收场时凭 Token Release；余额不足则归还任务、不执行（不超卖）。预占
+	// 过期由宿主 Reconciler/SweepExpired 回收（TTL 兜底，正常路径显式释放）。
+	Quota scheduling.QuotaStore
+	// QuotaResource 配额资源键（Quota 非 nil 时必填）。
+	QuotaResource string
+	// QuotaAmount 每任务预占数量；<=0 = 1。
+	QuotaAmount int64
+	// QuotaTTL 预占有效期；<=0 = DefaultQuotaTTL。
+	QuotaTTL time.Duration
 }
 
 // Cluster 多副本集群运行时。
@@ -258,6 +273,9 @@ func New(ctx context.Context, cfg Config, dsn string) (*Cluster, error) {
 		return nil, errors.New("cluster 必须给 PG 连接串（空 DSN = 无处安放会话与租约）")
 	}
 	cfg = withDefaults(cfg)
+	if cfg.Quota != nil && cfg.QuotaResource == "" {
+		return nil, errors.New("cluster: 配置了配额但没给 QuotaResource（空资源键无法记账）")
+	}
 
 	// 连接池级指定 search_path：**建表与读写必须在同一个 schema**——
 	// 只在建表时切 schema 而读写走连接缺省 schema，等于「表建了但读不到」。
@@ -279,6 +297,7 @@ func New(ctx context.Context, cfg Config, dsn string) (*Cluster, error) {
 	}
 	store := pgstore.NewStore(pool)
 	board := store.Board()
+	agentID := taskboard.AgentID("cluster-" + randomID())
 	c := &Cluster{
 		cfg:     cfg,
 		pool:    pool,
@@ -286,14 +305,19 @@ func New(ctx context.Context, cfg Config, dsn string) (*Cluster, error) {
 		board:   board,
 		events:  store.Events(),
 		bus:     eventbus.New(),
-		agentID: taskboard.AgentID("cluster-" + randomID()),
+		agentID: agentID,
 		env: &execEnv{
-			store:        store,
-			board:        board,
-			leaseTTL:     cfg.LeaseTTL,
-			gateIdentity: cfg.GateIdentity,
-			control:      cfg.Control,
-			takeoverGate: takeoverGate(cfg.ReconcileTakeover),
+			store:         store,
+			board:         board,
+			leaseTTL:      cfg.LeaseTTL,
+			gateIdentity:  cfg.GateIdentity,
+			control:       cfg.Control,
+			takeoverGate:  takeoverGate(cfg.ReconcileTakeover),
+			quota:         cfg.Quota,
+			quotaResource: cfg.QuotaResource,
+			quotaAmount:   cfg.QuotaAmount,
+			quotaTTL:      cfg.QuotaTTL,
+			quotaOwner:    string(agentID),
 		},
 		baselines: map[string]uint64{},
 		drainCh:   make(chan struct{}),
@@ -331,6 +355,12 @@ func withDefaults(cfg Config) Config {
 	}
 	if cfg.Schema == "" {
 		cfg.Schema = DefaultSchema
+	}
+	if cfg.QuotaAmount <= 0 {
+		cfg.QuotaAmount = 1
+	}
+	if cfg.QuotaTTL <= 0 {
+		cfg.QuotaTTL = DefaultQuotaTTL
 	}
 	return cfg
 }

@@ -28,6 +28,7 @@ import (
 	"github.com/jackc/pgx/v5/pgxpool"
 	"github.com/oekit/pkg/errors"
 
+	"github.com/yi-nology/goagent-kernel/scheduling"
 	"github.com/yi-nology/goagent-kernel/taskboard"
 )
 
@@ -230,6 +231,44 @@ func scanBoardRow(row pgx.Row) (*boardRow, error) {
 	}
 	return &r, nil
 }
+
+// TaskLeaseAlive 实现 kernel scheduling.TaskLeaseOracle：任务是否仍被**活着**
+// 持有（配额回收的前置判据）。
+//
+// 判据 = 任务存在、非终态、处于 claimed 且租约未过期；时间源与租约铸造同一
+// 个时钟（注入时钟用于契约套件，生产读数据库 clock_timestamp）。未找到/
+// 终态/非 claimed ⇒ false；claimed 且 Until 零值 = 不限期持有 ⇒ true。
+func (b *BoardStore) TaskLeaseAlive(ctx context.Context, taskID string) (bool, error) {
+	return withinTx(ctx, b.pool, func(tx pgx.Tx) (bool, error) {
+		var (
+			state string
+			until *time.Time
+		)
+		err := tx.QueryRow(ctx,
+			`SELECT state, until FROM pgref_board_task WHERE id = $1`, taskID).
+			Scan(&state, &until)
+		if err != nil {
+			if errors.Is(err, pgx.ErrNoRows) {
+				return false, nil
+			}
+			return false, errors.Wrap(err, "pgstore: 读任务租约失败", "task", taskID)
+		}
+		if taskboard.State(state).Terminal() || taskboard.State(state) != taskboard.StateClaimed {
+			return false, nil
+		}
+		if until == nil || until.IsZero() {
+			return true, nil // 不限期持有
+		}
+		now, err := b.nowIn(ctx, tx)
+		if err != nil {
+			return false, err
+		}
+		return until.After(now), nil
+	})
+}
+
+// 编译期锚点：任务板可作为配额回收的租约判定面。
+var _ scheduling.TaskLeaseOracle = (*BoardStore)(nil)
 
 // List 返回一致快照（单个事务内读完全部行）。
 func (b *BoardStore) List(ctx context.Context) ([]taskboard.Task, error) {

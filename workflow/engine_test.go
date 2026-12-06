@@ -14,6 +14,7 @@ import (
 	"github.com/yi-nology/goagent-kernel/artifact"
 	"github.com/yi-nology/goagent-kernel/checkpoint"
 	"github.com/yi-nology/goagent-kernel/contract"
+	"github.com/yi-nology/goagent-kernel/sop"
 
 	"github.com/yi-nology/goagent-runtime/storage"
 )
@@ -671,7 +672,7 @@ func TestRerunCascadeRecomputesDescendants(t *testing.T) {
 	}
 }
 
-func TestGraphGrowthIsBlockedUntilExplicitReopen(t *testing.T) {
+func TestGraphGrowthIsVersionMismatch(t *testing.T) {
 	store := newMemStore(t)
 	g1 := mustGraph(t,
 		ScriptNode("a", func(context.Context, Input) (Values, error) { return Values{}, nil }),
@@ -681,25 +682,20 @@ func TestGraphGrowthIsBlockedUntilExplicitReopen(t *testing.T) {
 	if _, err := eng1.Run(context.Background(), "grow-1", nil); err != nil {
 		t.Fatalf("首跑失败: %v", err)
 	}
-	var cCalls atomic.Int32
+	// 图增长 = 新版本；新版执行器不得作用到在跑实例（K-01 版本绑定）。
 	g2 := mustGraph(t,
 		ScriptNode("a", func(context.Context, Input) (Values, error) { return Values{}, nil }),
 		ScriptNode("b", func(context.Context, Input) (Values, error) { return Values{}, nil }, WithDependsOn("a")),
-		ScriptNode("c", func(context.Context, Input) (Values, error) {
-			cCalls.Add(1)
-			return Values{}, nil
-		}, WithDependsOn("b")),
+		ScriptNode("c", func(context.Context, Input) (Values, error) { return Values{}, nil }, WithDependsOn("b")),
 	)
 	eng2 := mustEngine(t, store, g2)
-	if _, err := eng2.Run(context.Background(), "grow-1", nil); !errors.Is(err, ErrBlocked) {
-		t.Fatalf("已终结 + 图增长应被内核阻断: %v", err)
+	if _, err := eng2.Run(context.Background(), "grow-1", nil); !errors.Is(err, sop.ErrVersionMismatch) {
+		t.Fatalf("图增长应以新版本被拒（sop.ErrVersionMismatch）: %v", err)
 	}
-	res, err := eng2.Rerun(context.Background(), "grow-1")
-	if err != nil {
-		t.Fatalf("显式重开后应继续: %v", err)
-	}
-	if res.Status != contract.StatusSucceeded || cCalls.Load() != 1 {
-		t.Fatalf("新增节点没有执行: status=%s calls=%d", res.Status, cCalls.Load())
+	// 同一份新图新开 Run 正常执行。
+	res, err := eng2.Run(context.Background(), "grow-2", nil)
+	if err != nil || res.Status != contract.StatusSucceeded {
+		t.Fatalf("新版本新 Run 失败: res=%+v err=%v", res, err)
 	}
 }
 
@@ -1298,5 +1294,90 @@ func TestGatePendingDigestUsesKernelArtifact(t *testing.T) {
 	}
 	if !d.Valid() {
 		t.Fatalf("挂起摘要不合法: %+v", d)
+	}
+}
+
+func TestEngineVersionBinding(t *testing.T) {
+	store := newMemStore(t)
+	g1 := mustGraph(t,
+		ScriptNode("a", func(context.Context, Input) (Values, error) { return Values{}, nil }),
+		ScriptNode("b", func(context.Context, Input) (Values, error) { return Values{}, nil }, WithDependsOn("a")),
+	)
+	eng1 := mustEngine(t, store, g1)
+	ref := eng1.VersionRef()
+	if ref.Definition == "" || ref.Version == "" || ref.Digest == "" {
+		t.Fatalf("版本引用不完整: %+v", ref)
+	}
+	ctx := context.Background()
+	if _, err := eng1.Run(ctx, "ver-1", nil); err != nil {
+		t.Fatal(err)
+	}
+	snap, err := store.Load(ctx, "ver-1")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if snap.Fields["definition_id"] != string(ref.Definition) ||
+		snap.Fields["version_id"] != string(ref.Version) ||
+		snap.Fields["version_digest"] != ref.Digest {
+		t.Fatalf("快照没有绑定版本身份: %+v", snap.Fields)
+	}
+	// 同图新执行器可续跑（读缓存）。
+	eng2 := mustEngine(t, store, g1)
+	if _, err := eng2.Run(ctx, "ver-1", nil); err != nil {
+		t.Fatalf("同版本续跑失败: %v", err)
+	}
+	// 不同图（自动派生版本不同）⇒ 版本不匹配，不得作用到在跑实例。
+	g2 := mustGraph(t,
+		ScriptNode("a", func(context.Context, Input) (Values, error) { return Values{}, nil }),
+		ScriptNode("c", func(context.Context, Input) (Values, error) { return Values{}, nil }, WithDependsOn("a")),
+	)
+	eng3 := mustEngine(t, store, g2)
+	if _, err := eng3.Run(ctx, "ver-1", nil); !errors.Is(err, sop.ErrVersionMismatch) {
+		t.Fatalf("换图续跑应报 sop.ErrVersionMismatch: %v", err)
+	}
+}
+
+func TestExplicitVersionContentMismatch(t *testing.T) {
+	store := newMemStore(t)
+	eng1, err := New(Config{Store: store, VersionID: "v1"}, mustGraph(t,
+		ScriptNode("a", func(context.Context, Input) (Values, error) { return Values{}, nil }),
+	))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := eng1.Run(context.Background(), "ver-explicit", nil); err != nil {
+		t.Fatal(err)
+	}
+	eng2, err := New(Config{Store: store, VersionID: "v1"}, mustGraph(t,
+		ScriptNode("a", func(context.Context, Input) (Values, error) { return Values{}, nil }),
+		ScriptNode("b", func(context.Context, Input) (Values, error) { return Values{}, nil }),
+	))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := eng2.Run(context.Background(), "ver-explicit", nil); !errors.Is(err, sop.ErrVersionMismatch) {
+		t.Fatalf("同名版本内容变化应报 sop.ErrVersionMismatch: %v", err)
+	}
+}
+
+func TestLegacySnapshotBindsVersion(t *testing.T) {
+	store := newMemStore(t)
+	ctx := context.Background()
+	if err := store.SaveIfNewer(ctx, checkpoint.Snapshot{
+		RunID: "legacy-ver", Seq: 1, Status: contract.StatusRunning,
+	}); err != nil {
+		t.Fatal(err)
+	}
+	g := mustGraph(t, ScriptNode("a", func(context.Context, Input) (Values, error) { return Values{}, nil }))
+	eng := mustEngine(t, store, g)
+	if _, err := eng.Run(ctx, "legacy-ver", nil); err != nil {
+		t.Fatalf("旧快照应补绑版本后执行: %v", err)
+	}
+	snap, err := store.Load(ctx, "legacy-ver")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if snap.Fields["definition_id"] == "" || snap.Fields["version_id"] == "" {
+		t.Fatalf("旧快照没有补绑版本: %+v", snap.Fields)
 	}
 }

@@ -42,8 +42,8 @@ github.com/stretchr/testify v1.3.0/go.mod h1:M5WIy9Dh21IEIfnGCwXGc5bZfKNJtfHm1UV
 github.com/stretchr/testify v1.7.0/go.mod h1:6Fq8oRcR53rry900zMqJjRRixrwX3KX962/h/Wwjteg=
 github.com/stretchr/testify v1.11.1 h1:7s2iGBzp5EwR7/aIZr8ao5+dra3wiQyKjjFuvgVKu7U=
 github.com/stretchr/testify v1.11.1/go.mod h1:wZwfW3scLgRK+23gO65QZefKpKQRnfz6sD981Nm4B6U=
-github.com/yi-nology/goagent-kernel v0.82.0 h1:FJilnsNiYHZBnqz+USloMfs7d/ScIiaFzoBYbn6xrMw=
-github.com/yi-nology/goagent-kernel v0.82.0/go.mod h1:UOgMdC/48qR1PUFofCjllXfj7CEDhFx+2hKUdcv4tOw=
+github.com/yi-nology/goagent-kernel v0.85.0 h1:Z2ElWUe6yNZVEW8hr97jCKguSIoeCdoBYnqA9N1JyfY=
+github.com/yi-nology/goagent-kernel v0.85.0/go.mod h1:UOgMdC/48qR1PUFofCjllXfj7CEDhFx+2hKUdcv4tOw=
 golang.org/x/mod v0.42.0 h1:ICeL3t2L30ljSPHHxDnR4fqVcBt/zR2zJAb9juavmQg=
 golang.org/x/mod v0.42.0/go.mod h1:u5fzIrRInkL8MaO1cbRkUHT64v303YIT5KEqpNr7jRs=
 golang.org/x/sync v0.25.0 h1:dJnifr0nMV8/SBnBvdo4eSGGnrc3O4FFx6IqvtLcmRs=

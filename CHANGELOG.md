@@ -2,6 +2,251 @@
 
 > 本文件由 `matrix-tools/scripts/gen_changelogs.py` 从 git 历史生成，按 tag 切段、取每段内的 conventional commit 渲染。
 
+## [v0.11.0] — 2026-12-06
+
+### 新增(externalharness)：消费 kernel v0.81.1——超时/取消改报 partial（Refs #79）
+
+kernel v0.81.1 把 Completeness 与 Lifecycle 正交：completed / timeout /
+cancelled / failed 均可 partial（带缺失面）。runtime 的进程事实归并此前按
+v0.81.0 保守写成 timeout/cancel → full；升到 v0.81.1 后共享套件当场判红
+（实跑复现 TestExecutorConformance*/timeout_result）。
+- applyProcessFacts / synthesize：timeout / cancelled → partial + 缺失面
+  （超时/取消前的请求范围未完成；Adapter 已给出的 Missing 保留不覆盖）
+- executor_test：超时/取消断言改为 partial + 缺失面
+- go.mod / go.sum：github.com/yi-nology/goagent-kernel v0.81.0 → v0.81.1
+  （公开版本，无 replace）
+- site/data/pitfalls.json kernelFloor 与生成页同步
+验证：
+- delegatetest.Run 8 场景真跑通过（含新的 timeout + partial 断言）
+- externalharness -race 绿；make check（vet/test/deps）通过
+- node site/scripts/gen_reference_pages.mjs --check 通过
+Refs #79；kernel #575（runtime 真实消费验证）
+
+### 新增(externalharness)：外部 Harness 执行装配面（kernel delegate.Executor，Refs #79）
+
+- 新包 externalharness：Adapter 协议面（命令构造 / 输出解析 / 能力与续跑声明）+
+  Executor（procx 进程组托管、环境白名单、超时/取消、stdout 截断事实、
+  结果三轴校验）；不进入 agentloop（ADR-0010：两执行模型分立）。
+- 进程事实覆盖解析结果：timeout/cancelled 不得冒充完成；completed+截断
+  强制 partial+missing；能力缺失在入口重校验且零执行。
+- 接 kernel delegate/delegatetest：Run 8 场景（含 failed / partial /
+  timeout / no_usage）+ 可恢复与不可恢复两类参考执行体；另有取消、
+  截断、解析失败、Adapter 结果不自洽的负向用例。
+- 依赖：goagent-kernel v0.80.0 → v0.81.0（外部 Harness 契约首版）。
+- 登记：api-lifecycle / README 包表 / pitfalls kernelFloor + site 生成物。
+验证：make check 全绿（vet/test/deps）；externalharness -race 绿、覆盖 85.9%。
+Refs #79
+
+### 新增(backend)：Session 分立生命周期面——Create/Exec/Destroy 会话驻留（#66）
+
+一步式 Exec（作业即容器、跑完即销毁）之外补**可选会话驻留面**：交互式
+命令序列（shell 会话、工作目录/已安装依赖/per-run 私有 home 状态）随驻留
+环境跨调用延续，与一步式完全并存、零破坏，不改变既有判据语义。
+契约（session.go，单列 Experimental since v0.11.0）：
+- SessionBackend/Session/SessionSpec/SessionCall 可选面（类型断言问询，
+  与内核 EgressEnforcer/Capable 同一形状）；判据面不进内核——一步式契约
+  保持不动，驻留面在参考实现侧演进，宿主抄实现不背新兼容面；
+- 两层失败判据与 backend.Result 逐字同源；词表校验复用 backend.Job.Validate
+  （调用级 Args 必填、调用级 MaxMemory 响亮拒绝——驻留形态调用级兜内存不存在）；
+- ExecutionID 幂等对账复用现有机制（确定性派生名 sessionStableName 一张表
+  两处用 + execution-id 标签核对，命中即复用、对账不了 fail-closed 拒绝）；
+- 驻留对象 TTL 沿用 OpenSandbox 沙箱 TTL 形状（缺省 3600s/下限 60s/泄漏
+  兜底不是预算），逐调用墙钟是 SessionCall 的独立轴。
+三后端各自适配（零第三方依赖纪律不变）：
+- Docker（dockersession.go + dockersessionexec.go）：保活容器（Entrypoint
+  钉 tail -f /dev/null）+ exec 子资源进同一容器（101 hijack 流 + 8 字节
+  帧拆流）；TTL 为进程内 reaper（引擎无原生 TTL——边界如实声明）；
+- K8sJob（k8sjobsession.go + k8sjobsessionpod.go + k8sjobsessionexec.go）：
+  保活 Pod（安全约束与禁网策略复用作业同表）+ apiserver exec 子资源
+  （websocket v4.channel.k8s.io 手写帧编解码，kubectl 同款线上契约，不引
+  client-go）；TTL 兑现为 activeDeadlineSeconds（服务端强制）；
+- OpenSandbox（opensandboxsession.go）：原生沙箱会话（ensureSandbox 同一条
+  对账路；禁网校验在 Create 兑现一次，调用不重跑探测；TTL 即装配的
+  WithOpenSandboxTimeout 原形）。
+边界如实声明（三面一致）：调用级「至多一次」不承诺（执行通道不承载调用
+终态）；墙钟收场为客户端强制（引擎无逐进程中断面，驻留形态不能杀容器），
+进程级预算请调用方在 argv 自管。
+测试（每后端钉生命周期 happy path + TTL + Destroy 幂等，全部假引擎/假
+apiserver/假服务，真实 Docker/K8s 按既有 skip 形态不硬跑）：websocket
+执行通道走真 101 升级 + 帧收发（fake 服务端 hijack）；ExecutionID 对账
+三态（命中复用/终态重建/标签不符拒绝）；TTL 形状钳形与收场行为；墙钟
+双路收场；API 错误通道与 NonZeroExitCode 退出码判据。
+Fixes #66
+
+### 新增(cluster)：远程执行机接待缝——注册/心跳/负载自报 + 拉取式派发（#67，Experimental）
+
+控制面与执行机跨网段（执行机不可被寻址、只能出站建连）时，唯一通用形态
+是执行机主动拉取；此前 cluster 只有副本进程内 worker，无副本外执行能力
+登记与存活面。本改动给出接待缝，与既有进程内 worker 并存零破坏：
+机器面（pgstore.MachineStore + pgref_machine 表）：
+- 注册/心跳 TTL 判离线：到期时刻与在线判定都由数据库时钟铸造/裁决
+  （pglease 同款纪律：时间源必须是数据库，跨节点事实不走本地时钟）；
+  身份与 ttl 在触库前 fail-fast；未注册身份的心跳显式报
+  ErrMachineNotFound（不静默成功——身份被外部注销后继续「心跳成功」
+  会让执行机误以为自己在线）；注销幂等（确保不在）。
+- 负载/并发上限自报（与 Backend「如实声明」同源）：上报值与执行侧
+  实际上限同源，负载是数出来的在途数不是猜的。
+- 边界（issue 第 3 条）：机器归属/分组/配额等业务语义不入框架——
+  labels 中性标签位（开放键，框架只搬运不解释）。
+拉取式派发（cluster.RemoteExecutor）：
+- 执行机凭身份（RemoteConfig.ID 即 taskboard.AgentID）向 DB 认领任务，
+  复用 taskboard Board 四原语（Claim/Renew/Release/Complete）——执行
+  纪律只写一份：claimReadyTask / runClaimedTask / newExecLoop 从进程内
+  worker 提炼为共享路径，Cluster 行为一字不改。
+- 结果回传与进程内 worker 同一面（PG 事件面）：控制面照旧 Submit/
+  Wait/WaitSince，执行在哪台机器上等待方无感。
+- 网络面（长连接、增量推送）本期不做，扩展位在心跳/认领节拍上，
+  包文档注明。
+测试面（真 PG，GAK_PGREF_DSN 门控，与既有 cluster PG 测试同款形态）：
+注册→心跳→TTL 判离线→注销幂等；运行期跨 2 个 TTL 窗口仍在线 +
+收尾即时注销；并发上限自报与执行侧同源（2 槽只认领 2 单）+ 在途
+负载自报 + owner=机器身份；拉取认领与控制面/taskboard 原语互操作
+（含与进程内 worker 并存抢活每单恰一次）。站点生成物追平（包事实
+统计变化）。
+生命周期: Experimental（cluster 包 v0.9.0 定级基线；新面 v0.11.0 起）。
+
+### 修复(readme)：把「零第三方依赖」声明限定到容器后端三份实现
+
+矩阵侧 verify_repo_dep_claims.py 判红：README.md 声明「零第三方依赖」，
+但本仓 go.mod 的 require 段里有 17 条第三方依赖。
+定性（取数时刻 2026-12-06 06:50 CST）：
+  · **既有红**，非本轮引入——地板 PR #71 合入前（d3932be）的 require 段同样 17 条
+    第三方依赖、README 同一句声明；此前 job 在更早的幽灵包那步就退出，
+    从没跑到这一支。
+  · 声明本身**为真**，但归属不清：它的主语是 containerbackend 的三份实现
+    （只用 stdlib net/http），而仓里的第三方在别的包（pgstore/sqliteadapter
+    用 pgx、sqlite）。判据按行内子串匹配「零第三方依赖」且句中无别的仓名 ⇒
+    判成「本仓自述」⇒ 与全仓 require 段对账 ⇒ 红。
+修法（判据自己给的修法是「改掉这句声明」）：
+  · 改写为不含触发词的等价表述：「容器后端这三份实现只用标准库 net/http、
+    不引入任何外部模块」——事实一字未减，只是去掉会让行级匹配读成全仓自述的措辞。
+## 兼容性实测
+  · verify_repo_dep_claims.py --root . → 红 0 / 黄 0 / 信息 0
+  · 站点生成物不受影响（site/ 无 diff），node 22 --check 通过
+  · 只改 README 一句话，不改任何代码
+关联：矩阵源 PR oagentkit/matrix-tools#286 的绿灯前置（该 job 读各仓默认分支）。
+
+### 修复(containerbackend)：生命周期标记收敛为恰好一处 + 订正 docker.go 的定级版本号
+
+矩阵侧 api-lifecycle 判据判红：containerbackend 包的「// 生命周期: Experimental」
+出现在 8 个文件的包注释里，而判据要求**全包恰好一处**（一个包多处标记判红）。
+- 保留 containerbackend/docker.go 一处（带完整定级理由）
+- 删掉 6 个实现文件的转引行（dockersession / dockersessionexec / k8sjobsession /
+  k8sjobsessionexec / k8sjobsessionpod / opensandboxsession，原为「见 session.go 的定级说明」）
+- session.go 的散文式标题「# 生命周期：Experimental」会被标记正则命中 ⇒ 改写标题，
+  定级语义与说明一字未减
+- 顺带订正：docker.go 的标记写「v0.35.0 定级」，那是 2026-11-22 收编时（包还住在
+  kernel）的旧数字，与本仓版本线（最新 v0.10.0）和 api-lifecycle.yaml 的
+  since: v0.9.0 都不符 ⇒ 改为与清单一致的 v0.9.0
+改动只涉及注释，不改任何行为。
+## 兼容性实测
+- go build ./... ✅ / go test -count=1 ./... ✅ / go vet ✅ / gofmt -l 空 ✅
+- 矩阵侧 verify_api_lifecycle.py --root . ：红 0 / 黄 0
+  （标记命中文件只剩 docker.go）
+- 站点生成物随注释行数变化而更新（packages.md 4883 → 4877 行），
+  用 node 22（CI 同版本，docker node:22 --check 通过）重生成
+关联：矩阵源 PR oagentkit/matrix-tools#286（登记 bridge/einochat/convert +
+记入 goagent-runtime@v0.10.0 快照欠账）——本 PR 是它的绿灯前置。
+
+### 修复(cluster)：执行机 Start 失败后回滚 started 标志——启动失败=未在运行,允许重试
+
+装配失败（注册/管线/循环）已回滚注册行并 cancel,但 started 标志留在
+true,重试 Start 会被「已在运行」误拒。失败路径统一回滚,语义对齐错误
+消息。
+
+### 重构(bridge)：eino↔chat 转换函数提炼到共享包 bridge/einochat/convert（#60）
+
+llmchat 与宿主各自的 eino→chat 适配器各持一份转换实现（toEinoMessages /
+toEinoTools / 工具调用回映射）⇒ 上游修了自己那份、宿主那份不会跟着变 ⇒ 必然漂移。
+修法：
+- 新增 bridge/einochat/convert：把四个**纯形状映射**函数导出
+  （ToEinoMessages / ToEinoToolCalls / FromEinoMessage / ToEinoTools）；
+- llmchat 删掉自己的私有实现，改调共享包 ⇒ 两侧转换底座同一份；
+- 边界不变：模型调用编排、per-call Option 透传、降级语义仍留在各自适配器；
+- 位置纪律：共享包在 bridge 嵌套模块内（LLM SDK 边只出现在 bridge 内，
+  主 module 的「零 LLM SDK import」声明面不变，ADR-0003）。
+测试：共享包带独立表驱动用例（role 逐值映射 / 未知 role 报错 / 工具调用正反映射 /
+Parameters 空串与非法 JSON Schema 三条路径）；llmchat 全量用例回归 -race 全绿。
+
+- 杂务(deps)：pkg 地板抬到 v0.71.0（#294）
+
+* chore(deps): pkg 地板抬到 v0.71.0（#294 地板波收尾）
+* docs(site): 生成物追平——pkg 地板 v0.71.0 后的依赖面版本
+
+- 杂务(deps)：依赖地板追到最新——github.com/oekit/concurrency v0.43.2
+
+| 依赖 | 现地板 | 抬到 |
+|---|---|---|
+| `github.com/oekit/concurrency` | `v0.43.1` | `v0.43.2` |
+| `github.com/oekit/logx` | `v0.14.0` | `v0.15.0` |
+| `github.com/oekit/pkg` | `v0.70.0` | `v0.70.1` |
+## 为什么
+矩阵的**发版时刻地板时效**门禁（`verify_tag_floor --ref HEAD`）要求：各仓 HEAD
+（= 下次发版会发出去的内容）的依赖地板，相对那一刻的依赖最新版本，不能已落后。
+oekit 基座与矩阵模块都在高频发版 ⇒ 地板是**跑步机**，落后一格就会判红。
+## 兼容性实测
+本工具在提交前跑完 `go build` / `go vet` / `go test -race -count=1 ./...`（全绿才提交）
+与 `go mod tidy -diff`（无漂移）⇒ 改动**只影响依赖版本**，零行为差异。
+只改 `go.mod` / `go.sum` ⇒ 不需要 CHANGELOG 条目（版本段由下次发版的 `prewrite` 生成）。
+
+- 杂务(api-lifecycle)：登记 bridge/einochat/convert 生命周期定级
+
+新增包自 #60 引入（eino↔chat 纯形状映射提炼为共享包），此前未进
+api-lifecycle.yaml ⇒ 矩阵侧判据按「新增包必须显式定级」判红。
+- api-lifecycle.yaml: 登记 pkg/level=Experimental/since=v0.10.1/reason
+- bridge/einochat/convert/convert.go: 包注释加 // 生命周期: Experimental 标记
+  （判据要求恰好一处，且与清单级别一致）
+改动只涉及声明面，不改任何行为。
+
+- 杂务(deps)：依赖地板追到最新——github.com/oagentkit/agent v0.17.1
+
+| 依赖 | 现地板 | 抬到 |
+|---|---|---|
+| `github.com/oagentkit/agent` | `v0.17.0` | `v0.17.1` |
+| `github.com/oagentkit/guardx` | `v0.30.0` | `v0.30.1` |
+| `github.com/oekit/concurrency` | `v0.43.0` | `v0.43.1` |
+| `github.com/oekit/pkg` | `v0.68.2` | `v0.70.0` |
+## 为什么
+矩阵的**发版时刻地板时效**门禁（`verify_tag_floor --ref HEAD`）要求：各仓 HEAD
+（= 下次发版会发出去的内容）的依赖地板，相对那一刻的依赖最新版本，不能已落后。
+oekit 基座与矩阵模块都在高频发版 ⇒ 地板是**跑步机**，落后一格就会判红。
+## 兼容性实测
+本工具在提交前跑完 `go build` / `go vet` / `go test -race -count=1 ./...`（全绿才提交）
+与 `go mod tidy -diff`（无漂移）⇒ 改动**只影响依赖版本**，零行为差异。
+只改 `go.mod` / `go.sum` ⇒ 不需要 CHANGELOG 条目（版本段由下次发版的 `prewrite` 生成）。
+
+- 杂务(deps)：依赖地板追到最新——github.com/oekit/concurrency v0.43.0
+
+地板 bump：concurrency v0.40.0→v0.43.0、pkg v0.61.5→v0.68.2（logx v0.14.0 indirect 随升）。此前被 main 侧既有基线红（CHANGELOG v0.10.0 段缺失 + 站点生成物未同步，run 46279866801 起）卡住；红已由 #68 修复合入，本 PR 随之更新分支并补一次 packages.md 依赖版本面重生成（gen_reference_pages.mjs --check 绿），7 job 全绿。
+
+
+- 文档(site)：生成物追平——依赖地板抬升后的依赖面版本
+
+承接本 PR 的地板抬升（concurrency v0.43.2 / pkg v0.70.1 / logx v0.15.0）：
+go.mod 地板抬升后，站点的依赖面表（site/src/reference/packages.md）
+与仓库事实不同步 ⇒ CI「生成页同步校验」判红。
+生成物用 node 22（CI 同版本）重生成，--check 复核通过。
+
+- 文档(site)：生成物追平——依赖地板抬升后的依赖面版本
+
+承接 9e84256（依赖地板追到最新）：go.mod 地板抬升后，站点的依赖面表
+（site/src/reference/packages.md）与仓库事实不同步 ⇒ CI「生成页同步校验」判红。
+生成物用 node 22（CI 同版本，docker node:22 --check 通过）重生成。
+
+- 文档(site)：生成物追平——bridge/einochat/convert 登记后的包面与依赖面更新
+
+承接 887c88d（api-lifecycle 登记 bridge/einochat/convert）：
+登记新增包后，站点的生成页与 llms.txt 与仓库事实不同步
+⇒ CI 的「生成页同步校验」判红。
+生成物用 node 22（CI 同版本，docker node:22 --check 通过）重生成。
+
+- 文档(site)：生成物追平——containerbackend 包行数统计更新（承接 #66 新增文件）
+- 文档(site)：生成物追平——cluster 包行数统计更新(承接上一笔 +3 行)
+- 文档(changelog+site)：补 v0.10.0 版本段 + 站点生成物追平（main 侧两门禁红修复）
+
+红因双（v0.10.0 切段发版当晚遗留，与地板 bump 无关）：CHANGELOG 整个 [v0.10.0] 段缺失（tag 切段未预写）；站点生成物停在 v0.9.0 事实面。CHANGELOG 用家族工具 gen_changelogs.py（与 CI 同 SHA efa5dea）从 git 历史重生成——136 行纯增量、逐 commit 渲染不虚构；站点跑 gen_reference_pages.mjs 重生成（releases 补 v0.10.0 行 / packages+llms 收 bridge/einochat/convert 17→18 包 / gates 收 osb-e2e 行）。双门禁本地+CI 全绿。
+
+
 ## [v0.10.0] — 2026-11-29
 
 ### 新增(cluster)：三缝接线——DeltaSink 增量宿主通道 / worker 账本 / 任务身份面(#61 #62 #63)

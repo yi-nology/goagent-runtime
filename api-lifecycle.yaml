@@ -26,6 +26,18 @@ packages:
     level: Experimental
     since: v0.9.0
     reason: 循环引擎（Run/Turn 推进与额度挂点）——核心执行面，0.x 阶段语义仍会 additive 演进
+  - pkg: artifactstore
+    level: Experimental
+    since: v0.12.0
+    reason: 产物存储 SPI（R-04）——契约类型复用 kernel artifact，本包只定存储不变量；随 K-04/K-03 演进
+  - pkg: artifactstore/localfs
+    level: Experimental
+    since: v0.12.0
+    reason: 本地文件系统参考适配器——单机形态（原子改名 + ID 分片），不承诺对象存储语义
+  - pkg: artifactstore/artifactstoretest
+    level: Experimental
+    since: v0.12.0
+    reason: 产物存储 SPI 共享契约套件——适配器验收面，只判语义不提供实现
   - pkg: bridge/einotool
     level: Experimental
     since: v0.9.0

@@ -17,6 +17,9 @@ import (
 // 本包是这些键的唯一写入者；宿主自己的键原样保留（见 buildFields）。
 const (
 	fieldInput           = "input"
+	fieldDefinitionID    = "definition_id"
+	fieldVersionID       = "version_id"
+	fieldVersionDigest   = "version_digest"
 	fieldPendingNode     = "pending_node"
 	fieldPendingToken    = "pending_token"
 	fieldPendingTarget   = "pending_target"
@@ -36,7 +39,8 @@ const (
 // isEngineField 报告快照字段是否归本包所有（commit 时由状态重新生成，
 // 不从原快照透传——透传会让「清除节点输出/状态」变成沉默失败）。
 func isEngineField(key string) bool {
-	if key == fieldInput || key == fieldPendingNode || key == fieldPendingToken ||
+	if key == fieldInput || key == fieldDefinitionID || key == fieldVersionID ||
+		key == fieldVersionDigest || key == fieldPendingNode || key == fieldPendingToken ||
 		key == fieldPendingTarget || key == fieldPendingPrompt || key == fieldPendingTry ||
 		key == fieldPendingDigest || key == fieldPendingDeadline {
 		return true
@@ -68,13 +72,18 @@ type runState struct {
 	// extra 宿主的开放字段（本包不解释、原样透传）。
 	extra map[string]string
 
-	input      Values
-	outputs    map[string]Values
-	nodeStatus map[string]string
-	attempts   map[string]int
-	errs       map[string]string
-	decisions  map[string]string // gate_decision.<node>：base64 原始决策载荷
-	returns    map[string]string // gate_return_to.<node>：退回目标节点
+	input Values
+	// definitionID / versionID / versionDigest 运行绑定的工作流版本身份
+	//（sop.Version；空 = 旧快照，首次续跑时补绑）。
+	definitionID  string
+	versionID     string
+	versionDigest string
+	outputs       map[string]Values
+	nodeStatus    map[string]string
+	attempts      map[string]int
+	errs          map[string]string
+	decisions     map[string]string // gate_decision.<node>：base64 原始决策载荷
+	returns       map[string]string // gate_return_to.<node>：退回目标节点
 
 	pendingNode     string
 	pendingToken    string
@@ -149,6 +158,12 @@ func (e *Engine) loadState(ctx context.Context, runID string) (*runState, bool, 
 				return nil, false, errors.Wrap(perr, "快照输入反序列化失败", "run_id", runID)
 			}
 			st.input = in
+		case key == fieldDefinitionID:
+			st.definitionID = val
+		case key == fieldVersionID:
+			st.versionID = val
+		case key == fieldVersionDigest:
+			st.versionDigest = val
 		case key == fieldPendingNode:
 			st.pendingNode = val
 		case key == fieldPendingToken:
@@ -262,6 +277,11 @@ func (st *runState) buildFields() (map[string]string, error) {
 		return nil, err
 	}
 	fields[fieldInput] = string(rawInput)
+	if st.definitionID != "" || st.versionID != "" {
+		fields[fieldDefinitionID] = st.definitionID
+		fields[fieldVersionID] = st.versionID
+		fields[fieldVersionDigest] = st.versionDigest
+	}
 	for id, out := range st.outputs {
 		raw, merr := marshalValues(out)
 		if merr != nil {

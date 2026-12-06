@@ -174,7 +174,7 @@ _ = sess.Destroy(ctx)
 
 两种执行模型**分立**，边界判据是**谁决定下一步**：Loop 的下一步由模型定（自主决策），Workflow 的下一步由依赖图定（确定性流程）——不压成一个执行模型。共享的是 Run / Step / Checkpoint / Event / Cancellation 语义与读面，不是控制流抽象；判据仍全部来自 kernel。家族组合规则：定步流程力学组合 `oekit/workflow`、Multi-Agent 拓扑守卫组合 `oagentkit/agent/dispatch`，本仓不自造流程引擎与拓扑守卫；工具副作用换执行模型不换闸。
 
-**Pipeline 执行模型已落地（runtime#80）**：包名 `workflow`——`pipeline` 仍是工具注册与副作用施加，两个面不再同名两义。`workflow` 只做身份/生命周期/持久化/变量/组合：续跑与依赖级联用 kernel `checkpoint.BuildPlan`，跨副本陈旧结果由 `StoreCAS` 拒绝，已终结运行不自动重开（显式 `Reopen` / `Rerun`）；控制流力学组合 `oekit/workflow`（Pipe / Parallel / Async / Switch）。
+**Pipeline 执行模型已落地（runtime#80）**：包名 `workflow`——`pipeline` 仍是工具注册与副作用施加，两个面不再同名两义。`workflow` 只做身份/生命周期/持久化/变量/组合：续跑与依赖级联用 kernel `checkpoint.BuildPlan`，跨副本陈旧结果由 `StoreCAS` 拒绝，已终结运行不自动重开（显式 `Reopen` / `Rerun`）；运行快照同时绑定 kernel `sop` 的 Definition/Version/Digest——换图或同名版本内容变化一律 `sop.ErrVersionMismatch`，在跑实例按原版本恢复；控制流力学组合 `oekit/workflow`（Pipe / Parallel / Async / Switch）。
 
 **Human Gate（runtime#84）**：节点级挂起/恢复，决策令牌 = `节点ID#尝试号`；`Resume` 批准/拒绝、`ReturnTo` 退回指定节点（级联重跑）、`Gate.Timeout` 超时转 `expired`；批准绑定挂起时的**输入摘要**（走 kernel `artifact.Digest`，输入变了拒绝恢复 `ErrGateInputChanged`）。集群形态的挂起/审批见上一节。
 

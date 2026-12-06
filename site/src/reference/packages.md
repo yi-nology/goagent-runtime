@@ -42,7 +42,7 @@ title: 机器事实（包 × 依赖 × 能力）
 | `storage` | 3 | 528 | `github.com/oekit/pkg`、`github.com/yi-nology/goagent-kernel` | 存储判据面（Provider 契约 + 内存实现；**零驱动边**——纯判据包不带数据库驱动，见 #10） | README 包表 |
 | `storage/sqlitestore` | 1 | 56 | `github.com/yi-nology/goagent-kernel` | standalone 形态的 SQLite Provider 绑定（**驱动边只在这一包**：modernc 驱动不进 `storage` 纯判据包） | README 包表 |
 | `trace` | 2 | 559 | `github.com/yi-nology/goagent-kernel` | Trace 读模型：事件流 → Session/Run/Turn/ToolCall 层级投影 + 运营八问查询（#42） | README 包表 |
-| `workflow` | 8 | 2583 | `github.com/oekit/pkg`、`github.com/oekit/workflow`、`github.com/yi-nology/goagent-kernel` | 定步流程执行器装配（Graph/Node + kernel `checkpoint.BuildPlan` 续跑 + 变量引用 + Human Gate；力学组合 `oekit/workflow`，ADR-0014） | README 包表 |
+| `workflow` | 9 | 2778 | `github.com/oekit/pkg`、`github.com/oekit/workflow`、`github.com/yi-nology/goagent-kernel` | 定步流程执行器装配（Graph/Node + kernel `checkpoint.BuildPlan` 续跑 + 变量引用 + Human Gate；力学组合 `oekit/workflow`，ADR-0014） | README 包表 |
 
 ## README 包表 ⇄ 磁盘目录（对账）
 
@@ -89,7 +89,7 @@ title: 机器事实（包 × 依赖 × 能力）
 | `github.com/oekit/concurrency` | `v0.43.2` | 直接 |
 | `github.com/oekit/pkg` | `v0.71.0` | 直接 |
 | `github.com/oekit/workflow` | `v0.11.6` | 直接 |
-| `github.com/yi-nology/goagent-kernel` | `v0.82.0` | 直接 |
+| `github.com/yi-nology/goagent-kernel` | `v0.85.0` | 直接 |
 | `modernc.org/sqlite` | `v1.61.0` | 直接 |
 | `github.com/dustin/go-humanize` | `v1.1.0` | 间接 |
 | `github.com/google/uuid` | `v1.6.0` | 间接 |

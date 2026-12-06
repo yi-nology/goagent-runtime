@@ -11,12 +11,19 @@
 //
 // 判据全部来自 goagent-kernel：
 //
+//   - 版本身份：sop.Version（Definition / Version / Digest）——运行快照绑定，
+//     换图或同名版本内容变化一律 ErrVersionMismatch，在跑实例按原版本恢复；
+//
 //   - 续跑 / 依赖可信边界 / 已终结不自动重开：checkpoint.BuildPlan；
+//
 //   - 快照存储与跨进程单调：checkpoint.StoreCAS（Committer 管「抢序号 →
 //     落库 → 失败回滚」的顺序）；
+//
 //   - 状态词表与终态分类：contract（本包不自造状态词）；
+//
 //   - 事件：kernel eventbus 的事件面（本包只定义自己的事件类型常量，
 //     命名法遵循 ADR-0011：snake_case、`agent.*` 不再扩张）；
+//
 //   - 工具副作用：仍走 pipeline 的幂等闸——换执行模型不换闸。
 //
 // # 图模型

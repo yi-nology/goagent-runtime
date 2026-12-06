@@ -12,6 +12,7 @@ import (
 	"github.com/yi-nology/goagent-kernel/checkpoint"
 	"github.com/yi-nology/goagent-kernel/contract"
 	"github.com/yi-nology/goagent-kernel/eventbus"
+	"github.com/yi-nology/goagent-kernel/sop"
 )
 
 // 哨兵错误。判定一律走 errors.Is（可被包装链包裹）。
@@ -65,6 +66,14 @@ type Config struct {
 	// Clock 时钟（人工闸决策时限用）；nil = time.Now。测试注入假时钟，
 	// 生产不注入（与 kernel 各租约面的「生产读真钟」同一条纪律）。
 	Clock func() time.Time
+	// DefinitionID 工作流定义标识；空 = "runtime.workflow"（所有 runtime 图
+	// 共用定义名，版本身份由下面两项区分）。
+	DefinitionID string
+	// VersionID 不可变版本标识；空 = 由图内容派生（sop.Version 摘要）。
+	//
+	// 宿主需要「同名版本内容变了要显式失败」时显式给 VersionID：同一
+	// VersionID + 不同图内容 ⇒ sop.ErrVersionMismatch（在跑实例不受升级影响）。
+	VersionID string
 }
 
 // Engine 定步流程执行器。可复用、可并发执行不同 runID。
@@ -73,6 +82,9 @@ type Engine struct {
 	graph     *Graph
 	gate      *checkpoint.SeqGate
 	committer *checkpoint.Committer
+	// sopVersion 图的不可变版本身份（K-01 真实消费）：运行快照绑定
+	// Definition/Version/Digest，升级图不得作用到在跑实例。
+	sopVersion *sop.Version
 }
 
 // New 装配执行器（装配期校验，fail fast）。
@@ -86,13 +98,49 @@ func New(cfg Config, graph *Graph) (*Engine, error) {
 	if cfg.Emitter == nil && cfg.Bus != nil {
 		cfg.Emitter = busEmitter{bus: cfg.Bus}
 	}
-	e := &Engine{cfg: cfg, graph: graph, gate: checkpoint.NewSeqGate()}
+	defID := sop.DefinitionID(cfg.DefinitionID)
+	if defID == "" {
+		defID = "runtime.workflow"
+	}
+	sopVersion, err := buildSopVersion(graph, defID, sop.VersionID(cfg.VersionID))
+	if err != nil {
+		return nil, errors.Wrap(err, "工作流版本身份构建失败")
+	}
+	e := &Engine{cfg: cfg, graph: graph, gate: checkpoint.NewSeqGate(), sopVersion: sopVersion}
 	e.committer = checkpoint.NewCommitter(e.gate, cfg.Store)
 	return e, nil
 }
 
 // Graph 返回执行器绑定的图。
 func (e *Engine) Graph() *Graph { return e.graph }
+
+// VersionRef 返回执行器绑定的不可变版本身份（Definition/Version/Digest）。
+func (e *Engine) VersionRef() sop.VersionRef { return e.sopVersion.Ref() }
+
+// bindVersion 校验运行快照绑定的版本身份；旧快照（两项都空）首次续跑时补绑。
+//
+// 这是 K-01「升级图不影响在跑实例」的落点：同一 VersionID 但图内容变了
+// （摘要不符）或换了版本，一律 sop.ErrVersionMismatch——用原版本重判，或
+// 显式新开 Run。
+func (e *Engine) bindVersion(st *runState) error {
+	st.mu.Lock()
+	defer st.mu.Unlock()
+	def, ver, digest := string(e.sopVersion.Definition()), string(e.sopVersion.ID()), e.sopVersion.Digest()
+	if st.definitionID == "" && st.versionID == "" {
+		st.definitionID, st.versionID, st.versionDigest = def, ver, digest
+		return nil
+	}
+	if st.definitionID != def || st.versionID != ver {
+		return errors.Wrapf(sop.ErrVersionMismatch,
+			"运行 %s 绑定 %s@%s，当前执行器 %s@%s",
+			st.runID, st.definitionID, st.versionID, def, ver)
+	}
+	if st.versionDigest != "" && st.versionDigest != digest {
+		return errors.Wrapf(sop.ErrVersionMismatch,
+			"运行 %s 的版本摘要与当前图不一致（同名版本内容已变）", st.runID)
+	}
+	return nil
+}
 
 // now 读时钟（生产不注入则读真钟）。
 func (e *Engine) now() time.Time {
@@ -175,6 +223,9 @@ type RunStatus struct {
 	PendingPrompt string
 	// Expired 挂起中但决策时限已过（读面事实；物化发生在 Run/Resume）。
 	Expired bool
+	// DefinitionID / VersionID 运行绑定的工作流版本身份（空 = 旧快照）。
+	DefinitionID string
+	VersionID    string
 }
 
 // Plan 下一步执行计划（确定性：同图 + 同快照 ⇒ 逐字相同的 JSON）。
@@ -209,6 +260,8 @@ func (e *Engine) Status(ctx context.Context, runID string) (RunStatus, error) {
 		PendingToken:  st.pendingToken,
 		PendingPrompt: st.pendingPrompt,
 		Expired:       e.pendingExpired(st) || e.subPendingExpired(ctx, st),
+		DefinitionID:  st.definitionID,
+		VersionID:     st.versionID,
 	}, nil
 }
 
@@ -405,11 +458,17 @@ func (e *Engine) Run(ctx context.Context, runID string, input Values) (*Result, 
 	}
 	if !exists {
 		st = newRunState(runID, input)
+		if verr := e.bindVersion(st); verr != nil {
+			return nil, verr
+		}
 		e.emit(ctx, st, EventRunStarted, map[string]any{"status": contract.StatusRunning})
 		if cerr := e.commit(ctx, st, contract.StatusRunning); cerr != nil {
 			return nil, cerr
 		}
 	} else {
+		if verr := e.bindVersion(st); verr != nil {
+			return nil, verr
+		}
 		if len(input) > 0 {
 			same, cerr := equalValues(input, st.input)
 			if cerr != nil {
@@ -521,6 +580,9 @@ func (e *Engine) Reopen(ctx context.Context, runID string, nodeIDs ...string) er
 	if !exists {
 		return errors.Newf("工作流 %s 还没有快照，无法重开（先 Run）", runID)
 	}
+	if verr := e.bindVersion(st); verr != nil {
+		return verr
+	}
 	if st.status == contract.StatusWaitingApproval {
 		return errors.Wrap(ErrAwaitingDecision, "挂起中的运行先落决策再重开", "run_id", runID)
 	}
@@ -567,6 +629,9 @@ func (e *Engine) Resume(ctx context.Context, runID, token string, approved bool,
 	if !exists {
 		return nil, errors.Newf("工作流 %s 还没有快照，没有可落的决策", runID)
 	}
+	if verr := e.bindVersion(st); verr != nil {
+		return nil, verr
+	}
 	if expired, eerr := e.expireIfNeeded(ctx, st); eerr != nil {
 		return nil, eerr
 	} else if expired {
@@ -608,6 +673,9 @@ func (e *Engine) ReturnTo(ctx context.Context, runID, token, targetNode string, 
 	}
 	if !exists {
 		return nil, errors.Newf("工作流 %s 还没有快照，没有可落的决策", runID)
+	}
+	if verr := e.bindVersion(st); verr != nil {
+		return nil, verr
 	}
 	if expired, eerr := e.expireIfNeeded(ctx, st); eerr != nil {
 		return nil, eerr

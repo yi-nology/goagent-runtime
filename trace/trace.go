@@ -31,9 +31,10 @@
 //     （tool_call → tool_result 按 call_id 配对计时）
 //  4. 哪次模型调用失败？                     → Failures（RunID + FailedRound
 //     = 失败发生在第几轮模型调用 + 错误文本）
-//  5. 哪个 Worker 接管了任务？               → 不在本包：worker 身份在
-//     taskboard 任务板上（Owner / 接管代次 Fence），走 cluster 的
-//     Board().List 查询（判据面，不进事件投影）
+//  5. 谁执行的、在哪执行、是否接管？         → Answer.Executor / Machine /
+//     Handoffs（事件载荷 executor/machine + 宿主发布的 handoff_receipt）。
+//     注意：执行**所有权**（Worker Owner / Fence）仍在 taskboard 任务板上，
+//     走 cluster.Board().List；事件里的执行身份是观测面，不是执行权判据。
 //  6. 任务为什么被暂停？                     → PauseReason（awaiting_approval
 //     + 挂起调用 ID）
 //  7. 为什么最终进入 failed？                → TerminalFailure（终态 failed
@@ -46,8 +47,23 @@
 //
 // run_id 由 agentloop 每次 Run/Approve 铸造、注进每个事件 payload——
 // Trace 按它切分 Run。挂起（awaiting）与续跑（Approve）是两次执行 = 两个
-// Run 记录（同一会话下相邻，宿主可按 PendingCallID 关联）。Handoff 节
-// 预留在层级里（多 agent 移交事件尚无生产方，出现后按 run_id 同法归位）。
+// Run 记录（同一会话下相邻，宿主可按 PendingCallID 关联）。
+//
+// # 跨执行模型的身份、产物、成本与审批（#87）
+//
+// 同一 Session→Run 读面下，三种执行模型各自投递自己会投的事件：
+//
+//   - 原生 Loop / Workflow：事件载荷带 executor/machine/selection_reason；
+//     Trace 写进 Run（首个非空值）与 Step/Attempt；
+//   - 外部执行模型：宿主在 `delegate.Executor.Start` 返回后发布
+//     `execution_result`（`ExecutionResult.Payload` / `FromDelegate`），
+//     Trace 归位执行体/机器/状态/用量/产物；
+//   - 产物：`artifact_registered`（`artifactstore.EventType`）；成本：
+//     `cost_recorded`（`CostPayload`，保留维度 executor/attempt/step）；
+//     交接/接管：`handoff_receipt`（`HandoffEvent`，观测回执，不是执行权判据）。
+//
+// 九问用 `Collector.Answer(sessionID, runID)` 一次取齐；成本按维度归因用
+// `Collector.CostBy`。
 //
 // 事件命名法与词表单源的裁决（snake_case 为法 / `agent.*` 冻结不扩张 /
 // run 身份走载荷键不新造事件族 / worker 身份留任务板）见 ADR-0011。
@@ -118,6 +134,24 @@ type RunTrace struct {
 	// 两者之和 = Turns 数（每个 round_start 恰好归入一类）。
 	UsageReportedTurns int
 	UsageUnknownTurns  int
+	// Executor / Machine 执行体与执行机身份（事件载荷 executor/machine；
+	// 首个非空值即本次执行身份，接管/换执行体由 Handoffs/Attempts 记录）。
+	Executor string
+	Machine  string
+	// SelectionReason 为什么选这个执行器（宿主词形；可空）。
+	SelectionReason string
+	// ExecutionUsageSet / ExecutionUsage 外部执行模型的用量（原生 Loop 走
+	// 逐轮 usage；外部执行器只回报「有没有用量」，两者都进 UsageSummary）。
+	ExecutionUsageSet bool
+	ExecutionUsage    UsageState
+	// Artifacts 本 Run 登记的产物（artifact_registered 投影）。
+	Artifacts []ArtifactTrace
+	// Approvals 本 Run 的审批挂起（workflow gate + agentloop waiting_approval）。
+	Approvals []ApprovalTrace
+	// Handoffs 交接/接管回执（宿主发布 handoff_receipt）。
+	Handoffs []HandoffTrace
+	// Costs 成本事件（宿主发布 cost_recorded；含 executor/attempt/step 维度）。
+	Costs []CostTrace
 }
 
 // TurnTrace 一个回合（副本形态）。
@@ -167,8 +201,12 @@ func (c *Collector) Handle(ev eventbus.Event) {
 		c.sessions[ev.SessionID] = sess
 	}
 	run := sess.run(runID, at)
+	applyIdentity(run, ev.Payload)
 
 	if handleWorkflow(run, ev.Type, ev.Payload, at) {
+		return
+	}
+	if handleExecution(run, ev.Type, ev.Payload, at) {
 		return
 	}
 
@@ -204,6 +242,9 @@ func (c *Collector) Handle(ev eventbus.Event) {
 		run.Status = payloadString(ev.Payload, "status")
 		run.Error = payloadString(ev.Payload, "error")
 		run.PendingCallID = payloadString(ev.Payload, "pending_call_id")
+		if run.Status == "waiting_approval" && run.PendingCallID != "" {
+			appendApproval(run, ApprovalTrace{CallID: run.PendingCallID, At: at})
+		}
 		run.EndedAt = at
 		if run.Status == "failed" && run.FailedRound == 0 {
 			run.FailedRound = len(run.Turns) + 1
@@ -351,17 +392,21 @@ func (c *Collector) TerminalFailure(sessionID string) (string, bool) {
 // 为什么不能只返回 chat.Usage：零值同时表示「模型上报了 0」与「模型没上报」，
 // 成本/配额判断必须能把两者分开（外部 Harness 常不回报用量）。
 type UsageSummary struct {
-	// Known 已上报轮次的合计（未上报轮次不计入）。
+	// Known 已上报用量的合计（未上报轮次/执行不计入）。
 	Known chat.Usage
 	// ReportedTurns / UnknownTurns 已上报 / 未上报用量的轮次数。
 	ReportedTurns int
 	UnknownTurns  int
+	// ReportedExecutions / UnknownExecutions 外部执行结果已回报 / 未回报
+	// 用量的次数（原生 Loop 为 0）。
+	ReportedExecutions int
+	UnknownExecutions  int
 }
 
 // Complete 报告用量的「可知性」是否完整：没有未上报轮次。
 //
 // 注意它不表示「用量大于 0」——完整上报的全零用量也是 Complete。
-func (u UsageSummary) Complete() bool { return u.UnknownTurns == 0 }
+func (u UsageSummary) Complete() bool { return u.UnknownTurns == 0 && u.UnknownExecutions == 0 }
 
 // Usage 问 8：会话 Token 的**已知合计**（全部 Run 中已上报轮次求和）。
 //
@@ -382,6 +427,16 @@ func (c *Collector) UsageSummary(sessionID string) UsageSummary {
 			out.Known.TotalTokens += run.Usage.TotalTokens
 			out.ReportedTurns += run.UsageReportedTurns
 			out.UnknownTurns += run.UsageUnknownTurns
+			if run.ExecutionUsageSet {
+				if run.ExecutionUsage.Reported {
+					out.Known.PromptTokens += run.ExecutionUsage.Usage.PromptTokens
+					out.Known.CompletionTokens += run.ExecutionUsage.Usage.CompletionTokens
+					out.Known.TotalTokens += run.ExecutionUsage.Usage.TotalTokens
+					out.ReportedExecutions++
+				} else {
+					out.UnknownExecutions++
+				}
+			}
 		}
 	}
 	return out
@@ -420,6 +475,10 @@ func (r RunTrace) clone() RunTrace {
 			out.Steps[i] = r.Steps[i].clone()
 		}
 	}
+	out.Artifacts = cloneArtifacts(r.Artifacts)
+	out.Approvals = append([]ApprovalTrace(nil), r.Approvals...)
+	out.Handoffs = append([]HandoffTrace(nil), r.Handoffs...)
+	out.Costs = cloneCosts(r.Costs)
 	return out
 }
 

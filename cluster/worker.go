@@ -51,10 +51,21 @@ type loopSpec struct {
 	deltaSink       func(ctx context.Context, sessionID string, payload map[string]any)
 	control         agentloop.Control
 	outputValidator func(ctx context.Context, content string) error
+	executor        string
+	machine         string
+	selectionReason string
 }
 
 // loopSpec 汇总宿主注入面（Start 的 worker 槽与 Approve 的临时执行器同一份）。
 func (c *Cluster) loopSpec() loopSpec {
+	executor := c.cfg.Executor
+	if executor == "" {
+		executor = string(c.agentID) + "/approve"
+	}
+	machine := c.cfg.Machine
+	if machine == "" {
+		machine = string(c.agentID)
+	}
 	return loopSpec{
 		model:           c.cfg.Model,
 		system:          c.cfg.System,
@@ -63,6 +74,9 @@ func (c *Cluster) loopSpec() loopSpec {
 		deltaSink:       c.cfg.DeltaSink,
 		control:         c.cfg.Control,
 		outputValidator: c.cfg.OutputValidator,
+		executor:        executor,
+		machine:         machine,
+		selectionReason: c.cfg.SelectionReason,
 	}
 }
 
@@ -85,6 +99,9 @@ func newExecLoop(store *pgstore.Store, pipe *pipeline.Pipeline, s loopSpec) (*ag
 		DeltaSink:       s.deltaSink, // #61：增量交宿主通道（跨副本传输归宿主）
 		Control:         s.control,
 		OutputValidator: s.outputValidator,
+		Executor:        s.executor,
+		Machine:         s.machine,
+		SelectionReason: s.selectionReason,
 	})
 }
 
@@ -110,12 +127,19 @@ func (c *Cluster) Start(ctx context.Context) error {
 	spec := c.loopSpec()
 	for i := 0; i < c.cfg.Workers; i++ {
 		// 每 worker 一个 Loop（装配判据见 newExecLoop 注释）。
-		loop, err := newExecLoop(c.store, pipe, spec)
+		workerID := string(c.agentID) + "/w" + itoa(i)
+		slotSpec := spec
+		if c.cfg.Executor == "" {
+			slotSpec.executor = workerID
+		}
+		loop, err := newExecLoop(c.store, pipe, slotSpec)
 		if err != nil {
 			cancel()
 			return errors.Wrap(err, "cluster: 装配回合循环失败")
 		}
-		w := &executor{id: string(c.agentID) + "/w" + itoa(i), loop: loop}
+		// w.id 是任务板的认领身份（必须每槽唯一）；slotSpec.executor 是
+		// 观测身份（宿主可用 cfg.Executor 统一覆盖）。两者不能混用。
+		w := &executor{id: workerID, loop: loop}
 		c.workers = append(c.workers, w)
 		c.wg.Add(1)
 		c.workerWg.Add(1)

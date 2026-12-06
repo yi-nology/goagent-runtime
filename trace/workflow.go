@@ -15,6 +15,7 @@ type StepTrace struct {
 	StepID   string
 	Kind     string
 	Executor string
+	Machine  string
 	Status   string
 	Started  time.Time
 	Ended    time.Time
@@ -28,11 +29,14 @@ type StepTrace struct {
 
 // AttemptTrace 一次步骤尝试。
 type AttemptTrace struct {
-	Attempt int
-	Status  string
-	Error   string
-	Started time.Time
-	Ended   time.Time
+	Attempt         int
+	Executor        string
+	Machine         string
+	SelectionReason string
+	Status          string
+	Error           string
+	Started         time.Time
+	Ended           time.Time
 }
 
 func (s StepTrace) clone() StepTrace {
@@ -84,11 +88,17 @@ func handleWorkflow(run *RunTrace, typ string, payload map[string]any, at time.T
 		if x := payloadString(payload, "executor"); x != "" {
 			step.Executor = x
 		}
+		if m := payloadString(payload, "machine"); m != "" {
+			step.Machine = m
+		}
 		if step.Started.IsZero() {
 			step.Started = at
 		}
 		attempt := step.attempt(payloadInt(payload, "attempt"))
 		attempt.Started = at
+		attempt.Executor = step.Executor
+		attempt.Machine = step.Machine
+		attempt.SelectionReason = payloadString(payload, "selection_reason")
 	case workflow.EventStepFinished:
 		step := run.step(payloadString(payload, "node_id"))
 		status := payloadString(payload, "status")
@@ -97,15 +107,29 @@ func handleWorkflow(run *RunTrace, typ string, payload map[string]any, at time.T
 		if k := payloadString(payload, "kind"); k != "" {
 			step.Kind = k
 		}
+		if x := payloadString(payload, "executor"); x != "" {
+			step.Executor = x
+		}
+		if m := payloadString(payload, "machine"); m != "" {
+			step.Machine = m
+		}
 		attempt := step.attempt(payloadInt(payload, "attempt"))
 		attempt.Status = status
 		attempt.Error = payloadString(payload, "error")
 		attempt.Ended = at
+		attempt.Executor = step.Executor
+		attempt.Machine = step.Machine
 	case workflow.EventGatePending:
 		step := run.step(payloadString(payload, "node_id"))
 		step.Status = "waiting_approval"
 		step.PendingToken = payloadString(payload, "pending_token")
 		step.InputDigest = payloadString(payload, "input_digest")
+		appendApproval(run, ApprovalTrace{
+			StepID:       step.StepID,
+			PendingToken: step.PendingToken,
+			InputDigest:  step.InputDigest,
+			At:           at,
+		})
 	case workflow.EventGateExpired:
 		step := run.step(payloadString(payload, "node_id"))
 		step.Status = "expired"

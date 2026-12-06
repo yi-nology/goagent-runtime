@@ -56,3 +56,19 @@ kind / executor / 人工闸令牌 / 被审批输入摘要，Attempt 带尝试号
 与 Loop 的 Turn/ToolCall 并列而不合并（ADR-0010：两种执行模型不压成一个）。
 用量改为两轴读：`Usage` = 已上报轮次合计，`UsageSummary` 另给已上报/未上报
 轮次数——「未上报」不再被静默当成 0。
+
+## 后续（2026-12-07，runtime#87 续：执行身份/成本/产物/审批）
+
+- **执行身份进载荷，执行权不进**：原生 Loop / Workflow 事件载荷增加
+  `executor` / `machine` / `selection_reason`（纯加法）；Trace 用它回答
+  「谁执行的、在哪执行」。Worker **所有权/接管代次**（Owner / Fence）仍在
+  taskboard——观测身份不替代执行权判据（上文的第 ④ 条不变）。
+- **外部执行模型**：宿主在 `delegate.Executor.Start` 返回后发布
+  `execution_result`（Trace 提供 `ExecutionResult` / `FromDelegate`）；
+  `usage_reported=false` 记 unknown，不补零。
+- **产物/成本/交接**：`artifact_registered`（`artifactstore.EventType`）、
+  `cost_recorded`（`CostPayload`，保留维度 `executor`/`attempt`/`step`）、
+  `handoff_receipt`（`HandoffEvent`）由宿主发布，Trace 投影进 Run。交接
+  回执是**观测面**，不是 taskboard 的接管判据。
+- **九问一次取齐**：`Collector.Answer`（谁/在哪/为何选/用量/产物/接管/
+  审批绑定/失败/可恢复），既有八问查询保持兼容。

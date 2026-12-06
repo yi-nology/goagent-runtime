@@ -40,6 +40,12 @@ import (
 	"github.com/yi-nology/goagent-kernel/artifact"
 )
 
+// EventType 产物登记事件的类型名（`artifact_registered`）。
+//
+// 存储不发布事件：宿主用 `Stat.Event(seq)` 构造载荷、以本类型发布到
+// eventbus；Trace 按同一常量投影产物节点。
+const EventType = "artifact_registered"
+
 var (
 	// ErrNotFound 产物不存在（或已被回收）。
 	ErrNotFound = errors.New("artifactstore: 产物不存在")

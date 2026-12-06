@@ -162,6 +162,14 @@ type Config struct {
 	// 按 failed 收场（结果内容不当作 succeeded），错误上抛。结构化输出/契约
 	// 校验归宿主，本包只负责「不合规不当成功」这条判据。
 	OutputValidator func(ctx context.Context, content string) error
+	// Executor 执行体身份（可选；宿主词形，如 worker 槽 / 外部执行器 ID）。
+	// 非空时注进每个事件载荷的 executor 键——Trace 回答「谁执行的」的锚点。
+	Executor string
+	// Machine 执行机身份（可选；副本/远程机器 ID）。非空时注进 machine 键。
+	Machine string
+	// SelectionReason 为什么选这个执行器（宿主词形；可空）。非空时注进
+	// selection_reason 键——Trace 九问「为何选它」的回答。
+	SelectionReason string
 }
 
 // Result 一次 Run 的结果。
@@ -976,6 +984,15 @@ func (l *Loop) emit(ctx context.Context, st *runState, typ string, payload map[s
 		payload = map[string]any{}
 	}
 	payload["run_id"] = st.runID
+	if l.cfg.Executor != "" {
+		payload["executor"] = l.cfg.Executor
+	}
+	if l.cfg.Machine != "" {
+		payload["machine"] = l.cfg.Machine
+	}
+	if l.cfg.SelectionReason != "" {
+		payload["selection_reason"] = l.cfg.SelectionReason
+	}
 	if l.cfg.Joint != nil {
 		st.pendings = append(st.pendings, eventbus.Event{
 			SessionID: st.sessionID, Type: typ, Level: "info",
@@ -1027,6 +1044,15 @@ func (l *Loop) emitDelta(ctx context.Context, st *runState, payload map[string]a
 		payload = map[string]any{}
 	}
 	payload["run_id"] = st.runID
+	if l.cfg.Executor != "" {
+		payload["executor"] = l.cfg.Executor
+	}
+	if l.cfg.Machine != "" {
+		payload["machine"] = l.cfg.Machine
+	}
+	if l.cfg.SelectionReason != "" {
+		payload["selection_reason"] = l.cfg.SelectionReason
+	}
 	// 宿主通道优先（#61）：单出口交给宿主，不再叠加 Bus 广播（防双发）。
 	if l.cfg.DeltaSink != nil {
 		l.cfg.DeltaSink(ctx, st.sessionID, payload)

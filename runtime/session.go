@@ -52,6 +52,12 @@ type SessionOptions struct {
 	// OutputValidator 本会话终答契约校验；nil = 继承 Runtime 级（见
 	// runtime.Config.OutputValidator）。
 	OutputValidator func(ctx context.Context, content string) error
+	// Executor 本会话执行体身份；空 = 继承 Runtime 级。
+	Executor string
+	// Machine 本会话执行机身份；空 = 继承 Runtime 级。
+	Machine string
+	// SelectionReason 本会话执行体选择原因；空 = 继承 Runtime 级。
+	SelectionReason string
 	// Reconcile 本会话的账目裁决钩子（kernel invocation 契约的宿主裁决面；
 	// 可选，nil = 不裁决——恢复遇到 uncertain/executing 账目时只报告不裁决）。
 	//
@@ -279,7 +285,8 @@ func (r *Runtime) NewSession(_ context.Context, opts SessionOptions) (*Session, 
 		return nil, err
 	}
 	s := &Session{rt: r, id: opts.ID}
-	if opts.System != "" || opts.Budget != nil || opts.Tools != nil || opts.Reconcile != nil || opts.OutputValidator != nil {
+	if opts.System != "" || opts.Budget != nil || opts.Tools != nil || opts.Reconcile != nil ||
+		opts.OutputValidator != nil || opts.Executor != "" || opts.Machine != "" || opts.SelectionReason != "" {
 		loop, err := r.buildLoop(opts)
 		if err != nil {
 			return nil, errors.Wrap(err, "会话覆盖装配失败", "session", opts.ID)

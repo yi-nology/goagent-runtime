@@ -1381,3 +1381,65 @@ func TestLegacySnapshotBindsVersion(t *testing.T) {
 		t.Fatalf("旧快照没有补绑版本: %+v", snap.Fields)
 	}
 }
+
+// TestEventIdentityPrecedence 步骤级 executor 优先于引擎级身份；步骤未声明
+// 时回落到引擎身份（Trace 的 StepTrace 需要两者都正确）。
+func TestEventIdentityPrecedence(t *testing.T) {
+	var (
+		mu     sync.Mutex
+		events []struct {
+			typ     string
+			payload map[string]any
+		}
+	)
+	emitter := emitterFunc(func(_ context.Context, _ string, _ string, _ *uint64, typ string, _ string, payload map[string]any) error {
+		mu.Lock()
+		events = append(events, struct {
+			typ     string
+			payload map[string]any
+		}{typ: typ, payload: payload})
+		mu.Unlock()
+		return nil
+	})
+	g := mustGraph(t,
+		ScriptNode("explicit", func(context.Context, Input) (Values, error) { return Values{}, nil },
+			WithExecutor("node-exec")),
+		ScriptNode("implicit", func(context.Context, Input) (Values, error) { return Values{}, nil }),
+	)
+	eng, err := New(Config{
+		Store: newMemStore(t), Emitter: emitter,
+		Executor: "engine-exec", Machine: "engine-machine",
+	}, g)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := eng.Run(context.Background(), "evt-identity", nil); err != nil {
+		t.Fatal(err)
+	}
+	mu.Lock()
+	events = append([]struct {
+		typ     string
+		payload map[string]any
+	}(nil), events...)
+	mu.Unlock()
+	for _, ev := range events {
+		if ev.typ == EventStepStarted || ev.typ == EventStepFinished {
+			node, _ := ev.payload["node_id"].(string)
+			wantExecutor := "node-exec"
+			if node == "implicit" {
+				wantExecutor = "engine-exec"
+			}
+			if got := ev.payload["executor"]; got != wantExecutor {
+				t.Fatalf("%s %s 的 executor = %v，want %s", ev.typ, node, got, wantExecutor)
+			}
+			if got := ev.payload["machine"]; got != "engine-machine" {
+				t.Fatalf("%s %s 的 machine = %v，want engine-machine", ev.typ, node, got)
+			}
+		}
+		if ev.typ == EventRunStarted {
+			if got := ev.payload["executor"]; got != "engine-exec" {
+				t.Fatalf("run_started executor = %v，want engine-exec", got)
+			}
+		}
+	}
+}

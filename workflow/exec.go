@@ -423,6 +423,7 @@ func (e *Engine) recordSucceeded(ctx context.Context, st *runState, n Node, atte
 	e.emit(ctx, st, EventStepFinished, map[string]any{
 		"node_id": n.ID, "kind": string(n.Kind),
 		"status": contract.StatusSucceeded, "attempt": attempt,
+		"executor": n.Executor,
 	})
 }
 
@@ -436,6 +437,7 @@ func (e *Engine) recordSkipped(ctx context.Context, st *runState, n Node, reason
 	e.emit(ctx, st, EventStepFinished, map[string]any{
 		"node_id": n.ID, "kind": string(n.Kind),
 		"status": contract.StatusSkipped, "reason": reason,
+		"executor": n.Executor,
 	})
 }
 
@@ -472,6 +474,7 @@ func (e *Engine) recordNodeFailure(ctx context.Context, st *runState, n Node, at
 	e.emit(ctx, st, EventStepFinished, map[string]any{
 		"node_id": n.ID, "kind": string(n.Kind),
 		"status": status, "attempt": attempt, "error": cause.Error(),
+		"executor": n.Executor,
 	})
 	return skip
 }

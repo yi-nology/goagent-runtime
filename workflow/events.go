@@ -61,6 +61,17 @@ func (e *Engine) emit(ctx context.Context, st *runState, typ string, payload map
 		payload = map[string]any{}
 	}
 	payload["run_id"] = st.runID
+	// 步骤级 executor 优先：workflow_step_* 载荷自带节点执行体，不能被
+	// 引擎级身份覆盖（Trace 的 StepTrace.Executor 靠它回答「这步谁跑的」）。
+	if existing, _ := payload["executor"].(string); existing == "" && e.cfg.Executor != "" {
+		payload["executor"] = e.cfg.Executor
+	}
+	if existing, _ := payload["machine"].(string); existing == "" && e.cfg.Machine != "" {
+		payload["machine"] = e.cfg.Machine
+	}
+	if existing, _ := payload["selection_reason"].(string); existing == "" && e.cfg.SelectionReason != "" {
+		payload["selection_reason"] = e.cfg.SelectionReason
+	}
 	if e.cfg.Joint != nil {
 		st.mu.Lock()
 		st.pendings = append(st.pendings, eventbus.Event{

@@ -11,6 +11,7 @@ title: 版本记录
 
 | 版本 | 日期 | 主题 |
 |---|---|---|
+| `v0.12.0` | 2026-12-06 | 新增(externalharness)：通用 CLI Adapter + Codex Adapter（Refs #79） |
 | `v0.11.0` | 2026-12-06 | 新增(externalharness)：消费 kernel v0.81.1——超时/取消改报 partial（Refs #79） |
 | `v0.10.0` | 2026-11-29 | 新增(cluster)：三缝接线——DeltaSink 增量宿主通道 / worker 账本 / 任务身份面(#61 #62 #63) |
 | `v0.9.0` | 2026-11-28 | 新增(trace)：统一 Trace 可观测——run_id 贯通 + Session/Run/Turn 读模型 + 运营八问（#42 W5） |

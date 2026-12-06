@@ -50,6 +50,7 @@ import (
 
 	"github.com/oagentkit/agent/roundguard"
 	"github.com/yi-nology/goagent-kernel/runner"
+	"github.com/yi-nology/goagent-kernel/scheduling"
 	"github.com/yi-nology/goagent-kernel/taskboard"
 
 	"github.com/yi-nology/goagent-runtime/agentloop"
@@ -142,6 +143,14 @@ type RemoteConfig struct {
 	// ReconcileTakeover 失联接管前的宿主对账闸（可选；与 Cluster.Config
 	// 同名同义）。
 	ReconcileTakeover func(ctx context.Context, t taskboard.Task) (bool, error)
+	// Quota 跨执行机共享的配额原语（可选；与 Cluster.Config 同名同义）。
+	Quota scheduling.QuotaStore
+	// QuotaResource 配额资源键（Quota 非 nil 时必填）。
+	QuotaResource string
+	// QuotaAmount 每任务预占数量；<=0 = 1。
+	QuotaAmount int64
+	// QuotaTTL 预占有效期；<=0 = DefaultQuotaTTL。
+	QuotaTTL time.Duration
 	// Schema PG schema 名；零值 = DefaultSchema。
 	Schema string
 }
@@ -168,6 +177,12 @@ func remoteWithDefaults(cfg RemoteConfig) RemoteConfig {
 	}
 	if cfg.Schema == "" {
 		cfg.Schema = DefaultSchema
+	}
+	if cfg.QuotaAmount <= 0 {
+		cfg.QuotaAmount = 1
+	}
+	if cfg.QuotaTTL <= 0 {
+		cfg.QuotaTTL = DefaultQuotaTTL
 	}
 	return cfg
 }
@@ -218,6 +233,9 @@ func NewRemoteExecutor(ctx context.Context, cfg RemoteConfig, dsn string) (*Remo
 		return nil, errors.New("cluster: 执行机必须给 PG 连接串（出站拉取的唯一通道）")
 	}
 	cfg = remoteWithDefaults(cfg)
+	if cfg.Quota != nil && cfg.QuotaResource == "" {
+		return nil, errors.New("cluster: 配置了配额但没给 QuotaResource（空资源键无法记账）")
+	}
 	if cfg.Descriptor != nil {
 		d := *cfg.Descriptor
 		if d.ID == "" {
@@ -259,12 +277,17 @@ func NewRemoteExecutor(ctx context.Context, cfg RemoteConfig, dsn string) (*Remo
 		board:    board,
 		machines: store.Machines(),
 		env: &execEnv{
-			store:        store,
-			board:        board,
-			leaseTTL:     cfg.LeaseTTL,
-			gateIdentity: cfg.GateIdentity,
-			control:      cfg.Control,
-			takeoverGate: takeoverGate(cfg.ReconcileTakeover),
+			store:         store,
+			board:         board,
+			leaseTTL:      cfg.LeaseTTL,
+			gateIdentity:  cfg.GateIdentity,
+			control:       cfg.Control,
+			takeoverGate:  takeoverGate(cfg.ReconcileTakeover),
+			quota:         cfg.Quota,
+			quotaResource: cfg.QuotaResource,
+			quotaAmount:   cfg.QuotaAmount,
+			quotaTTL:      cfg.QuotaTTL,
+			quotaOwner:    cfg.ID,
 		},
 		agent:   taskboard.AgentID(cfg.ID),
 		drainCh: make(chan struct{}),

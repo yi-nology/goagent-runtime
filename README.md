@@ -129,7 +129,7 @@ res, err := session.Run(ctx, "帮我查一下 A 仓库存")
 | `preset` | 五形态标准装配（ADR-004 (a) 路径：Simple/ReAct/Workflow 步骤/MultiAgent/Longrunning——真装配非转发，与 `examples/` 五形态样例互为锚） |
 | `cluster` | 多副本模板装配（PG + worker 池：认领/租约/接管代次、跨副本事件面） |
 | `observe` | eventbus → 宿主回调（薄转发，不 Interpret 语义） |
-| `trace` | Trace 读模型：事件流 → Session/Run/Turn/ToolCall 层级投影 + 运营八问查询（#42） |
+| `trace` | Trace 读模型：Session/Run/{Turn→ToolCall ｜ Step→Attempt} 层级 + 执行体/机器身份 + 产物/审批/交接/成本投影 + 九问 `Answer` 与成本归因（#42/#87） |
 | `containerbackend` | 容器执行后端参考实现（Docker / K8s Job / OpenSandbox）——**宿主抄它，不 import 它** |
 | `externalharness` | 外部 Coding Harness 执行装配面（kernel `delegate.Executor` 契约）：Adapter 描述命令/协议，Executor 做进程组托管、超时/取消/截断归并与结果三轴校验——不进入 agentloop（ADR-0010），首期仅本地执行 |
 | `artifactstore` | 产物存储 SPI：契约类型全部复用 kernel `artifact`（不可变引用 / 读前摘要校验 / 陈旧拒收 / 血缘双向查询）；本包只定义「存储必须兑现什么」，不存内容判据、不发布事件 |
@@ -213,6 +213,15 @@ rt, _ := runtime.NewEmbedded(runtime.Config{
     Model: model, Tools: tools,
     Budget: settings.Budget, OutputValidator: settings.OutputValidator(),
 })
+```
+
+跨执行模型 Trace（issue #87，Experimental）：同一 Session→Run 读面同时承载原生 Loop 的 Turn→ToolCall、Workflow 的 Step→Attempt、外部执行器的 `execution_result`；执行体/机器身份由事件载荷 `executor`/`machine` 带入（Worker 所有权/接管代次仍在 taskboard）。产物 `artifact_registered`、审批挂起、交接 `handoff_receipt`、成本 `cost_recorded`（保留维度 executor/attempt/step）都投影进层级；未上报用量分 `UnknownTurns`/`UnknownExecutions` 两轴，聚合不补零。九问一次取齐用 `Collector.Answer`，成本归因用 `CostBy`。
+
+```go
+ans, _ := collector.Answer(sessionID, runID)
+// ans.Executor / ans.Machine / ans.SelectionReason / ans.Usage /
+// ans.Artifacts / ans.Handoffs / ans.Approvals / ans.Error / ans.Recoverable
+byExecutor := collector.CostBy(sessionID, runID, trace.DimensionExecutor, trace.DimensionStep)
 ```
 
 ## 执行模型（Loop 与 Workflow 分立）

@@ -193,6 +193,13 @@ type Config struct {
 	// OutputValidator 终答契约校验（可选；nil = 不校验）。不合规结果不落
 	// succeeded。
 	OutputValidator func(ctx context.Context, content string) error
+	// Executor 执行体身份（可选；空 = 每 worker 槽自动派生 agentID/wN，
+	// Approve/Pending 用 agentID/approve）。Trace 的 executor 键。
+	Executor string
+	// Machine 执行机身份（可选；空 = 副本 agentID）。Trace 的 machine 键。
+	Machine string
+	// SelectionReason 执行体选择原因（可选；Trace 九问「为何选它」）。
+	SelectionReason string
 }
 
 // Cluster 多副本集群运行时。

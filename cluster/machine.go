@@ -123,6 +123,12 @@ type RemoteConfig struct {
 	Control agentloop.Control
 	// OutputValidator 终答契约校验（可选；与 Cluster.Config 同名同义）。
 	OutputValidator func(ctx context.Context, content string) error
+	// Executor 执行体身份（可选；空 = 每槽自动派生 ID/sN）。
+	Executor string
+	// Machine 执行机身份（可选；空 = ID）。Trace 的 machine 键。
+	Machine string
+	// SelectionReason 执行体选择原因（可选）。
+	SelectionReason string
 	// Schema PG schema 名；零值 = DefaultSchema。
 	Schema string
 }
@@ -290,17 +296,27 @@ func (e *RemoteExecutor) Start(ctx context.Context) error {
 		deltaSink:       e.cfg.DeltaSink,
 		control:         e.cfg.Control,
 		outputValidator: e.cfg.OutputValidator,
+		executor:        e.cfg.Executor,
+		machine:         e.cfg.Machine,
+		selectionReason: e.cfg.SelectionReason,
+	}
+	if spec.machine == "" {
+		spec.machine = e.cfg.ID
 	}
 	// 执行槽 = 自报并发上限：每槽一个 Loop（同一 Loop 的 Run 不得并发）。
 	for i := 0; i < e.cfg.MaxConcurrent; i++ {
-		loop, err := newExecLoop(e.store, pipe, spec)
+		slotSpec := spec
+		if slotSpec.executor == "" {
+			slotSpec.executor = e.cfg.ID + "/s" + itoa(i)
+		}
+		loop, err := newExecLoop(e.store, pipe, slotSpec)
 		if err != nil {
 			cancel()
 			_ = e.deregister()
 			e.started.Store(false) // 启动失败 = 未在运行：允许重试 Start
 			return errors.Wrap(err, "cluster: 执行机装配回合循环失败")
 		}
-		slot := &executor{id: e.cfg.ID + "/s" + itoa(i), loop: loop}
+		slot := &executor{id: slotSpec.executor, loop: loop}
 		e.slotWg.Add(1)
 		e.wg.Add(1)
 		go func() {

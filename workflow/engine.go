@@ -79,6 +79,13 @@ type Config struct {
 	// 非 nil 时 Rerun 在重开前先按产物摘要判失效（`Stale`），失效节点并入
 	// 重开集；读取/判定失败 fail-closed。nil = 旧行为不变（无产物判据）。
 	Artifacts ArtifactBinder
+	// Executor 执行体身份（可选；宿主词形）。非空时注进所有 workflow_*
+	// 事件载荷的 executor 键（Trace「谁执行的」锚点）。
+	Executor string
+	// Machine 执行机身份（可选）。非空时注进 machine 键。
+	Machine string
+	// SelectionReason 执行体选择原因（可选）。非空时注进 selection_reason 键。
+	SelectionReason string
 }
 
 // Engine 定步流程执行器。可复用、可并发执行不同 runID。

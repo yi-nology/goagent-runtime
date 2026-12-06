@@ -200,6 +200,12 @@ type Config struct {
 	Machine string
 	// SelectionReason 执行体选择原因（可选；Trace 九问「为何选它」）。
 	SelectionReason string
+	// ReconcileTakeover 失联接管前的宿主对账闸（可选；nil = 不设闸）。
+	//
+	// 过期租约的任务在重新认领前先问宿主「旧执行体是否仍在跑/是否已施加
+	// 副作用」；返回 false 或 error 都按「不接管」处理（fail-closed）。
+	// 对账本体归 sideeffect/handoff/adjudicate，本包只提供接缝。
+	ReconcileTakeover func(ctx context.Context, t taskboard.Task) (bool, error)
 }
 
 // Cluster 多副本集群运行时。
@@ -287,11 +293,23 @@ func New(ctx context.Context, cfg Config, dsn string) (*Cluster, error) {
 			leaseTTL:     cfg.LeaseTTL,
 			gateIdentity: cfg.GateIdentity,
 			control:      cfg.Control,
+			takeoverGate: takeoverGate(cfg.ReconcileTakeover),
 		},
 		baselines: map[string]uint64{},
 		drainCh:   make(chan struct{}),
 	}
 	return c, nil
+}
+
+// takeoverGate 把宿主钩子收成布尔闸：error 与 false 同义（不接管）。
+func takeoverGate(fn func(context.Context, taskboard.Task) (bool, error)) func(context.Context, taskboard.Task) bool {
+	if fn == nil {
+		return nil
+	}
+	return func(ctx context.Context, t taskboard.Task) bool {
+		ok, err := fn(ctx, t)
+		return err == nil && ok
+	}
 }
 
 // withDefaults 零值走默认（不猜宿主意图，但也绝不静默降级成别的口径）。

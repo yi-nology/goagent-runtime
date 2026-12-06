@@ -31,6 +31,8 @@ import (
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
 	"github.com/oekit/pkg/errors"
+
+	"github.com/yi-nology/goagent-kernel/runner"
 )
 
 // ErrMachineNotFound 心跳/查询指向未注册的执行机身份。
@@ -48,6 +50,9 @@ type MachineInfo struct {
 	// MaxConcurrent 并发上限自报（如实声明纪律：上报的容量必须与执行侧的
 	// 实际上限同源——执行槽按它起，调度方按它读）。
 	MaxConcurrent int
+	// Descriptor 类型化能力声明（K-05 runner.Descriptor；nil = 未声明，
+	// 保持旧行为）。ID 为空时补成执行机身份；非空且与身份不一致即拒。
+	Descriptor *runner.Descriptor
 }
 
 // Machine 一台执行机的登记快照。
@@ -67,6 +72,8 @@ type Machine struct {
 	Until time.Time
 	// Online 是否在线（Until > 存储当前时刻；判定与铸造同一时钟）。
 	Online bool
+	// Descriptor 类型化能力声明（注册时自报；nil = 未声明）。
+	Descriptor *runner.Descriptor
 }
 
 // MachineStore 执行机登记面的 PG 参考实现。
@@ -161,6 +168,10 @@ func (m *MachineStore) Register(ctx context.Context, id string, info MachineInfo
 	if err != nil {
 		return errors.Wrap(err, "pgstore: 执行机标签序列化失败", "machine", id)
 	}
+	descRaw, err := marshalDescriptor(id, info.Descriptor)
+	if err != nil {
+		return err
+	}
 	return runTx(ctx, m.pool, func(tx pgx.Tx) error {
 		// 到期时刻由存储自己的时钟算（可注入）——不在 SQL 里取 now 的原因：
 		// 注入时钟的契约套件要能整拍推进时间，两条路径必须同一处出时刻。
@@ -170,15 +181,16 @@ func (m *MachineStore) Register(ctx context.Context, id string, info MachineInfo
 		}
 		until := now.Add(ttl)
 		_, err = tx.Exec(ctx,
-			`INSERT INTO pgref_machine (id, labels, max_conc, inflight, until, seq)
-			 VALUES ($1, $2, $3, 0, $4, 1)
+			`INSERT INTO pgref_machine (id, labels, max_conc, inflight, until, seq, descriptor)
+			 VALUES ($1, $2, $3, 0, $4, 1, $5)
 			 ON CONFLICT (id) DO UPDATE SET
 			     labels = EXCLUDED.labels,
 			     max_conc = EXCLUDED.max_conc,
 			     inflight = 0,
 			     until = EXCLUDED.until,
+			     descriptor = EXCLUDED.descriptor,
 			     seq = pgref_machine.seq + 1`,
-			id, raw, info.MaxConcurrent, until)
+			id, raw, info.MaxConcurrent, until, descRaw)
 		if err != nil {
 			return errors.Wrap(err, "pgstore: 注册执行机失败", "machine", id)
 		}
@@ -238,7 +250,7 @@ func (m *MachineStore) List(ctx context.Context) ([]Machine, error) {
 		return nil, err
 	}
 	rows, err := m.pool.Query(ctx,
-		`SELECT id, labels, max_conc, inflight, until FROM pgref_machine ORDER BY id`)
+		`SELECT id, labels, max_conc, inflight, until, descriptor FROM pgref_machine ORDER BY id`)
 	if err != nil {
 		return nil, errors.Wrap(err, "pgstore: 读执行机清单失败")
 	}
@@ -267,7 +279,7 @@ func (m *MachineStore) Get(ctx context.Context, id string) (Machine, error) {
 		return Machine{}, err
 	}
 	r := m.pool.QueryRow(ctx,
-		`SELECT id, labels, max_conc, inflight, until FROM pgref_machine WHERE id = $1`, id)
+		`SELECT id, labels, max_conc, inflight, until, descriptor FROM pgref_machine WHERE id = $1`, id)
 	mc, err := scanMachine(r, now)
 	if err != nil {
 		if errors.Is(err, pgx.ErrNoRows) {
@@ -278,16 +290,96 @@ func (m *MachineStore) Get(ctx context.Context, id string) (Machine, error) {
 	return mc, nil
 }
 
+// marshalDescriptor 校验并序列化能力声明；nil = SQL NULL（未声明）。
+func marshalDescriptor(id string, desc *runner.Descriptor) (any, error) {
+	if desc == nil {
+		return nil, nil
+	}
+	d := *desc
+	if d.ID == "" {
+		d.ID = id
+	}
+	if d.ID != id {
+		return nil, errors.Newf("pgstore: 执行机 %s 的能力声明 ID 是 %q（必须与执行机身份一致）", id, d.ID)
+	}
+	if err := d.Validate(); err != nil {
+		return nil, errors.Wrap(err, "pgstore: 执行机能力声明不合法", "machine", id)
+	}
+	raw, err := json.Marshal(d)
+	if err != nil {
+		return nil, errors.Wrap(err, "pgstore: 执行机能力声明序列化失败", "machine", id)
+	}
+	return raw, nil
+}
+
+// Select 在**在线且声明了能力**的执行机里做确定性选择（K-05 runner.Select）。
+//
+// 可用量口径：Slots = max_conc - inflight（下限 0）；CPU/Memory 用声明容量
+// （当前没有实时利用率上报，容量是唯一可判上限，注释写明这是近似）。调用方
+// 需要更精确的可用量时，先用 List 取快照自行调 runner.Select。
+//
+// 没有在线候选/能力不匹配/隔离不足/配额不足/亲和冲突时返回 runner.ErrNoCandidate
+// （错误里带每个候选的拒绝原因）。
+func (m *MachineStore) Select(ctx context.Context, req runner.Requirements) (Machine, error) {
+	machines, err := m.List(ctx)
+	if err != nil {
+		return Machine{}, err
+	}
+	byID := make(map[string]Machine, len(machines))
+	descs := make([]runner.Descriptor, 0, len(machines))
+	for _, mc := range machines {
+		if !mc.Online || mc.Descriptor == nil {
+			continue
+		}
+		byID[mc.ID] = mc
+		descs = append(descs, *mc.Descriptor)
+	}
+	if len(descs) == 0 {
+		return Machine{}, errors.Wrap(runner.ErrNoCandidate,
+			"pgstore: 没有在线且声明了能力的执行机")
+	}
+	chosen, err := runner.Select(req, descs, func(d runner.Descriptor) runner.Resources {
+		mc, ok := byID[d.ID]
+		if !ok {
+			return runner.Resources{}
+		}
+		slots := mc.MaxConcurrent - mc.InFlight
+		if slots < 0 {
+			slots = 0
+		}
+		return runner.Resources{
+			CPU:         d.Capacity.CPU,
+			MemoryBytes: d.Capacity.MemoryBytes,
+			Slots:       slots,
+		}
+	})
+	if err != nil {
+		return Machine{}, errors.Wrap(err, "pgstore: 执行机选择失败")
+	}
+	return byID[chosen.ID], nil
+}
+
 // scanMachine 行 → 快照值类型（在线判定由调用方给定时钟算：判定与铸造
 // 同一时钟，pglease 同款纪律）。
 func scanMachine(row pgx.Row, now time.Time) (Machine, error) {
 	var (
 		mc      Machine
 		raw     []byte
+		descRaw []byte
 		mcUntil time.Time
 	)
-	if err := row.Scan(&mc.ID, &raw, &mc.MaxConcurrent, &mc.InFlight, &mcUntil); err != nil {
+	if err := row.Scan(&mc.ID, &raw, &mc.MaxConcurrent, &mc.InFlight, &mcUntil, &descRaw); err != nil {
 		return Machine{}, err
+	}
+	if len(descRaw) > 0 {
+		var desc runner.Descriptor
+		if err := json.Unmarshal(descRaw, &desc); err != nil {
+			return Machine{}, errors.Wrap(err, "pgstore: 执行机能力声明解析失败", "machine", mc.ID)
+		}
+		if err := desc.Validate(); err != nil {
+			return Machine{}, errors.Wrap(err, "pgstore: 执行机能力声明不合法", "machine", mc.ID)
+		}
+		mc.Descriptor = &desc
 	}
 	labels, err := unmarshalLabels(raw)
 	if err != nil {

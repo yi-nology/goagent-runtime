@@ -49,6 +49,7 @@ import (
 	"github.com/oekit/pkg/errors"
 
 	"github.com/oagentkit/agent/roundguard"
+	"github.com/yi-nology/goagent-kernel/runner"
 	"github.com/yi-nology/goagent-kernel/taskboard"
 
 	"github.com/yi-nology/goagent-runtime/agentloop"
@@ -129,6 +130,18 @@ type RemoteConfig struct {
 	Machine string
 	// SelectionReason 执行体选择原因（可选）。
 	SelectionReason string
+	// Descriptor 类型化能力声明（K-05 runner.Descriptor；nil = 不参与匹配）。
+	// ID 为空时补成执行机身份；非空且与 ID 不一致即装配期拒绝。
+	Descriptor *runner.Descriptor
+	// Requirements 从 Task 元数据解出本次执行的能力要求（可选；nil = 无要求）。
+	//
+	// 拉取式匹配的输入：任务元数据怎么编码（Tenant/标签/宿主表）归宿主；
+	// 本包只把它交给 runner.Match 判本机是否接单。返回 error 按不匹配处理
+	// （fail-closed，任务留给别的执行机）。
+	Requirements func(ctx context.Context, t taskboard.Task) (*runner.Requirements, error)
+	// ReconcileTakeover 失联接管前的宿主对账闸（可选；与 Cluster.Config
+	// 同名同义）。
+	ReconcileTakeover func(ctx context.Context, t taskboard.Task) (bool, error)
 	// Schema PG schema 名；零值 = DefaultSchema。
 	Schema string
 }
@@ -205,6 +218,19 @@ func NewRemoteExecutor(ctx context.Context, cfg RemoteConfig, dsn string) (*Remo
 		return nil, errors.New("cluster: 执行机必须给 PG 连接串（出站拉取的唯一通道）")
 	}
 	cfg = remoteWithDefaults(cfg)
+	if cfg.Descriptor != nil {
+		d := *cfg.Descriptor
+		if d.ID == "" {
+			d.ID = cfg.ID
+		}
+		if d.ID != cfg.ID {
+			return nil, errors.Newf("cluster: 执行机 %s 的能力声明 ID 是 %q（必须与执行机身份一致）", cfg.ID, d.ID)
+		}
+		if err := d.Validate(); err != nil {
+			return nil, errors.Wrap(err, "cluster: 执行机能力声明不合法", "machine", cfg.ID)
+		}
+		cfg.Descriptor = &d
+	}
 
 	// 与 Cluster.New 同款：连接池级指定 search_path——建表与读写必须在
 	// 同一个 schema。
@@ -238,11 +264,45 @@ func NewRemoteExecutor(ctx context.Context, cfg RemoteConfig, dsn string) (*Remo
 			leaseTTL:     cfg.LeaseTTL,
 			gateIdentity: cfg.GateIdentity,
 			control:      cfg.Control,
+			takeoverGate: takeoverGate(cfg.ReconcileTakeover),
 		},
 		agent:   taskboard.AgentID(cfg.ID),
 		drainCh: make(chan struct{}),
 	}
+	e.env.matchTask = e.matchTask
 	return e, nil
+}
+
+// matchTask 判本机是否接这个任务（拉取式匹配）。
+//
+// 任务要求的来源是宿主回调 Requirements；本机能力声明与实时槽位交给
+// kernel runner.Match。读要求失败/匹配失败都按「不接」处理（fail-closed，
+// 任务留给别的执行机）。
+func (e *RemoteExecutor) matchTask(ctx context.Context, t taskboard.Task) bool {
+	if e.cfg.Descriptor == nil || e.cfg.Requirements == nil {
+		return true
+	}
+	req, err := e.cfg.Requirements(ctx, t)
+	if err != nil {
+		return false
+	}
+	if req == nil {
+		return true
+	}
+	slots := e.cfg.MaxConcurrent - int(e.inflight.Load())
+	if slots < 0 {
+		slots = 0
+	}
+	available := runner.Resources{
+		CPU:         e.cfg.Descriptor.Capacity.CPU,
+		MemoryBytes: e.cfg.Descriptor.Capacity.MemoryBytes,
+		Slots:       slots,
+	}
+	verdict, err := runner.Match(*e.cfg.Descriptor, *req, available)
+	if err != nil {
+		return false
+	}
+	return verdict.OK
 }
 
 // Start 注册机器面并起执行槽与心跳。

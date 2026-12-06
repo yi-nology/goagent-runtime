@@ -74,6 +74,11 @@ type Config struct {
 	// 宿主需要「同名版本内容变了要显式失败」时显式给 VersionID：同一
 	// VersionID + 不同图内容 ⇒ sop.ErrVersionMismatch（在跑实例不受升级影响）。
 	VersionID string
+	// Artifacts 产物引用接缝（可选；K-03 失效传播）。
+	//
+	// 非 nil 时 Rerun 在重开前先按产物摘要判失效（`Stale`），失效节点并入
+	// 重开集；读取/判定失败 fail-closed。nil = 旧行为不变（无产物判据）。
+	Artifacts ArtifactBinder
 }
 
 // Engine 定步流程执行器。可复用、可并发执行不同 runID。
@@ -603,8 +608,18 @@ func (e *Engine) Reopen(ctx context.Context, runID string, nodeIDs ...string) er
 
 // Rerun 重开并立即执行（Reopen + Run）。nodeIDs 为空 = 从当前进度继续/补跑
 // 图中新增的节点。
+//
+// 配置了 Artifacts 时，重开前先按产物摘要判失效（K-03）：输入/输出引用变化
+// 的已完成节点及其下游并入重开集；未受影响的并行分支保持完成。判定失败
+// （读取/记录不一致）直接返回错误，不带着未知失效状态重跑。
 func (e *Engine) Rerun(ctx context.Context, runID string, nodeIDs ...string) (*Result, error) {
-	if err := e.Reopen(ctx, runID, nodeIDs...); err != nil {
+	stale, err := e.Stale(ctx, runID)
+	if err != nil {
+		return nil, err
+	}
+	reopen := append([]string(nil), nodeIDs...)
+	reopen = append(reopen, stale...)
+	if err := e.Reopen(ctx, runID, reopen...); err != nil {
 		return nil, err
 	}
 	return e.Run(ctx, runID, nil)

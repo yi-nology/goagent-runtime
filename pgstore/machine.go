@@ -28,11 +28,14 @@ import (
 	"sync"
 	"time"
 
+	"strings"
+
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
 	"github.com/oekit/pkg/errors"
 
 	"github.com/yi-nology/goagent-kernel/runner"
+	"github.com/yi-nology/goagent-kernel/scheduling"
 )
 
 // ErrMachineNotFound 心跳/查询指向未注册的执行机身份。
@@ -339,24 +342,92 @@ func (m *MachineStore) Select(ctx context.Context, req runner.Requirements) (Mac
 			"pgstore: 没有在线且声明了能力的执行机")
 	}
 	chosen, err := runner.Select(req, descs, func(d runner.Descriptor) runner.Resources {
-		mc, ok := byID[d.ID]
-		if !ok {
-			return runner.Resources{}
-		}
-		slots := mc.MaxConcurrent - mc.InFlight
-		if slots < 0 {
-			slots = 0
-		}
-		return runner.Resources{
-			CPU:         d.Capacity.CPU,
-			MemoryBytes: d.Capacity.MemoryBytes,
-			Slots:       slots,
-		}
+		return machineAvailable(byID[d.ID], d)
 	})
 	if err != nil {
 		return Machine{}, errors.Wrap(err, "pgstore: 执行机选择失败")
 	}
 	return byID[chosen.ID], nil
+}
+
+// FairSelection 加权公平选择输入：权重表 + 已有服务计数（宿主持久化）。
+type FairSelection struct {
+	// Weights 机器 ID → 权重（缺省 1；非正权重由 FairPicker 拒绝）。
+	Weights map[string]int
+	// Served 机器 ID → 已服务次数（缺省 0）。
+	Served map[string]uint64
+}
+
+// FairPick 一次加权公平选择：选中的机器 + 可继续 Record 的 Picker。
+//
+// 调用方在实际派发后应 `pick.Picker.Record(pick.Machine.ID)`（选中不等于
+// 已消费：探活后放弃是合法的）。Served 的持久化归宿主（多副本共享同一份
+// 计数才能跨副本公平）。
+type FairPick struct {
+	Machine Machine
+	Picker  *scheduling.FairPicker
+}
+
+// SelectFair 在可行执行机里按加权公平（scheduling.FairPicker）选一台。
+//
+// 可行性判据与 Select 同一份（runner.Match：能力/隔离/配额/亲和）；公平
+// 只在**可行集**内比较 served/weight 最小者，平局按 ID 字典序。没有可行
+// 机器时返回 runner.ErrNoCandidate（带每个候选的拒绝原因）。
+func (m *MachineStore) SelectFair(ctx context.Context, req runner.Requirements, fair FairSelection) (FairPick, error) {
+	machines, err := m.List(ctx)
+	if err != nil {
+		return FairPick{}, err
+	}
+	byID := make(map[string]Machine, len(machines))
+	weights := make(map[string]int, len(machines))
+	var reasons []string
+	for _, mc := range machines {
+		if !mc.Online || mc.Descriptor == nil {
+			continue
+		}
+		verdict, merr := runner.Match(*mc.Descriptor, req, machineAvailable(mc, *mc.Descriptor))
+		if merr != nil {
+			return FairPick{}, errors.Wrap(merr, "pgstore: 执行机匹配失败", "machine", mc.ID)
+		}
+		if !verdict.OK {
+			parts := make([]string, 0, len(verdict.Mismatches))
+			for _, mm := range verdict.Mismatches {
+				parts = append(parts, string(mm.Kind)+": "+mm.Detail)
+			}
+			reasons = append(reasons, mc.ID+"（"+strings.Join(parts, "; ")+"）")
+			continue
+		}
+		byID[mc.ID] = mc
+		w, ok := fair.Weights[mc.ID]
+		if !ok {
+			w = 1
+		}
+		weights[mc.ID] = w
+	}
+	if len(byID) == 0 {
+		return FairPick{}, errors.Wrap(runner.ErrNoCandidate,
+			"pgstore: 没有满足要求的执行机（"+strings.Join(reasons, "; ")+"）")
+	}
+	picker, err := scheduling.NewFairPickerWithServed(weights, fair.Served)
+	if err != nil {
+		return FairPick{}, errors.Wrap(err, "pgstore: 公平选择器装配失败")
+	}
+	id := picker.Pick()
+	return FairPick{Machine: byID[id], Picker: picker}, nil
+}
+
+// machineAvailable 执行机当前可用量：Slots 扣在途；CPU/Memory 用声明容量
+// （没有实时利用率上报，容量是唯一可判上限——注释写明这是近似）。
+func machineAvailable(mc Machine, d runner.Descriptor) runner.Resources {
+	slots := mc.MaxConcurrent - mc.InFlight
+	if slots < 0 {
+		slots = 0
+	}
+	return runner.Resources{
+		CPU:         d.Capacity.CPU,
+		MemoryBytes: d.Capacity.MemoryBytes,
+		Slots:       slots,
+	}
 }
 
 // scanMachine 行 → 快照值类型（在线判定由调用方给定时钟算：判定与铸造

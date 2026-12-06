@@ -129,7 +129,7 @@ packages:
   - pkg: pgstore
     level: Experimental
     since: v0.9.0
-    reason: 参考实现（PG 持久化 + 执行机类型化能力声明/runner.Select 选择 + 任务租约 oracle 供配额回收）——随契约套件与参考部署演进（v0.9.0 定级基线；ADR-0019）
+    reason: 参考实现（PG 持久化 + 执行机类型化能力声明/runner.Select/SelectFair 加权公平 + 任务租约 oracle 供配额回收）——随契约套件与参考部署演进（v0.9.0 定级基线；ADR-0019）
   - pkg: pipeline
     level: Experimental
     since: v0.9.0

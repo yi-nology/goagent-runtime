@@ -122,3 +122,70 @@ func TestMachineDescriptorSelect(t *testing.T) {
 		t.Fatalf("全部离线应 ErrNoCandidate: %v", err)
 	}
 }
+
+// TestMachineSelectFair 加权公平只在可行集内比较 served/weight；平局按 ID
+// 字典序；没有可行机器仍返回 runner.ErrNoCandidate。
+func TestMachineSelectFair(t *testing.T) {
+	dsn := requireDSN(t)
+	ctx := context.Background()
+	admin := basePool(t, dsn)
+	schema, err := NewSchema(ctx, admin)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = DropSchema(ctx, admin, schema) })
+	if err := EnsureSchema(ctx, admin, schema); err != nil {
+		t.Fatal(err)
+	}
+	pool := schemaPool(t, dsn, schema)
+	ms := NewMachineStore(pool)
+	now := time.Now()
+	ms.UseClock(func() time.Time { return now })
+
+	desc := func(id string) runner.Descriptor {
+		return runner.Descriptor{
+			ID:           id,
+			Capabilities: []delegate.Capability{"cpu"},
+			Isolation:    backend.IsolationProcess,
+			Regions:      []string{"us"},
+			Capacity:     runner.Resources{CPU: 2, Slots: 1},
+		}
+	}
+	a, b := desc("cpu-a"), desc("cpu-b")
+	for _, d := range []runner.Descriptor{a, b} {
+		if err := ms.Register(ctx, d.ID, MachineInfo{MaxConcurrent: 1, Descriptor: &d}, time.Minute); err != nil {
+			t.Fatalf("注册 %s: %v", d.ID, err)
+		}
+	}
+	req := runner.Requirements{
+		Capabilities: []delegate.Capability{"cpu"},
+		Region:       "us",
+	}
+	pick, err := ms.SelectFair(ctx, req, FairSelection{
+		Served: map[string]uint64{"cpu-a": 2, "cpu-b": 0},
+	})
+	if err != nil {
+		t.Fatalf("SelectFair: %v", err)
+	}
+	if pick.Machine.ID != "cpu-b" {
+		t.Fatalf("欠账最小的机器应是 cpu-b，实得 %s", pick.Machine.ID)
+	}
+	pick.Picker.Record(pick.Machine.ID)
+	// served: a=2, b=1 → 仍 b（1 < 2）。
+	pick, err = ms.SelectFair(ctx, req, FairSelection{Served: pick.Picker.Served()})
+	if err != nil || pick.Machine.ID != "cpu-b" {
+		t.Fatalf("第二次公平选择不对: %+v err=%v", pick, err)
+	}
+	pick.Picker.Record(pick.Machine.ID)
+	// served: a=2, b=2 → 平局按 ID 字典序（cpu-a）。
+	pick, err = ms.SelectFair(ctx, req, FairSelection{Served: pick.Picker.Served()})
+	if err != nil || pick.Machine.ID != "cpu-a" {
+		t.Fatalf("平局应按 ID 字典序: %+v err=%v", pick, err)
+	}
+
+	bad := req
+	bad.Capabilities = []delegate.Capability{"tpu"}
+	if _, err := ms.SelectFair(ctx, bad, FairSelection{}); !errors.Is(err, runner.ErrNoCandidate) {
+		t.Fatalf("无可行机器应 ErrNoCandidate: %v", err)
+	}
+}

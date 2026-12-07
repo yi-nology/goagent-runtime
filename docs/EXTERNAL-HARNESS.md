@@ -64,7 +64,7 @@
 | 陈旧代次拒绝 | taskboard 租约代次 + `TestStaleReplicaResultRejected`（PG） |
 | 取消/超时/部分完成 | `externalharness` 共享套件（delegatetest 8 场景 + schema 校验） |
 | 事件断连补读 | `cluster.DeltaBridge.Read(cursor)`（PR #108） |
-| Docker/K8s 隔离实测 | `containerbackend` 假引擎回归 + `k8sjob_realcluster_test.go`（需真集群，CI 不跑）；**本机无镜像仓库/集群，未实测** |
+| Docker/K8s 隔离实测 | **Docker 真引擎已实测**：`TestDockerRealIsolation`（`GAK_DOCKER_E2E_IMAGE` + `GAK_DOCKER_E2E_ENDPOINT`，network=none 下无 eth0）；K8s 真集群用例存在但本机无 kind/镜像仓库 |
 | 凭证隔离/资源回收/Workspace 作用域 | `workspace` 套件（`TestCredentialsAreRefsNotValues` / `TestTTLGC` / 五种 scope） |
 | 独立发版、零 replace | runtime v0.13.0 + kernel v0.85.0，`go.mod` 无 replace |
 | 消费 kernel 共享契约套件 | `delegatetest.Run` 在 `externalharness/executor_test.go` |

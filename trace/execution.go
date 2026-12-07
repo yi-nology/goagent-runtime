@@ -15,6 +15,7 @@ import (
 
 	"github.com/yi-nology/goagent-runtime/artifactstore"
 	"github.com/yi-nology/goagent-runtime/chat"
+	"github.com/yi-nology/goagent-runtime/externalharness"
 )
 
 // 事件类型：除 agentloop/workflow 自有事件外，执行身份/产物/成本/交接由宿主
@@ -672,6 +673,35 @@ func payloadStringMap(payload map[string]any, key string) map[string]string {
 		} else {
 			out[k] = fmt.Sprint(v)
 		}
+	}
+	return out
+}
+
+// FromHarnessEvent 把外部 Harness 的 Finished 事件映射成统一的执行结果事件。
+//
+// usage 数由宿主提供（delegate.Result 只声明 UsageReporting，不承载 token
+// 数）；不知道数值时 usageReported=false，trace 会把它记成
+// UnknownExecutions（不补零）。基础设施故障（ev.Err）按 failed 收口。
+func FromHarnessEvent(ev externalharness.Event, usage chat.Usage, usageReported bool) ExecutionResult {
+	status := traceStatus(ev.Result.Lifecycle)
+	errText := ev.Result.Reason
+	if ev.Err != nil {
+		status = contract.StatusFailed
+		errText = ev.Err.Error()
+	}
+	out := ExecutionResult{
+		RunID:         string(ev.Execution),
+		Executor:      ev.Executor,
+		Machine:       ev.Machine,
+		Status:        status,
+		Error:         errText,
+		StartedAt:     ev.StartedAt,
+		EndedAt:       ev.EndedAt,
+		Usage:         usage,
+		UsageReported: usageReported,
+	}
+	for _, id := range ev.Result.Artifacts {
+		out.Artifacts = append(out.Artifacts, ArtifactTrace{ID: id})
 	}
 	return out
 }

@@ -3,6 +3,8 @@
 // 两个独立进程执行体（sh / python3）通过同一份 externalharness Adapter /
 // Executor 契约完成同一结构化任务，输出一致的结论。真实 Agent CLI 的接入
 // 矩阵与阻塞说明见 docs/EXTERNAL-HARNESS.md。
+//
+// 生命周期: Experimental
 package main
 
 import (

@@ -11,6 +11,8 @@ title: 版本记录
 
 | 版本 | 日期 | 主题 |
 |---|---|---|
+| `v0.14.0` | 2026-12-07 | 新增(externalharness)：Runner 接缝与容器执行后端（#79） |
+| `v0.14.0` | 2026-12-07 | 新增(externalharness)：Runner 接缝与容器执行后端（#79） |
 | `v0.13.0` | 2026-12-06 | 新增(artifactstore/s3)：对象存储适配器 + minio 真服务验收（R-04 / #83） |
 | `v0.12.0` | 2026-12-06 | 新增(artifactstore)：产物存储 SPI + 本地适配器（R-04 / #83） |
 | `v0.11.0` | 2026-12-06 | 新增(externalharness)：消费 kernel v0.81.1——超时/取消改报 partial（Refs #79） |

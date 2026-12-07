@@ -77,3 +77,14 @@ kind / executor / 人工闸令牌 / 被审批输入摘要，Attempt 带尝试号
 - **九问一次取齐**：`Collector.Answer`（谁/在哪/为何选/用量/产物/接管/
   审批绑定/失败/可恢复），既有八问查询保持兼容。
 
+## 后续（2026-12-07，runtime#79：外部 Harness 生命周期观测）
+
+- `externalharness.Executor` 增加 `Observer` 回调：`external_harness_started`
+  / `external_harness_finished`（`Event`，携带 Execution/Attempt、Executor、
+  Machine、ExternalSession、Receipt/Result、StartedAt/EndedAt、Err）。
+- 它是**回调面**，不是 eventbus 词表：宿主可映射到 Trace 的
+  `execution_result`（`run_id` 用 Execution 字符串；Usage 数由宿主另给——
+  delegate.Result 只声明 UsageReporting，不承载 token 数）。
+- 基础设施故障（进程没跑起来/契约校验失败）走 `Event.Err`；Result 自身
+  失败仍由 `Result.Lifecycle` 表达——两层失败不混。
+

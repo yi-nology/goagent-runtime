@@ -21,16 +21,38 @@ import (
 type Executor struct {
 	adapter Adapter
 
+	observer Observer
+	machine  string
+
 	mu      sync.Mutex
 	running map[string]context.CancelFunc
 }
 
+// Option 执行器装配项。
+type Option func(*Executor) error
+
 // New 装配一个执行器。
-func New(adapter Adapter) (*Executor, error) {
+func New(adapter Adapter, opts ...Option) (*Executor, error) {
 	if adapter == nil {
 		return nil, errors.New("externalharness: Adapter 为 nil（执行器没有可驱动的协议面）")
 	}
-	return &Executor{adapter: adapter, running: make(map[string]context.CancelFunc)}, nil
+	e := &Executor{adapter: adapter, running: make(map[string]context.CancelFunc)}
+	for _, opt := range opts {
+		if opt == nil {
+			continue
+		}
+		if err := opt(e); err != nil {
+			return nil, err
+		}
+	}
+	return e, nil
+}
+
+// observe 发一条生命周期事件（nil observer = no-op）。
+func (e *Executor) observe(ev Event) {
+	if e.observer != nil {
+		e.observer(ev)
+	}
 }
 
 // Offer 实现 delegate.Executor。
@@ -65,13 +87,44 @@ func (e *Executor) Start(
 		return delegate.Receipt{}, delegate.Result{}, errors.New("externalharness: 执行规格没有 argv")
 	}
 
+	started := time.Now()
+	e.observe(Event{
+		Type:      EventStarted,
+		Execution: ref.Execution,
+		Attempt:   ref.Attempt,
+		Executor:  e.adapter.ID(),
+		Machine:   e.machine,
+		Session:   inv.Session,
+		StartedAt: started,
+	})
+	finish := func(receipt delegate.Receipt, result delegate.Result, runErr error) (delegate.Receipt, delegate.Result, error) {
+		session := result.ExternalSession
+		if session == "" {
+			session = inv.Session
+		}
+		e.observe(Event{
+			Type:      EventFinished,
+			Execution: ref.Execution,
+			Attempt:   ref.Attempt,
+			Executor:  e.adapter.ID(),
+			Machine:   e.machine,
+			Session:   session,
+			Receipt:   receipt,
+			Result:    result,
+			StartedAt: started,
+			EndedAt:   time.Now(),
+			Err:       runErr,
+		})
+		return receipt, result, runErr
+	}
+
 	runCtx, cancel := context.WithCancel(ctx)
 	defer cancel()
 	key := refKey(ref)
 	e.track(key, cancel)
 	defer e.untrack(key)
 
-	started := time.Now()
+	procStarted := time.Now()
 	res, runErr := procx.RunDetailed(runCtx, procx.RunRequest{
 		Argv:      inv.Argv,
 		Dir:       inv.Dir,
@@ -87,15 +140,16 @@ func (e *Executor) Start(
 		Cancelled:       errors.Is(runErr, procx.ErrCanceled),
 		StdoutTruncated: res.StdoutTruncated,
 		StderrTruncated: res.StderrTruncated,
-		Duration:        time.Since(started),
+		Duration:        time.Since(procStarted),
 	}
 
 	// 启动/托管失败（既不是退出码，也不是超时/取消）⇒ 产不出回执；
 	// 这是宿主侧的基础设施故障，按 error 上抛，不伪造一个 failed 结果。
 	if runErr != nil && !out.TimedOut && !out.Cancelled && res.ExitCode < 0 {
-		return delegate.Receipt{}, delegate.Result{}, errors.Wrap(runErr, "externalharness: 进程启动失败")
+		return finish(delegate.Receipt{}, delegate.Result{}, errors.Wrap(runErr, "externalharness: 进程启动失败"))
 	}
-	return e.finalize(inv, out)
+	receipt, result, ferr := e.finalize(inv, out)
+	return finish(receipt, result, ferr)
 }
 
 // Cancel 实现 delegate.Executor：取消当前尝试。

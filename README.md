@@ -127,7 +127,7 @@ res, err := session.Run(ctx, "帮我查一下 A 仓库存")
 | `control` | 会话控制面（kernel `controlplane` 九类指令 + 能力协商 + 双条件 CAS 单赢家 + 会话队列 + 安全点 Pause/Resume/Cancel/Steer/Queue；持久化 Store 支持重启恢复，ADR-0017） |
 | `profile` | Agent Execution Profile 契约与装配（版本化声明 + 工作区/权限一致性 + 凭证只引用 + K-05 能力匹配 + 输出 schema 终答校验；一份 `Settings` 喂 Runtime/SessionOptions/Cluster/Remote，ADR-0018） |
 | `preset` | 五形态标准装配（ADR-004 (a) 路径：Simple/ReAct/Workflow 步骤/MultiAgent/Longrunning——真装配非转发，与 `examples/` 五形态样例互为锚） |
-| `cluster` | 多副本模板装配（PG + worker 池：认领/租约/接管代次、跨副本事件面；远程执行机类型化能力匹配 + 失联接管对账闸 + QuotaStore 预占/周期回收） |
+| `cluster` | 多副本模板装配（PG + worker 池：认领/租约/接管代次、跨副本事件面；远程执行机类型化能力匹配 + 失联接管对账闸 + QuotaStore 预占/周期回收 + DurableDeltaSink 跨网段增量桥接） |
 | `observe` | eventbus → 宿主回调（薄转发，不 Interpret 语义） |
 | `trace` | Trace 读模型：Session/Run/{Turn→ToolCall ｜ Step→Attempt} 层级 + 执行体/机器身份 + 产物/审批/交接/成本投影 + 九问 `Answer` 与成本归因（#42/#87） |
 | `containerbackend` | 容器执行后端参考实现（Docker / K8s Job / OpenSandbox）——**宿主抄它，不 import 它** |
@@ -225,6 +225,8 @@ byExecutor := collector.CostBy(sessionID, runID, trace.DimensionExecutor, trace.
 ```
 
 远程执行机能力匹配（issue #86 第一切片）：机器登记面可带 K-05 `runner.Descriptor`（能力/隔离/区域/工作区/控制指令/容量），`pgstore.MachineStore.Select` 用 `runner.Select` 做确定性可行选择；拉取式执行机用宿主 `Requirements(task)` + `runner.Match` 在认领前过滤不匹配任务；失联接管前由 `ReconcileTakeover` 对账闸决定是否接管（false/error fail-closed）。taskboard 与租约判据不变，配额/FairPicker 记账仍归宿主。推导见 [ADR-0019](docs/adr/ADR-0019-执行机能力声明与拉取式匹配.md)。
+
+跨网段增量桥接（issue #86）：`cluster.DurableDeltaSink` 把执行机本机 `DeltaSink` 接到 `eventbus.DurablePublisher`（共享 `eventbus.Store`）；控制面用 `eventbus.Tailer` 按游标尾随/断连补读，不新建消息中间件。发布失败走 DurablePublisher 的 OnDrop（不伪造游标、不阻塞模型流）。
 
 ```go
 machines, _ := pgstore.NewMachineStore(pool)

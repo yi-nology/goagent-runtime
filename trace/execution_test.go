@@ -2,6 +2,8 @@ package trace_test
 
 import (
 	"context"
+
+	"github.com/oekit/pkg/errors"
 	"testing"
 	"time"
 
@@ -14,6 +16,7 @@ import (
 	"github.com/yi-nology/goagent-runtime/agentloop"
 	"github.com/yi-nology/goagent-runtime/artifactstore"
 	"github.com/yi-nology/goagent-runtime/chat"
+	"github.com/yi-nology/goagent-runtime/externalharness"
 	"github.com/yi-nology/goagent-runtime/runtime"
 	"github.com/yi-nology/goagent-runtime/trace"
 	"github.com/yi-nology/goagent-runtime/workflow"
@@ -357,4 +360,43 @@ func waitAnswer(t *testing.T, col *trace.Collector, sessionID, runID string) (tr
 		time.Sleep(5 * time.Millisecond)
 	}
 	return trace.Answer{}, false
+}
+
+// TestFromHarnessEvent 外部 Harness Finished 事件 → 统一执行结果；未知用量
+// 不补零，基础设施故障按 failed 收口。
+func TestFromHarnessEvent(t *testing.T) {
+	ev := externalharness.Event{
+		Type:      externalharness.EventFinished,
+		Execution: "ext-run",
+		Attempt:   2,
+		Executor:  "codex",
+		Machine:   "remote-1",
+		Result: delegate.Result{
+			Lifecycle:    delegate.LifecycleCompleted,
+			Completeness: delegate.CompletenessFull,
+			Certainty:    delegate.CertaintyKnown,
+			Artifacts:    []string{"art-1"},
+		},
+		StartedAt: time.Now().Add(-time.Second),
+		EndedAt:   time.Now(),
+	}
+	out := trace.FromHarnessEvent(ev, chat.Usage{TotalTokens: 9}, true)
+	if err := out.Validate(); err != nil {
+		t.Fatalf("映射结果不合法: %v", err)
+	}
+	if out.RunID != "ext-run" || out.Executor != "codex" || out.Machine != "remote-1" ||
+		out.Status != contract.StatusSucceeded || len(out.Artifacts) != 1 {
+		t.Fatalf("映射字段不对: %+v", out)
+	}
+	// 不知道数值 ⇒ unknown（不能因为 UsageReporting=true 就补零）。
+	out = trace.FromHarnessEvent(ev, chat.Usage{}, false)
+	if out.UsageReported {
+		t.Fatal("未知用量必须标 unreported")
+	}
+	// 基础设施故障 ⇒ failed。
+	ev.Err = errors.New("process did not start")
+	out = trace.FromHarnessEvent(ev, chat.Usage{}, false)
+	if out.Status != contract.StatusFailed || out.Error == "" {
+		t.Fatalf("基础设施故障应按 failed 收口: %+v", out)
+	}
 }

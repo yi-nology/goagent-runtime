@@ -88,3 +88,9 @@ kind / executor / 人工闸令牌 / 被审批输入摘要，Attempt 带尝试号
 - 基础设施故障（进程没跑起来/契约校验失败）走 `Event.Err`；Result 自身
   失败仍由 `Result.Lifecycle` 表达——两层失败不混。
 
+- **Token 用量**：`externalharness.UsageReporter` 可选面让 Adapter 从输出解析
+  Prompt/Completion/Total；`Event.Usage/UsageReported` 与
+  `trace.FromHarnessEvent` 打通。只有费用没有 token 数、或数值全零 ⇒
+  unknown（不补零）。`delegate.Result.UsageReporting` 仍只表达「声称采集」，
+  数值真值由 UsageReporter/宿主给出。
+

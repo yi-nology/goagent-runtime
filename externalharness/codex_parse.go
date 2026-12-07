@@ -12,11 +12,14 @@ import (
 
 // codexEventSummary 从 `codex exec --json` 的 JSONL 事件里收拢出的事实。
 type codexEventSummary struct {
-	Session  delegate.ExternalSessionID
-	Message  string
-	Usage    bool
-	Failure  string
-	BadLines []string
+	Session          delegate.ExternalSessionID
+	Message          string
+	Usage            bool
+	PromptTokens     int64
+	CompletionTokens int64
+	TotalTokens      int64
+	Failure          string
+	BadLines         []string
 }
 
 // parseCodexOutput 把 Codex 的进程结果解释成 kernel 契约的结果三轴。
@@ -95,8 +98,17 @@ func scanCodexEvents(stdout string) codexEventSummary {
 		if msg := codexMessage(obj); msg != "" {
 			ev.Message = msg
 		}
-		if codexUsage(obj) {
+		if usage, ok := codexUsageCounts(obj); ok {
 			ev.Usage = true
+			if usage.PromptTokens != 0 {
+				ev.PromptTokens = usage.PromptTokens
+			}
+			if usage.CompletionTokens != 0 {
+				ev.CompletionTokens = usage.CompletionTokens
+			}
+			if usage.TotalTokens != 0 {
+				ev.TotalTokens = usage.TotalTokens
+			}
 		}
 		if reason := codexFailure(obj); reason != "" {
 			ev.Failure = reason
@@ -189,27 +201,60 @@ func codexFailure(obj map[string]any) string {
 	return ""
 }
 
-// codexUsage 事件是否带用量报告（不校验数值；有键即视为上报，不补零）。
-func codexUsage(obj map[string]any) bool {
+// codexUsageCounts 从事件里解析 Token 用量；有键但数值全零 ⇒ 返回 false
+// （“声称有用量但给不出数”按 unknown 处理，不补零）。
+func codexUsageCounts(obj map[string]any) (Usage, bool) {
 	if _, ok := obj["total_cost_usd"]; ok {
-		return true
+		return Usage{}, false // 只有费用、没有 token 数：不冒充 token 用量
 	}
 	for _, key := range []string{"usage", "token_usage", "tokenUsage"} {
 		usage := asMap(obj[key])
 		if usage == nil {
 			continue
 		}
-		for _, k := range []string{
-			"input_tokens", "output_tokens", "total_tokens",
-			"inputTokens", "outputTokens", "totalTokens",
-			"prompt_tokens", "completion_tokens",
-		} {
-			if _, ok := usage[k]; ok {
-				return true
+		var u Usage
+		found := false
+		for _, k := range []string{"input_tokens", "inputTokens", "prompt_tokens"} {
+			if n, ok := asInt64(usage[k]); ok {
+				u.PromptTokens = n
+				found = true
 			}
 		}
+		for _, k := range []string{"output_tokens", "outputTokens", "completion_tokens"} {
+			if n, ok := asInt64(usage[k]); ok {
+				u.CompletionTokens = n
+				found = true
+			}
+		}
+		for _, k := range []string{"total_tokens", "totalTokens"} {
+			if n, ok := asInt64(usage[k]); ok {
+				u.TotalTokens = n
+				found = true
+			}
+		}
+		if !found {
+			return Usage{}, false
+		}
+		if u.TotalTokens == 0 {
+			u.TotalTokens = u.PromptTokens + u.CompletionTokens
+		}
+		return u, true
 	}
-	return false
+	return Usage{}, false
+}
+
+// asInt64 JSON 数值（float64）→ int64。
+func asInt64(v any) (int64, bool) {
+	switch n := v.(type) {
+	case float64:
+		return int64(n), true
+	case int64:
+		return n, true
+	case int:
+		return int64(n), true
+	default:
+		return 0, false
+	}
 }
 
 // collectText 把 response.output / content 这类嵌套结构里的文本拼起来。

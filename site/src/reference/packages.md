@@ -11,7 +11,7 @@ title: 机器事实（包 × 依赖 × 能力）
 要改事实请改源头文件——**手抄一遍就等于多一份会静默失真的真相**。
 :::
 
-## 包清单（27 个包）
+## 包清单（28 个包）
 
 依赖列只列仓外 import；「无」表示只用标准库与本仓包。
 生产行数 = 非测试 .go 文件的非空行数（含注释）。
@@ -33,7 +33,8 @@ title: 机器事实（包 × 依赖 × 能力）
 | `cluster` | 7 | 1964 | `github.com/jackc/pgx/v5`、`github.com/oagentkit/agent`、`github.com/oekit/concurrency`、`github.com/oekit/pkg`、`github.com/yi-nology/goagent-kernel` | 多副本模板装配（PG + worker 池：认领/租约/接管代次、跨副本事件面；远程执行机类型化能力匹配 + Journal 接管对账闸 + QuotaStore 预占/周期回收 + DeltaBridge 增量补读） | README 包表 |
 | `containerbackend` | 21 | 4873 | `github.com/oagentkit/guardx`、`github.com/oekit/concurrency`、`github.com/oekit/pkg`、`github.com/yi-nology/goagent-kernel` | 容器执行后端参考实现（Docker / K8s Job / OpenSandbox）——**宿主抄它，不 import 它** | README 包表 |
 | `control` | 5 | 848 | `github.com/oekit/pkg`、`github.com/yi-nology/goagent-kernel` | 会话控制面（kernel `controlplane` 九类指令 + 能力协商 + 双条件 CAS 单赢家 + 会话队列 + 安全点 Pause/Resume/Cancel/Steer/Queue；持久化 Store 支持重启恢复，ADR-0017） | README 包表 |
-| `externalharness` | 7 | 1108 | `github.com/oekit/pkg`、`github.com/yi-nology/goagent-kernel` | 外部 Coding Harness 执行装配面（kernel `delegate.Executor` 契约）：Adapter 描述命令/协议，Executor 做进程组托管、超时/取消/截断归并与结果三轴校验；started/finished 生命周期回调、执行器/机器身份、可选 Token 用量解析（UsageReporter；不进入 agentloop，ADR-0010）。接入指南与版本兼容矩阵见 `docs/EXTERNAL-HARNESS.md` | README 包表 |
+| `externalharness` | 8 | 1141 | `github.com/oekit/pkg`、`github.com/yi-nology/goagent-kernel` | 外部 Coding Harness 执行装配面（kernel `delegate.Executor` 契约）：Adapter 描述命令/协议，Executor 做进程组托管、超时/取消/截断归并与结果三轴校验；started/finished 生命周期回调、执行器/机器身份、可选 Token 用量解析（UsageReporter；不进入 agentloop，ADR-0010）。接入指南与版本兼容矩阵见 `docs/EXTERNAL-HARNESS.md` | README 包表 |
+| `externalharness/container` | 2 | 176 | `github.com/oagentkit/guardx`、`github.com/oekit/pkg`、`github.com/yi-nology/goagent-kernel` | 外部 Harness 的容器执行后端装配（`Runner` 接口 + `containerbackend.SessionBackend`）：argv 跑进驻留环境，超时/取消/截断仍按进程事实覆盖；镜像/挂载/预算由宿主 Spec 工厂给 | README 包表 |
 | `observe` | 1 | 34 | `github.com/oekit/concurrency`、`github.com/yi-nology/goagent-kernel` | eventbus → 宿主回调（薄转发，不 Interpret 语义） | README 包表 |
 | `pgstore` | 22 | 4412 | `github.com/jackc/pgx/v5`、`github.com/oekit/pkg`、`github.com/yi-nology/goagent-kernel` | PostgreSQL 参考实现：11 面统一门面 + 执行机类型化能力声明/`runner.Select`/`SelectFair` 加权公平 + 任务租约 oracle（配额回收）+ SIGKILL 故障恢复 e2e（自 kernel 迁入） | README 包表 |
 | `pipeline` | 1 | 257 | `github.com/oekit/pkg`、`github.com/yi-nology/goagent-kernel` | 工具注册与副作用施加（幂等键/资源/重试安全性映射） | README 包表 |
@@ -68,6 +69,7 @@ title: 机器事实（包 × 依赖 × 能力）
 | `containerbackend` | ✓ | ✓ |
 | `control` | ✓ | ✓ |
 | `externalharness` | ✓ | ✓ |
+| `externalharness/container` | ✓ | ✓ |
 | `observe` | ✓ | ✓ |
 | `pgstore` | ✓ | ✓ |
 | `pipeline` | ✓ | ✓ |

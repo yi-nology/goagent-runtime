@@ -8,7 +8,6 @@ import (
 	"time"
 
 	"github.com/oekit/pkg/errors"
-	"github.com/oekit/pkg/procx"
 
 	"github.com/yi-nology/goagent-kernel/delegate"
 )
@@ -23,6 +22,7 @@ type Executor struct {
 
 	observer Observer
 	machine  string
+	runner   Runner
 
 	mu      sync.Mutex
 	running map[string]context.CancelFunc
@@ -36,7 +36,7 @@ func New(adapter Adapter, opts ...Option) (*Executor, error) {
 	if adapter == nil {
 		return nil, errors.New("externalharness: Adapter 为 nil（执行器没有可驱动的协议面）")
 	}
-	e := &Executor{adapter: adapter, running: make(map[string]context.CancelFunc)}
+	e := &Executor{adapter: adapter, runner: procxRunner{}, running: make(map[string]context.CancelFunc)}
 	for _, opt := range opts {
 		if opt == nil {
 			continue
@@ -130,28 +130,11 @@ func (e *Executor) Start(
 	e.track(key, cancel)
 	defer e.untrack(key)
 
-	procStarted := time.Now()
-	res, runErr := procx.RunDetailed(runCtx, procx.RunRequest{
-		Argv:      inv.Argv,
-		Dir:       inv.Dir,
-		Env:       inv.Env,
-		Timeout:   inv.Timeout,
-		MaxStdout: inv.MaxStdout,
-	})
-	out := RunOutput{
-		Stdout:          res.Stdout,
-		Stderr:          res.Stderr,
-		ExitCode:        res.ExitCode,
-		TimedOut:        errors.Is(runErr, procx.ErrTimeout),
-		Cancelled:       errors.Is(runErr, procx.ErrCanceled),
-		StdoutTruncated: res.StdoutTruncated,
-		StderrTruncated: res.StderrTruncated,
-		Duration:        time.Since(procStarted),
-	}
+	out, runErr := e.runner.Run(runCtx, inv)
 
 	// 启动/托管失败（既不是退出码，也不是超时/取消）⇒ 产不出回执；
 	// 这是宿主侧的基础设施故障，按 error 上抛，不伪造一个 failed 结果。
-	if runErr != nil && !out.TimedOut && !out.Cancelled && res.ExitCode < 0 {
+	if runErr != nil && !out.TimedOut && !out.Cancelled && out.ExitCode < 0 {
 		return finish(delegate.Receipt{}, delegate.Result{}, errors.Wrap(runErr, "externalharness: 进程启动失败"))
 	}
 	if reporter, ok := e.adapter.(UsageReporter); ok {

@@ -131,7 +131,7 @@ res, err := session.Run(ctx, "帮我查一下 A 仓库存")
 | `observe` | eventbus → 宿主回调（薄转发，不 Interpret 语义） |
 | `trace` | Trace 读模型：Session/Run/{Turn→ToolCall ｜ Step→Attempt} 层级 + 执行体/机器身份 + 产物/审批/交接/成本投影 + 九问 `Answer` 与成本归因（#42/#87） |
 | `containerbackend` | 容器执行后端参考实现（Docker / K8s Job / OpenSandbox）——**宿主抄它，不 import 它** |
-| `externalharness` | 外部 Coding Harness 执行装配面（kernel `delegate.Executor` 契约）：Adapter 描述命令/协议，Executor 做进程组托管、超时/取消/截断归并与结果三轴校验；新增 started/finished 生命周期回调与执行器/机器身份（不进入 agentloop，ADR-0010） |
+| `externalharness` | 外部 Coding Harness 执行装配面（kernel `delegate.Executor` 契约）：Adapter 描述命令/协议，Executor 做进程组托管、超时/取消/截断归并与结果三轴校验；started/finished 生命周期回调、执行器/机器身份、可选 Token 用量解析（UsageReporter；不进入 agentloop，ADR-0010） |
 | `artifactstore` | 产物存储 SPI：契约类型全部复用 kernel `artifact`（不可变引用 / 读前摘要校验 / 陈旧拒收 / 血缘双向查询）；本包只定义「存储必须兑现什么」，不存内容判据、不发布事件 |
 | `artifactstore/localfs` | 本地文件系统参考适配器（临时目录 + 原子改名、ID 按 sha256 分片；ID 本身不进路径）；单机形态，不承诺对象存储语义 |
 | `artifactstore/artifactstoretest` | 产物存储 SPI 的共享契约套件（适配器接入即验收；含并发写与篡改内容负向用例，硬失败不跳过） |

@@ -95,6 +95,10 @@ func TestCodexParseCompleted(t *testing.T) {
 	if !result.UsageReporting {
 		t.Fatal("JSONL 带 usage 时必须标 UsageReporting=true")
 	}
+	u, ok := codex.Usage(Invocation{}, RunOutput{Stdout: stdout})
+	if !ok || u.PromptTokens != 10 || u.CompletionTokens != 5 || u.TotalTokens != 15 {
+		t.Fatalf("Usage 解析不对: %+v ok=%v", u, ok)
+	}
 }
 
 func TestCodexParseFailureEvent(t *testing.T) {

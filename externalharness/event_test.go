@@ -128,3 +128,33 @@ func TestObserverInfraFailure(t *testing.T) {
 		t.Fatalf("基础设施故障收口事件不对: %+v", finish)
 	}
 }
+
+// usageAdapter 给 fakeAdapter 加 UsageReporter。
+type usageAdapter struct{ *fakeAdapter }
+
+func (usageAdapter) Usage(Invocation, RunOutput) (Usage, bool) {
+	return Usage{PromptTokens: 7, CompletionTokens: 3, TotalTokens: 10}, true
+}
+
+func TestObserverUsageReported(t *testing.T) {
+	log := &eventLog{}
+	ex, err := New(
+		usageAdapter{fakeAdapter: &fakeAdapter{scenario: "completed", policy: delegate.ResumeUnsupported, timeout: 10 * time.Second}},
+		WithObserver(log.observe),
+	)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, _, err := ex.Start(context.Background(), ref(), request()); err != nil {
+		t.Fatalf("Start: %v", err)
+	}
+	events := log.snapshot()
+	if len(events) != 2 {
+		t.Fatalf("事件数 = %d，want 2", len(events))
+	}
+	finish := events[1]
+	if !finish.UsageReported || finish.Usage.TotalTokens != 10 ||
+		finish.Usage.PromptTokens != 7 || finish.Usage.CompletionTokens != 3 {
+		t.Fatalf("用量事件不对: %+v", finish)
+	}
+}

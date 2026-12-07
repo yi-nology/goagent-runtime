@@ -388,6 +388,14 @@ func TestFromHarnessEvent(t *testing.T) {
 		out.Status != contract.StatusSucceeded || len(out.Artifacts) != 1 {
 		t.Fatalf("映射字段不对: %+v", out)
 	}
+	// Event 自带 UsageReported 时优先用事件里的数值。
+	withUsage := ev
+	withUsage.Usage = externalharness.Usage{PromptTokens: 4, CompletionTokens: 1, TotalTokens: 5}
+	withUsage.UsageReported = true
+	out = trace.FromHarnessEvent(withUsage, chat.Usage{}, false)
+	if !out.UsageReported || out.Usage.TotalTokens != 5 {
+		t.Fatalf("事件用量未生效: %+v", out)
+	}
 	// 不知道数值 ⇒ unknown（不能因为 UsageReporting=true 就补零）。
 	out = trace.FromHarnessEvent(ev, chat.Usage{}, false)
 	if out.UsageReported {

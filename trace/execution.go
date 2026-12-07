@@ -683,6 +683,14 @@ func payloadStringMap(payload map[string]any, key string) map[string]string {
 // 数）；不知道数值时 usageReported=false，trace 会把它记成
 // UnknownExecutions（不补零）。基础设施故障（ev.Err）按 failed 收口。
 func FromHarnessEvent(ev externalharness.Event, usage chat.Usage, usageReported bool) ExecutionResult {
+	if !usageReported && ev.UsageReported {
+		usage = chat.Usage{
+			PromptTokens:     int(ev.Usage.PromptTokens),
+			CompletionTokens: int(ev.Usage.CompletionTokens),
+			TotalTokens:      int(ev.Usage.TotalTokens),
+		}
+		usageReported = true
+	}
 	status := traceStatus(ev.Result.Lifecycle)
 	errText := ev.Result.Reason
 	if ev.Err != nil {

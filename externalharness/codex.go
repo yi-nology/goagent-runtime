@@ -89,6 +89,27 @@ func NewCodex(opts CodexOptions) (*Codex, error) {
 	return &Codex{CLIAdapter: cli, opts: opts}, nil
 }
 
+// Usage 实现 UsageReporter：从 JSONL 的 usage/token_usage 事件解析 Token 数。
+// 只有费用没有 token 数、或数值全零 ⇒ false（unknown，不补零）。
+func (*Codex) Usage(_ Invocation, out RunOutput) (Usage, bool) {
+	ev := scanCodexEvents(out.Stdout)
+	if !ev.Usage {
+		return Usage{}, false
+	}
+	u := Usage{
+		PromptTokens:     ev.PromptTokens,
+		CompletionTokens: ev.CompletionTokens,
+		TotalTokens:      ev.TotalTokens,
+	}
+	if u.PromptTokens == 0 && u.CompletionTokens == 0 && u.TotalTokens == 0 {
+		return Usage{}, false
+	}
+	if u.TotalTokens == 0 {
+		u.TotalTokens = u.PromptTokens + u.CompletionTokens
+	}
+	return u, true
+}
+
 func normalizeCodexOptions(opts CodexOptions) CodexOptions {
 	if strings.TrimSpace(opts.Binary) == "" {
 		opts.Binary = "codex"

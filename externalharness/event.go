@@ -20,8 +20,8 @@ const (
 //
 // 这是**回调面**，不是第二套状态机：状态/完整性/可知性全部来自
 // delegate.Receipt/Result（kernel 判据）；宿主可把它映射到 eventbus 或
-// Trace 的 `execution_result`（run_id 用 Execution 字符串，usage 数由宿主
-// 另给——delegate.Result 只声明 UsageReporting，不承载 token 数）。
+// Trace 的 `execution_result`（run_id 用 Execution 字符串；Usage 数来自
+// 可选的 UsageReporter，解析不到时 UsageReported=false——不补零）。
 type Event struct {
 	// Type 事件类型。
 	Type EventType
@@ -37,6 +37,9 @@ type Event struct {
 	// Receipt / Result 收口事实（仅 Finished 有值；kernel 类型原样搬运）。
 	Receipt delegate.Receipt
 	Result  delegate.Result
+	// Usage / UsageReported Adapter 解析出的 Token 用量与可知性。
+	Usage         Usage
+	UsageReported bool
 	// StartedAt / EndedAt 执行起止。
 	StartedAt time.Time
 	EndedAt   time.Time

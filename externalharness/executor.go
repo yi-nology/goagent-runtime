@@ -88,6 +88,10 @@ func (e *Executor) Start(
 	}
 
 	started := time.Now()
+	var (
+		runUsage      Usage
+		usageReported bool
+	)
 	e.observe(Event{
 		Type:      EventStarted,
 		Execution: ref.Execution,
@@ -103,17 +107,19 @@ func (e *Executor) Start(
 			session = inv.Session
 		}
 		e.observe(Event{
-			Type:      EventFinished,
-			Execution: ref.Execution,
-			Attempt:   ref.Attempt,
-			Executor:  e.adapter.ID(),
-			Machine:   e.machine,
-			Session:   session,
-			Receipt:   receipt,
-			Result:    result,
-			StartedAt: started,
-			EndedAt:   time.Now(),
-			Err:       runErr,
+			Type:          EventFinished,
+			Execution:     ref.Execution,
+			Attempt:       ref.Attempt,
+			Executor:      e.adapter.ID(),
+			Machine:       e.machine,
+			Session:       session,
+			Receipt:       receipt,
+			Result:        result,
+			StartedAt:     started,
+			EndedAt:       time.Now(),
+			Err:           runErr,
+			Usage:         runUsage,
+			UsageReported: usageReported,
 		})
 		return receipt, result, runErr
 	}
@@ -147,6 +153,9 @@ func (e *Executor) Start(
 	// 这是宿主侧的基础设施故障，按 error 上抛，不伪造一个 failed 结果。
 	if runErr != nil && !out.TimedOut && !out.Cancelled && res.ExitCode < 0 {
 		return finish(delegate.Receipt{}, delegate.Result{}, errors.Wrap(runErr, "externalharness: 进程启动失败"))
+	}
+	if reporter, ok := e.adapter.(UsageReporter); ok {
+		runUsage, usageReported = reporter.Usage(inv, out)
 	}
 	receipt, result, ferr := e.finalize(inv, out)
 	return finish(receipt, result, ferr)

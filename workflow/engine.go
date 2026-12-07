@@ -79,6 +79,10 @@ type Config struct {
 	// 非 nil 时 Rerun 在重开前先按产物摘要判失效（`Stale`），失效节点并入
 	// 重开集；读取/判定失败 fail-closed。nil = 旧行为不变（无产物判据）。
 	Artifacts ArtifactBinder
+	// GateWorkspace 人工闸挂起期间的工作区策略（可选；R-03 联调）。
+	//
+	// 挂起快照提交后调 Suspend，决策落地前调 Reattach；nil = 旧行为不变。
+	GateWorkspace GateWorkspace
 	// Executor 执行体身份（可选；宿主词形）。非空时注进所有 workflow_*
 	// 事件载荷的 executor 键（Trace「谁执行的」锚点）。
 	Executor string
@@ -668,6 +672,11 @@ func (e *Engine) Resume(ctx context.Context, runID, token string, approved bool,
 	if st.pendingNode == "" {
 		return nil, errors.Wrap(ErrNotAwaiting, "快照标记等待决策但没有挂起节点（数据不一致）", "run_id", runID)
 	}
+	if e.cfg.GateWorkspace != nil {
+		if err := e.cfg.GateWorkspace.Reattach(ctx, runID, st.pendingNode); err != nil {
+			return nil, errors.Wrap(err, "人工闸工作区重建失败（决策未落，可重试）", "run_id", runID)
+		}
+	}
 	if st.pendingTarget != "" {
 		return e.resumeSub(ctx, st, approved, decision)
 	}
@@ -712,6 +721,11 @@ func (e *Engine) ReturnTo(ctx context.Context, runID, token, targetNode string, 
 	}
 	if st.pendingNode == "" {
 		return nil, errors.Wrap(ErrNotAwaiting, "快照标记等待决策但没有挂起节点（数据不一致）", "run_id", runID)
+	}
+	if e.cfg.GateWorkspace != nil {
+		if err := e.cfg.GateWorkspace.Reattach(ctx, runID, st.pendingNode); err != nil {
+			return nil, errors.Wrap(err, "人工闸工作区重建失败（决策未落，可重试）", "run_id", runID)
+		}
 	}
 	n, ok := e.graph.Node(st.pendingNode)
 	if !ok {

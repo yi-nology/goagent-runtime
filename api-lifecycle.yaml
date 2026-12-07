@@ -70,6 +70,10 @@ packages:
     level: Experimental
     since: v0.9.0
     reason: 教学样例（内嵌形态）——随入口形态演进，不承诺稳定
+  - pkg: examples/external-harness
+    level: Experimental
+    since: v0.13.0
+    reason: 教学样例（外部 Harness 多引擎委派最小可跑示例，externalharness 契约的真实消费方）——PR #112 加入，随入口/契约形态演进，不承诺稳定
   - pkg: examples/longrunning
     level: Experimental
     since: v0.10.0

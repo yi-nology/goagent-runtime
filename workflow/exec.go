@@ -295,6 +295,11 @@ func (e *Engine) suspendGate(ctx context.Context, st *runState, n Node, in Input
 	if err := e.commit(ctx, st, contract.StatusWaitingApproval); err != nil {
 		return errors.Append(errSuspensionFailed, err)
 	}
+	if e.cfg.GateWorkspace != nil {
+		if err := e.cfg.GateWorkspace.Suspend(ctx, st.runID, n.ID); err != nil {
+			return errors.Append(errSuspensionFailed, err)
+		}
+	}
 	return errGateSuspended
 }
 

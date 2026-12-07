@@ -20,6 +20,10 @@
 //     级联失效——上游产物被覆盖则下游重跑、未受影响的并行分支保留；无记录
 //     时 fail-closed（无法判定就重跑，不静默放行）；
 //
+//   - 人工闸工作区策略（可选 GateWorkspace）：挂起快照提交后 Suspend、
+//     决策落地前 Reattach——宿主按 R-03 的 workspace 作用域/代次决定
+//     挂起期释放还是保留、恢复时重建还是拿回；失败 fail-closed 且可重试；
+//
 //   - 快照存储与跨进程单调：checkpoint.StoreCAS（Committer 管「抢序号 →
 //     落库 → 失败回滚」的顺序）；
 //

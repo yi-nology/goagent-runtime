@@ -55,6 +55,9 @@ type Invocation struct {
 	MaxStdout int
 	// Session 外部会话标识（首次为空；续跑由宿主带入）。
 	Session delegate.ExternalSessionID
+	// ExecutionID 本次委派身份（Executor 从 delegate.ExecutionRef 填入；容器
+	// Runner 可据此派生稳定资源名/幂等键）。
+	ExecutionID string
 }
 
 // RunOutput 一次进程执行的结构化事实。

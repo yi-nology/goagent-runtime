@@ -109,7 +109,11 @@ packages:
   - pkg: externalharness
     level: Experimental
     since: v0.11.0
-    reason: 外部 Coding Harness 执行装配面（ADR-0012 / kernel#575）：Adapter 协议面 + 本地进程托管 + 结果三轴归并 + started/finished 生命周期回调/执行器机器身份 + 可选 Token 用量解析（UsageReporter）；容器隔离、会话续跑随 runtime#79 补齐。
+    reason: 外部 Coding Harness 执行装配面（ADR-0012 / kernel#575）：Adapter 协议面 + 本地进程托管 + 结果三轴归并 + started/finished 生命周期回调/执行器机器身份 + 可选 Token 用量解析（UsageReporter）+ Runner 执行后端接缝；会话续跑随 runtime#79 补齐。
+  - pkg: externalharness/container
+    level: Experimental
+    since: v0.14.0
+    reason: 外部 Harness 的容器执行后端装配（Runner + containerbackend.SessionBackend）：驻留环境跑 argv，镜像/挂载/预算由宿主注入；参考实现面，不升 Stable。
   - pkg: workflow
     level: Experimental
     since: v0.14.0

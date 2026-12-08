@@ -1,4 +1,4 @@
-.PHONY: check test vet build demo deps race artifact-s3-e2e integration
+.PHONY: check test vet build demo deps race artifact-s3-e2e integration k8s-e2e osb-e2e
 
 check: vet test deps
 

@@ -34,8 +34,14 @@ type executor struct {
 // （RemoteExecutor）跑**同一段**执行纪律——认领判据、租约会话、收场同事务。
 // 纪律只写一份：第二份必然漂移（与 kernel 判据单点的理由同源）。
 type execEnv struct {
-	store        *pgstore.Store
-	board        *pgstore.BoardStore
+	store *pgstore.Store
+	// board 任务板（接口面 = kernel taskboard.RenewingBoard）。
+	//
+	// 为什么接口化：认领面是 worker 最容易「静默失败」的地方（issue #127），
+	// 具体类型没法在仓内注入 fake 证明观测出口真的被调。
+	board taskboard.RenewingBoard
+	// finisher 结果收场面（写结果事件 + 完成任务，同一事务）。
+	finisher     resultFinisher
 	leaseTTL     time.Duration
 	gateIdentity func(ctx context.Context, t taskboard.Task) context.Context
 	// control 会话控制面（可选；nil = 不接控制面，暂停/取消不可用）。
@@ -52,6 +58,12 @@ type execEnv struct {
 	quotaAmount   int64
 	quotaTTL      time.Duration
 	quotaOwner    string
+	// workerErrors 失败观测出口 + 节流器（可选；nil = 不观测）。
+	//
+	// 口径：worker 路径上被吞掉的失败（任务板 List 失败、结果收场 Finish
+	// 失败）在此上报——它们不产生事件，而 Observer 只看事件面 ⇒ 集群集体
+	// 空转 / 某任务跨副本无限重试时从外部不可诊断（issue #127）。
+	workerErrors *workerErrorSink
 }
 
 // loopSpec 回合循环的装配载荷（宿主注入面；Cluster.Config 与 RemoteConfig
@@ -238,8 +250,15 @@ func (c *Cluster) claimNext(ctx context.Context, w *executor) (taskboard.Task, b
 func claimReadyTask(ctx context.Context, env *execEnv, agent taskboard.AgentID, leaseTTL time.Duration) (taskboard.Task, bool) {
 	tasks, err := env.board.List(ctx)
 	if err != nil {
+		// 读不到任务板 ⇒ 本拍无活可干（继续睡，下拍再来）。但这是**失败**
+		// 不是「没任务」：PG 抖动时整个集群会集体空转，而这类失败不产生事件
+		// ⇒ 只看事件面的 Observer 判不出「集群卡死」。按节流口径上报
+		//（issue #127）；重试/接管判据不动（仍按原纪律下拍再来）。
+		env.reportWorkerError(err, phaseWorkerList, "")
 		return taskboard.Task{}, false
 	}
+	// 读到任务板 = 上一轮的读面失败已恢复 ⇒ 清零计数（下次失败立刻上报）。
+	env.resetWorkerError(phaseWorkerList, "")
 	now := time.Now()
 	for _, t := range tasks {
 		// 可认领判据用 kernel 的单点函数（taskboard.LeaseHeld）：
@@ -471,7 +490,7 @@ func runClaimedTask(ctx context.Context, env *execEnv, loop *agentloop.Loop, tas
 		_ = env.board.Release(ctx, task.ID, lease.Token())
 		return
 	}
-	if err := env.store.Finish(ctx, pgstore.FinishRequest{
+	if err := finishResult(ctx, env, pgstore.FinishRequest{
 		TaskID: task.ID,
 		Token:  lease.Token(),
 		Event: eventbus.Event{
@@ -481,10 +500,30 @@ func runClaimedTask(ctx context.Context, env *execEnv, loop *agentloop.Loop, tas
 			Payload:    payload,
 			OccurredAt: time.Now(),
 		},
-	}); err != nil {
-		// 收尾失败（整批已回滚）：任务保持可恢复状态，等接管重跑。
+	}, string(task.ID)); err != nil {
+		// 收尾失败（整批已回滚）：任务保持可恢复状态，等接管重跑——判据本身
+		// 对（幂等闸兜重复施加），但**没有任何观测面**能看到它持续失败
+		//（不产生事件）⇒ 同一任务跨副本无限重试时从外部不可诊断。按节流口径
+		// 上报（issue #127）；任务状态与重试纪律不动。
 		return
 	}
+}
+
+// finishResult 结果收场（写结果事件 + 完成任务，同一事务）。
+//
+// 为什么单独成函数：收场失败是 worker 路径最需要观测的失败（issue #127），
+// 单独成函数才能在仓内用 fake 注入「持续失败」，证明回调被调、错误不被吞。
+//
+// 失败口径：上抛（调用方据此保持任务可恢复、等接管重跑）+ 按节流口径上报。
+func finishResult(ctx context.Context, env *execEnv, req pgstore.FinishRequest, sessionID string) error {
+	err := env.finisher.Finish(ctx, req)
+	if err != nil {
+		env.reportWorkerError(err, phaseWorkerFinish, sessionID)
+		return err
+	}
+	// 收场成功 = 这一会话的连续失败已恢复 ⇒ 清零计数。
+	env.resetWorkerError(phaseWorkerFinish, sessionID)
+	return nil
 }
 
 // forwardEvents 把 PG 事件面的新事件搬到本地 bus（全集群事件单点入本地）。

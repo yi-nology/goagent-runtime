@@ -156,6 +156,8 @@ type RemoteConfig struct {
 	QuotaSweepInterval time.Duration
 	// OnQuotaError 配额回收扫描失败回调（可选）。
 	OnQuotaError func(error)
+	// OnWorkerError worker 路径失败观测回调（可选；与 Cluster.Config 同名同义）。
+	OnWorkerError func(err error, phase string)
 	// Schema PG schema 名；零值 = DefaultSchema。
 	Schema string
 }
@@ -296,6 +298,8 @@ func NewRemoteExecutor(ctx context.Context, cfg RemoteConfig, dsn string) (*Remo
 			quotaAmount:   cfg.QuotaAmount,
 			quotaTTL:      cfg.QuotaTTL,
 			quotaOwner:    cfg.ID,
+			finisher:      store,
+			workerErrors:  newWorkerErrorSink(cfg.OnWorkerError, workerErrorBackoff),
 		},
 		agent:   taskboard.AgentID(cfg.ID),
 		drainCh: make(chan struct{}),

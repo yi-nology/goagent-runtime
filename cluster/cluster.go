@@ -253,6 +253,21 @@ type Config struct {
 	QuotaSweepInterval time.Duration
 	// OnQuotaError 配额回收扫描失败回调（可选；nil = 只跳过本拍）。
 	OnQuotaError func(error)
+	// OnWorkerError worker 路径失败观测回调（可选；nil = 不回调）。
+	//
+	// 口径：worker 路径上**被吞掉**的失败在此上报——任务板 List 失败
+	//（认领面读不到任务 ⇒ 本拍无活可干）、结果收场 Finish 失败（写事件 +
+	// 完成任务整批回滚）。这两类失败**不产生事件**，而 Observer 只看事件面
+	// ⇒ PG 抖动时集群集体空转、或某任务跨副本无限重试，从外部完全不可诊断
+	//（issue #127）。
+	//
+	// 形态与 agentloop.Config.OnEmitError 同款（宿主自己落日志/打点，本包
+	// 不替宿主决定观测形态）。phase 是稳定词表："list"（任务板读面）/
+	// "finish"（结果收场）。
+	//
+	// 失败会被节流：同一会话同一阶段的连续失败只在首次与退避到期（30s）时
+	// 回调，累计次数进错误文本——不刷屏，但「在持续失败」看得见。
+	OnWorkerError func(err error, phase string)
 }
 
 // Cluster 多副本集群运行时。
@@ -364,6 +379,8 @@ func New(ctx context.Context, cfg Config, dsn string) (*Cluster, error) {
 			quotaAmount:   cfg.QuotaAmount,
 			quotaTTL:      cfg.QuotaTTL,
 			quotaOwner:    string(agentID),
+			finisher:      store,
+			workerErrors:  newWorkerErrorSink(cfg.OnWorkerError, workerErrorBackoff),
 		},
 		baselines: map[string][]uint64{},
 		drainCh:   make(chan struct{}),

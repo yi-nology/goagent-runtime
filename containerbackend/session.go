@@ -30,6 +30,18 @@
 // docs/api-compat.md 的分级语义；包级定级基线见 api-lifecycle.yaml 的
 // containerbackend 条目）。
 //
+// # 输出无上限（会话面的边界声明）
+//
+// 会话面的输出**没有上限**：一步式有 Capable() 如实自报「兜不住输出截断」
+// （要求 MaxBytes 时返回 false，不占便宜），会话面**没有等价字段**
+// ——SessionCall 无 MaxBytes，三份实现都把输出原样累积、原样带回。
+//
+// ⇒ 宿主须自行约束：不要在会话里跑无界输出的命令（cat 大文件、无界日志
+// 转储、无限打印），否则一条命令就能把宿主进程内存打爆。
+//
+// 要不要给 SessionCall 加 MaxBytes 字段属**另行裁定**（加了就涉及三后端
+// 兑现，不是本仓单方面能定的），本单只把边界写明（issue #131）。
+//
 // # 三条语义纪律（判据面，三份实现按此对齐）
 //
 //  1. **两层失败判据与一步式逐字同源**：Exec 返回 error = 后端基础设施故障
@@ -149,6 +161,9 @@ type SessionSpec struct {
 // 与 backend.Job 的差异：没有 Image / Mounts（驻留环境创建期已定，调用级
 // 换镜像换挂载是「另一个会话」的语义）；Args 必填（保活入口不解释调用，
 // 空 argv 无从执行——与一步式 OpenSandbox 的响亮拒绝同一判据）。
+//
+// 输出无上限（包注释「输出无上限」一节）：本面没有 MaxBytes 字段，一次调用的
+// 输出多少都收——宿主须自行约束命令的输出量。
 type SessionCall struct {
 	// CallID 调用标识：骑进 Result.Detail["call_id"]（宿主台账/日志的
 	// 对账锚）。可选；本面不拿它做执行级幂等（边界见 Session.Exec 注释）。

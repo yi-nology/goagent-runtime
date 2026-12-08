@@ -236,11 +236,28 @@ func (d *Docker) Exec(ctx context.Context, j backend.Job) (backend.Result, error
 		// 墙钟到点 ⇒ 预算被强制兑现（作业没跑完是作业的失败）；
 		// 其余等待错误才是引擎侧故障。
 		if errors.Is(context.Cause(ctx), errWallClock) {
-			return backend.Result{
+			// 超时前容器已产出的输出**要带回来**：容器已被 SIGKILL，但还在
+			//（本函数返回才 remove）⇒ 日志读得到。丢了它，超时现场直接没了
+			// ——会话面（dockersession）早就按「已收到的输出原样带回」兑现，
+			// 同一判据不能两种兑现面（issue #131）。
+			res := backend.Result{
 				OK:     false,
 				Stderr: errWallClock.Error(),
 				Detail: map[string]any{"budget_exceeded": "wall_clock"},
-			}, nil
+			}
+			// 读日志用脱离取消的 ctx：此刻 ctx 已被墙钟取消（不脱离 ⇒ 请求
+			// 立刻失败，一行输出都拿不回来）。
+			out, errOut, lerr := d.logs(context.WithoutCancel(ctx), id)
+			if lerr != nil {
+				// 回收失败不静默：写进 stderr——宿主要看得见「输出没拿回来」。
+				res.Stderr = "containerbackend: 超时后回收容器输出失败: " + lerr.Error() + "\n" + res.Stderr
+			} else {
+				res.Stdout = out
+				if errOut != "" {
+					res.Stderr = errOut + "\n" + res.Stderr
+				}
+			}
+			return res, nil
 		}
 		return backend.Result{}, err
 	}

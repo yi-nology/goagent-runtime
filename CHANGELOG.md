@@ -2,6 +2,42 @@
 
 > 本文件由 `matrix-tools/scripts/gen_changelogs.py` 从 git 历史生成，按 tag 切段、取每段内的 conventional commit 渲染。
 
+## [v0.15.0] — 2026-12-09
+
+### 新增(runtime)：升级 oekit/oagentkit/kernel v0.89.0 并深度演进结构与红利收编
+
+* fix(runtime): 升级 oekit/oagentkit/kernel 至最新并对齐租约/契约/产物失效逻辑
+1. 依赖升级（主模块 + bridge + artifactstore/s3）：
+   - github.com/oekit/pkg -> v0.74.1，concurrency -> v0.44.1，logx -> v0.15.0
+   - github.com/oagentkit/llm -> v0.27.1，textx -> v0.14.1
+   - github.com/yi-nology/goagent-kernel -> v0.88.0
+2. 升级对应的逻辑修复与契约对齐：
+   - cluster：Config/RemoteConfig 新增 LeaseRenewTimeout（装配期拒负，透传
+     kernel worker.LeaseSessionConfig.RenewTimeout）；lease.Close 与任务
+     Release 改用脱离父 ctx 取消且带明确上界的收场上下文（对齐 kernel v0.87.0 #614）
+   - pgstore：MachineStore 接入 kernel v0.86.0 runner/runnertest 共享契约套件，
+     并在 AGENTS.md 与 ADR-0020 判据套件面同步登记 runner/runnertest
+   - workflow：补充 kernel v0.87.0 sop.Invalidate 部分记录漏记前驱 fail-closed 用例
+3. 同步 site/data/pitfalls.json（kernelFloor -> v0.88.0）并重生成站点产物。
+* feat(runtime): 升级 kernel v0.89.0 并深度采用 oekit/oagentkit 红利与结构治理
+1. 依赖升级（主模块 + bridge + artifactstore/s3）：
+   - github.com/yi-nology/goagent-kernel v0.88.0 -> v0.89.0（pitfalls.json kernelFloor 同步）
+2. 吃进 oekit / oagentkit / kernel v0.89.0 红利（零新增外部模块边）：
+   - oekit/concurrency/loop：cluster/quota.go RunQuotaSweeper（IntervalAfterCompletion + 单轮 panic 存活）与 cluster/machine.go heartbeatLoop 接入 loop.Run
+   - oekit/concurrency/retry：cluster WaitSince -> retry.Poll、sleepCtx -> retry.Wait、localfs resolveExistingWrite -> retry.DoValue、control/workspace 8 处 CAS 重试 -> retry.Do/DoValue
+   - oekit/concurrency/async：全仓生产后台协程升级为 async.GoSafeLabeled（17 处），收场脱钩统一为 async.DetachedContext
+   - oekit/pkg/stringx：5 处手写 crypto/rand->hex 收编 RandomToken/OrFallback，删手写 itoa；externalharness TruncateHead 委托 stringx.TruncBytes
+   - oekit/pkg/encoding & errors：5 处非流式 sha256+hex 收编 encoding.Sha256Hex；pgstore/sqliteadapter appendControlAudit 升级 errors.Recovered + errors.Append；adjudicate 改用 errors.Append 全量聚合失败
+   - oagentkit/guardx/logredact：新增 observe.RedactSink 观测面凭据脱敏包装器（深拷贝 Payload，不改写原事件）
+3. 仓内结构治理与去重（零导出 API 破坏）：
+   - agentloop/loop.go（1161 -> 710 行）拆出 control_loop.go / history.go / events.go，三处工具施加段收编为单源 executeCall + recordToolOutcome，删死代码 unansweredCalls
+   - workflow/engine.go（1007 -> 590 行）拆出 gate.go，Resume/ReturnTo 前置校验收编为单源 loadAwaitingDecision
+   - 新增内部单源包 internal/eventutil（BusEmitter）与 internal/ident（CheckName/FirstNonEmpty/CheckKVEntry），已登记 api-lifecycle.yaml（since v0.15.0）
+   - trace：三份重复数值提取器收编为 anyToInt64 单源；新增 Collector.Reset(sessionID) 内存治理读面
+   - containerbackend：合并单源 stableResourceName 与 pollSleep（消除循环内 time.After 泄漏），清理 4 处过时 make architecture-check 注释漂移
+
+- 文档(changelog)：预写 v0.15.0 待发版段（依赖升至最新 + oekit/oagentkit 红利收编 + 结构治理）
+
 ## [v0.14.4] — 2026-12-08
 
 ### 修复(agents)：kernel 契约面清单随包面扩张修订 + 双向对账门禁（#137）

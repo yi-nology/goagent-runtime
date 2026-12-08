@@ -570,6 +570,12 @@ func (l *Loop) drive(ctx context.Context, st *runState) (*Result, error) {
 			// 要可回答）：发 session_status{failed, error} 并落终态快照——
 			// Joint 形态下状态事件随快照单事务落库。ctx 已取消时不提交：
 			// 取消是「留待恢复」不是终态（提交也必然失败，省一次无谓写）。
+			//
+			// Result 自述口径与事件/快照对齐（issue #130）：事件说 failed、
+			// 快照说 failed，Result 不得还自述 running——三处口径必须一张皮，
+			// 否则以 res.Status 为准的调用方（事件监听侧、Result 聚合侧、
+			// 测试断言侧）拿到的是一份「自述 running」的失败结果。
+			st.res.Status = contract.StatusFailed
 			l.emit(ctx, st, EventSessionState, map[string]any{
 				"status": contract.StatusFailed, "error": err.Error(),
 			})
@@ -690,6 +696,11 @@ func (l *Loop) drive(ctx context.Context, st *runState) (*Result, error) {
 					// 一份会被 verifyHistory 判篡改的历史（会话被写死）。
 					// Joint 形态下该事件随本次返回不落库（与其它中途失败同
 					// 口径）；宿主拿得到的是返回的错误本身。
+					//
+					// Result 自述口径与事件对齐（issue #130）：事件说 failed，
+					// Result 就得说 failed（与模型失败路径、输出契约失败
+					// 路径同口径——三处一张皮，不留「自述 running」的缝）。
+					st.res.Status = contract.StatusFailed
 					l.emit(ctx, st, EventSessionState, map[string]any{
 						"status": contract.StatusFailed,
 						"error":  "审批闸失败: " + err.Error(),

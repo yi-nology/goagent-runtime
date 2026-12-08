@@ -2,6 +2,135 @@
 
 > 本文件由 `matrix-tools/scripts/gen_changelogs.py` 从 git 历史生成，按 tag 切段、取每段内的 conventional commit 渲染。
 
+## [v0.14.1] — 2026-12-08
+
+### 修复(agentloop)：恢复路径接上预算闸——被额度拒绝的调用不得在恢复时施加（#119）
+
+挂 Journal 时，**恢复路径整条链没有预算检查**：上一轮被预算明确拒绝的工具调用，在下一次 Run 里被照常施加。issue #119。
+现状：
+- agentloop/loop.go journalPlan 在 forced 判定之前执行 ⇒ 预算即将拒绝的调用已落账 planned；
+- agentloop/journal.go resumePending → resumeOne → executeCall：整条恢复链无任何 roundguard.CheckRounds/CheckToolCalls/CheckTool，直接 Tools.Execute。
+⇒ 预算/额度这道「安全与成本闸」在「崩溃/超时恢复」路径上静默失效：策略明确拒绝的副作用照常发生（宿主拿 MaxToolCalls 做高危工具限额时是护栏失效；只做成本控制时是静默超支）。与 #61（幂等键漂移）同类的「形态切换悄悄降级安全语义」病灶。
+改动：
+- agentloop/journal.go resumeOne 的 ActionExecute 分支：执行前补内核额度判据 roundguard.CheckToolCalls / CheckTool（判据归 kernel roundguard，本仓只把判据接上，不另写额度逻辑）；
+- 不允许 ⇒ 新增 closeBudgetRefused：把「预算已拒绝、确定未施加」如实回喂给模型（与 none 分支同款思路）+ 账目收口成终态（rejected = 确定未施加 ⇒ 恢复路径不得再施加它）；
+- record / reconcile 分支（回填 / 对账，不施加新副作用）不受影响，无需检查。
+与 #118 的关系：#118 的收口改动已经让「上一轮被额度拒绝 ⇒ 恢复时照常施加」这条最直接的形态不再成立；本 PR 补的是恢复路径自身的闸——崩在「落账之后、额度判定之前」的调用（planned），恢复时必须重新过闸。
+验证：
+- 新增两条回归用例（agentloop/loop_journal_test.go）：TestJournalResumeRespectsBudgetToolCalls（总额度只够一次 ⇒ 恢复时第二条不施加、账目收口成 rejected、模型看到「未施加」回填）、TestJournalResumeRespectsBudgetPerTool（单工具额度在恢复路径上同样生效）；
+- 反向验证：把闸门短路 ⇒ 两条全红（恢复不得施加额度拒绝的调用（施加次数=2 want=1）＝ issue 描述的「照常施加」）；
+- GOWORK=off go build ./... / go vet ./... / go test -race ./... -count=1 全绿（含真 PG 容器）；站点生成页按仓内流程重新生成。
+未做：
+- 未改额度判据本身（归 kernel roundguard，本仓不发明第二套）；
+- 未给恢复路径补 CheckRounds（回合数额度）：本单只接工具额度闸（issue 建议切片 1 的口径），回合数额度在恢复面上的口径需另裁定，未自行扩大范围；
+- 未做真机/真凭据实测：判据面是「内存存储 + 内存账本」的仓内用例；PG 形态由 CI 的 integration 作业覆盖（本 PR 不改 PG 面）；
+- 未改 reconcile 分支（executing/uncertain）：那条路径问的是「远端做没做」，不是「额度够不够」，不在本单范围。
+Refs #119
+
+### 修复(agentloop)：预算收场必须留下可恢复的历史——未答复调用补合成回填（#118）
+
+预算用尽的两条收场路径（forced 收尾轮 / MaxToolCalls 中段截停）带着**未答复**的工具调用 break，把含未答复调用的历史整体落库 ⇒ 下一次同 sessionID 再 Run 时 verifyHistory fail-closed 拒绝 ⇒ 会话永久无法续跑。issue #118。
+违反的契约：本包的核心契约是「助手回合与工具结果**一起提交**」——ADR-0004 说得更硬：历史要么完整要么没有这一段，中间态 fail-closed 报错不猜。收场路径没兑现这条不变量（同一判据在审批闸失败路径上早已对齐：那里明确「不提交」，留最后干净快照为恢复点）。
+复现原文（修复前）：会话快照历史不完整: assistant 的工具调用缺少结果回填: call_id=call-2 tool=calc session=sess-1
+改动：
+- agentloop/loop.go 新增 closeBudgetDenied：收场时把本轮未答复的调用补成「已回填」——追加一条「额度闸拒绝、副作用未施加」的工具结果（模型下轮看到真相：这次没做；协议上 tool_call 也必须有配对的 tool_result），并记进 done；
+- agentloop/loop.go 两条收场路径接入该收口：forced 收尾轮、stopped 中段截停；
+- agentloop/journal.go 新增 journalReject：账本模式下把同一条调用收口成终态（rejected = 确定未施加）——否则它停在 planned，恢复时会被当成「还没执行」而照常施加（issue #119 的形态）。内核转移表里 planned/approved 的唯一终态出口就是 rejected，决策来源写在 Reason 里；
+- fail-closed 本身不动：外部篡改仍然是外部篡改，仍判红。
+验证：
+- 新增三条回归用例（issue 明确说现有测试只测首轮 timed_out，恢复面零覆盖）：TestBudgetForceFinalStillToolingRecoverable（forced 收尾轮）、TestBudgetToolCallsStopRecoverable（MaxToolCalls 中段截停）、TestJournalBudgetDeniedCallClosedAndNotApplied（账本模式：账目收口成 rejected + 恢复时不施加）；
+- 反向验证：还原生产代码 ⇒ 三条全红，报错与 issue 复现原文逐字一致；
+- GOWORK=off go build ./... / go vet ./... / go test -race ./agentloop/ -count=1 全绿；站点生成页按仓内流程重新生成。
+未做：
+- 未改 verifyHistory 的放行面（issue 边界：fail-closed 本身不动）——判据没有弱化；
+- 未做「未答复调用是否该让模型重试」的产品裁定：本次只把「没执行」如实回喂（issue 建议切片 2），模型如何改道由宿主与模型决定；
+- 未做真机/真凭据实测：判据面是「内存存储 + 内存账本」的仓内用例；PG 形态由 CI 的 integration 作业覆盖（本 PR 不改 PG 面）；
+- 账本状态名沿用内核词表 rejected（未新增状态、未改内核契约）——决策来源写在 Reason 里，不靠状态名区分。
+Refs #118
+
+### 修复(cluster/machine)：在途计数增减对称——一次 panic 不再让执行机永久假满载（#124）
+
+在途计数（inflight）的增减不对称，导致一次 panic 就能让执行机永久假满载。issue #124。
+- cluster/machine.go RemoteExecutor.pullLoop：把 e.inflight.Add(-1) 从「runClaimedTask 返回后」挪进闭包的 defer——「-1」与「+1」同生共死，panic 也要还账。
+- 语义变更：无。panic 传播口径不改（仍由外层 async.GoSafe 收敛），本单只修计数对称性。
+影响链（同一个根因）：心跳负载自报虚报；matchTask 槽位判零 ⇒ 该执行机接不到「要槽位」的任务 ⇒ 一次 panic = 永久假满载；反复触发可把执行机彻底哑掉，且外部无任何信号。
+验证：
+- 新增 cluster/pg_machine_test.go 的 TestRemoteExecutorInflightSymmetryAfterPanic（真 PostgreSQL）：宿主工具执行体 panic ⇒ 断言 inflight 回到 0 + 执行机仍能接下一单；
+- 本机一次性 PG 容器跑 go test -race ./cluster/ -count=1 全绿；全仓 go test -race ./... 全绿；
+- 反向验证：把 Add(-1) 改回裸调用 ⇒ 用例转红（一次 panic 后在途计数永久虚高：got=1 want=0），改回 defer 形态 ⇒ 转绿；
+- panic 传播路径实证（测试日志里的栈）：handler panic → pipeline.Execute → agentloop.drive → cluster.runClaimedTask（worker.go:441）→ pullLoop（machine.go:474）→ async.guarded 收编——与 issue 描述的传播链逐段对上。
+未做：
+- 未改 panic 传播口径（执行槽退场后的接管语义不在本单范围，issue 边界已声明）；
+- 未做真机/跨副本环境实测：判据面是「真 PostgreSQL + 本机执行机」；跨机器网络分区下的接管语义需真机环境，本单未覆盖；
+- 本地 PG 用一次性容器（127.0.0.1:15433），未改动工作区其它项目在用的数据库；CI 的 integration 作业用真 PG service 复跑同一批用例。
+Refs #124
+
+### 修复(cluster)：3 处裸 goroutine 改走 async.GoSafe（#123）
+
+裸 goroutine 违反本仓门禁（AGENTS.md：goroutine 走 oekit/concurrency/async.GoSafe，不裸 go func）。issue #123 审计出 3 处漏网。
+- cluster/machine.go RemoteExecutor.Start 心跳循环：裸 go func → async.GoSafe。
+  心跳里有真实 DB 调用（租约续期 + 负载自报），裸 goroutine 下一次 panic
+  直接杀进程，与心跳的设计语义「心跳失败不中断执行，TTL 到点判离线」直接
+  矛盾。GoSafe 把 panic 收编上报（观测面留痕），心跳随之退出 ⇒ 不再续期 ⇒
+  TTL 到点判离线：仍是「身份事实回归 DB 时钟裁决」，不伪造在线。
+- cluster/machine.go RemoteExecutor.CloseGraceful 排空等待：同上（只做
+  wg.Wait+close，包裹零成本）。
+- cluster/cluster.go Cluster.CloseGraceful 排空等待：同上。
+- 新增 cluster/goroutine_gate_test.go：仓级门禁自证（go/ast 判据，扫整仓
+  生产代码，任何 go 语句即红；测试代码不判）。
+验证：
+- GOWORK=off go build ./... 绿；GOWORK=off go vet ./cluster/ 绿；
+- GOWORK=off go test -race ./cluster/ -run TestNoBareGoroutine → PASS；
+- 反向验证：把心跳改回裸 go func ⇒ 门禁用例转红（machine.go:371 生产代码
+  出现裸 goroutine），改回 async.GoSafe ⇒ 转绿；
+- 穷举复核：改完后整仓生产代码（主模块 + 嵌套模块 bridge/、artifactstore/s3/）
+  零裸 goroutine。
+未做：
+- 真 PG 集成面（cluster 的 PG 用例需 GAK_PGREF_DSN）本地以一次性 PG 容器
+  跑过既有 cluster 用例，但本次改动不涉及其行为；真 PG 的 integration 作业
+  由 CI 跑（本次 PR 的 integration 作业全绿）。
+- 语义变更：无（纪律对齐切片）。panic 传播口径未改，仍由 async.GoSafe 收编
+  上报；心跳若因此退出，走既有 TTL 判离线路径，不新增任何伪造状态。
+Refs #123
+
+- 杂务(deps)：依赖地板追到最新——github.com/oekit/pkg v0.73.0
+
+| 依赖 | 现地板 | 抬到 |
+|---|---|---|
+| `github.com/oekit/concurrency` | `v0.43.2` | `v0.44.0` |
+| `github.com/oekit/pkg` | `v0.71.0` | `v0.73.0` |
+| `github.com/yi-nology/goagent-kernel` | `v0.85.0` | `v0.86.0` |
+## 为什么
+矩阵的**发版时刻地板时效**门禁（`verify_tag_floor --ref HEAD`）要求：各仓 HEAD
+（= 下次发版会发出去的内容）的依赖地板，相对那一刻的依赖最新版本，不能已落后。
+oekit 基座与矩阵模块都在高频发版 ⇒ 地板是**跑步机**，落后一格就会判红。
+## 站点生成物同步
+地板一抬 ⇒ 站点页里的依赖版本立刻过期 ⇒ 本仓 CI 的「站点构建」job 必红。
+⇒ 本 PR 把生成物与 go.mod **同一次提交**：
+- `site/data/pitfalls.json` 的 `kernelFloor`：`v0.85.0` → `v0.86.0`
+  （该字段与 go.mod 的 kernel 依赖版本对账，对不上即判红——生成器硬门禁）；
+- 重跑 `site/scripts/gen_reference_pages.mjs` 重生成 `site/src/reference/{packages,pitfalls}.md`
+  与 `site/src/.vuepress/public/llms.txt`。
+## 兼容性实测
+提交前跑完 `go build` / `go vet` / `go test -race -count=1 ./...`（全绿）与
+`go mod tidy -diff`（无漂移）⇒ 改动**只影响依赖版本**，零行为差异。
+只改 `go.mod` / `go.sum` / 站点生成物 ⇒ 不需要 CHANGELOG 条目。
+关联问题单：oagentkit/matrix-tools#315。
+
+
+- 文档(changelog)：预写 v0.14.1 待发版段（预算收场/恢复闸/goroutine 门禁/在途计数）
+
+v0.14.0 之后的 4 个修复提交，按家族工具 gen_changelogs.py 生成 v0.14.1 段：
+- #123 cluster: 3 处裸 goroutine 改走 async.GoSafe（心跳 panic 不再杀进程）；
+- #124 cluster/machine: 在途计数增减对称（一次 panic 不再让执行机永久假满载）；
+- #118 agentloop: 预算收场必须留下可恢复的历史（未答复调用补合成回填）；
+- #119 agentloop: 恢复路径接上预算闸（被额度拒绝的调用不得在恢复时施加）。
+CHANGELOG.md 按仓内既有做法只做**插入**（生成器产出的新段落在最前，既有
+段落与手写补充一字未动）；site 的 releases 页与 llms.txt 按生成器同步。
+CHANGELOG 覆盖检查（gen_changelogs.py --check）与 site 生成页检查、链接
+门禁、站点构建均本地跑通。
+
+
 ## [v0.14.0] — 2026-12-07
 
 ### 新增(externalharness)：Runner 接缝与容器执行后端（#79）

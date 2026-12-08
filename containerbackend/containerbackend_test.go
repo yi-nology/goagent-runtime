@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
+	"strconv"
 	"strings"
 	"sync"
 	"testing"
@@ -16,21 +17,38 @@ import (
 	"github.com/yi-nology/goagent-kernel/backend"
 )
 
-// fakeEngine 假引擎：记录各步调用与请求体，按脚本应答。
+// fakeEngine 假引擎：容器名册 + 各步调用计数与请求体，按脚本应答。
+//
+// 名册是**事实面**（issue #121 的对账骑在它上面）：create 落一只容器（双键：
+// id 与 name）、start 置活、remove 删掉——「同名容器已存在」「创建应答丢失」
+// 两类形态都由它如实模拟。
 type fakeEngine struct {
 	mu sync.Mutex
 
+	containers map[string]*fakeEngineContainer // 双键：id / name → 同一只容器
 	createReqs []createBody
+	createNames []string
 	started    int
 	killed     int
 	removed    int
 
 	// 行为脚本
 	createStatus int           // 0 = 正常
+	createLost   bool          // 创建落对象后回 504（应答丢失——容器真的建了）
+	createRace   bool          // 并发创建者先到：容器已存在（同标识），本次创建回 409
 	waitDelay    time.Duration // wait 阻塞时长（模拟长作业）
 	exitCode     int           // 作业退出码
 	oomKilled    bool          // 引擎判定 OOM
 	logsRaw      []byte        // 多路复用日志流
+}
+
+// fakeEngineContainer 名册里的一只容器（id 与 name 双键指向同一实例）。
+type fakeEngineContainer struct {
+	id      string
+	name    string
+	started bool
+	running bool
+	labels  map[string]string
 }
 
 func (f *fakeEngine) handler() http.Handler {
@@ -38,24 +56,58 @@ func (f *fakeEngine) handler() http.Handler {
 	mux.HandleFunc("POST /v1.41/containers/create", func(w http.ResponseWriter, r *http.Request) {
 		var body createBody
 		_ = json.NewDecoder(r.Body).Decode(&body)
+		name := r.URL.Query().Get("name")
 		f.mu.Lock()
 		f.createReqs = append(f.createReqs, body)
+		f.createNames = append(f.createNames, name)
 		st := f.createStatus
+		lost := f.createLost
+		race := f.createRace
+		id := "cid-" + strconv.Itoa(len(f.createReqs))
 		f.mu.Unlock()
 		if st != 0 {
 			w.WriteHeader(st)
 			_, _ = w.Write([]byte(`{"message":"rejected"}`))
 			return
 		}
-		_, _ = w.Write([]byte(`{"Id":"cid-1"}`))
+		if race {
+			// 并发创建者先到：容器（同标识）已存在，我们这次创建回 409
+			//（对账与创建之间的竞态窗口）。
+			f.put(id+"-racer", name, body.Labels)
+			writeDockerStatus(w, http.StatusConflict, "container name already in use")
+			return
+		}
+		if !f.put(id, name, body.Labels) {
+			// 名字被占：引擎回 409（对账与创建之间的竞态窗口）。
+			writeDockerStatus(w, http.StatusConflict, "container name already in use")
+			return
+		}
+		if lost {
+			// 服务端已受理（容器落名册），应答丢失：幂等创建的整条验收线
+			// 都骑在这上面。
+			writeDockerStatus(w, http.StatusGatewayTimeout, "container created but response lost")
+			return
+		}
+		_, _ = w.Write([]byte(`{"Id":"` + id + `"}`))
 	})
-	mux.HandleFunc("POST /v1.41/containers/cid-1/start", func(w http.ResponseWriter, _ *http.Request) {
+	mux.HandleFunc("POST /v1.41/containers/{id}/start", func(w http.ResponseWriter, r *http.Request) {
 		f.mu.Lock()
+		defer f.mu.Unlock()
+		c, ok := f.containers[r.PathValue("id")]
+		if !ok {
+			writeDockerStatus(w, http.StatusNotFound, "no such container")
+			return
+		}
+		if c.started {
+			// 引擎契约：已在跑 ⇒ 304（幂等启动，不是错误）。
+			w.WriteHeader(http.StatusNotModified)
+			return
+		}
+		c.started, c.running = true, true
 		f.started++
-		f.mu.Unlock()
 		w.WriteHeader(http.StatusNoContent)
 	})
-	mux.HandleFunc("POST /v1.41/containers/cid-1/wait", func(w http.ResponseWriter, r *http.Request) {
+	mux.HandleFunc("POST /v1.41/containers/{id}/wait", func(w http.ResponseWriter, r *http.Request) {
 		f.mu.Lock()
 		delay := f.waitDelay
 		f.mu.Unlock()
@@ -68,30 +120,98 @@ func (f *fakeEngine) handler() http.Handler {
 		}
 		_, _ = w.Write([]byte(`{"StatusCode":1,"Error":{"Message":""}}`))
 	})
-	mux.HandleFunc("POST /v1.41/containers/cid-1/kill", func(w http.ResponseWriter, _ *http.Request) {
+	mux.HandleFunc("POST /v1.41/containers/{id}/kill", func(w http.ResponseWriter, _ *http.Request) {
 		f.mu.Lock()
 		f.killed++
 		f.mu.Unlock()
 		w.WriteHeader(http.StatusNoContent)
 	})
-	mux.HandleFunc("DELETE /v1.41/containers/cid-1", func(w http.ResponseWriter, _ *http.Request) {
+	mux.HandleFunc("DELETE /v1.41/containers/{id}", func(w http.ResponseWriter, r *http.Request) {
 		f.mu.Lock()
 		f.removed++
+		c, ok := f.containers[r.PathValue("id")]
+		if ok {
+			delete(f.containers, c.id)
+			delete(f.containers, c.name)
+		}
 		f.mu.Unlock()
+		if !ok {
+			writeDockerStatus(w, http.StatusNotFound, "no such container")
+			return
+		}
 		w.WriteHeader(http.StatusNoContent)
 	})
-	mux.HandleFunc("GET /v1.41/containers/cid-1/json", func(w http.ResponseWriter, _ *http.Request) {
+	mux.HandleFunc("GET /v1.41/containers/{id}/json", func(w http.ResponseWriter, r *http.Request) {
 		f.mu.Lock()
+		c, ok := f.containers[r.PathValue("id")]
 		code, oom := f.exitCode, f.oomKilled
 		f.mu.Unlock()
-		_, _ = w.Write([]byte(`{"State":{"ExitCode":` + intStr(code) + `,"OOMKilled":` + boolStr(oom) + `}}`))
+		if !ok {
+			writeDockerStatus(w, http.StatusNotFound, "no such container")
+			return
+		}
+		// 引擎契约：从未启动的容器 StartedAt 是零值时间。
+		startedAt := "0001-01-01T00:00:00Z"
+		if c.started {
+			startedAt = "2026-01-01T00:00:00Z"
+		}
+		_ = json.NewEncoder(w).Encode(map[string]any{
+			"Id": c.id,
+			"State": map[string]any{
+				"Running":   c.running,
+				"StartedAt": startedAt,
+				"ExitCode":  code,
+				"OOMKilled": oom,
+			},
+			"Config": map[string]any{"Labels": c.labels},
+		})
 	})
-	mux.HandleFunc("GET /v1.41/containers/cid-1/logs", func(w http.ResponseWriter, _ *http.Request) {
+	mux.HandleFunc("GET /v1.41/containers/{id}/logs", func(w http.ResponseWriter, _ *http.Request) {
 		f.mu.Lock()
 		defer f.mu.Unlock()
 		_, _ = w.Write(f.logsRaw)
 	})
 	return mux
+}
+
+// put 容器落名册（双键：id 与 name）。名字被占 ⇒ false（引擎回 409）。
+func (f *fakeEngine) put(id, name string, labels map[string]string) bool {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if f.containers == nil {
+		f.containers = map[string]*fakeEngineContainer{}
+	}
+	if _, exists := f.containers[name]; exists {
+		return false
+	}
+	c := &fakeEngineContainer{id: id, name: name, labels: labels}
+	f.containers[id], f.containers[name] = c, c
+	return true
+}
+
+// seedContainer 名册里预置一只容器（对账命中用例）：已启动、已跑完。
+func (f *fakeEngine) seedContainer(name, executionID string) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if f.containers == nil {
+		f.containers = map[string]*fakeEngineContainer{}
+	}
+	c := &fakeEngineContainer{id: "seeded-" + name, name: name, started: true,
+		labels: map[string]string{executionIDLabel: executionID}}
+	f.containers[c.id], f.containers[c.name] = c, c
+}
+
+// live 名册里的容器数（按 id 键去重）。
+func (f *fakeEngine) live() int {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	n := 0
+	for key, c := range f.containers {
+		if key == c.id {
+			n++
+		}
+	}
+	return n
 }
 
 func intStr(n int) string   { b, _ := json.Marshal(n); return string(b) }

@@ -46,9 +46,11 @@ func WithDockerSessionTTL(d time.Duration) DockerOption {
 	return func(x *Docker) { x.sessionTTL = d }
 }
 
-// dockerContainerState 引擎 inspect 的驻留面切片（活态 + 标签）。
+// dockerContainerState 引擎 inspect 的容器切片（活态 + 标签 + 身份）。
 type dockerContainerState struct {
+	ID      string // 容器 ID（按 ID 收尾更安全：不按名字误删后来者）
 	Running bool
+	Started bool // 曾被启动过（引擎 StartedAt 非零）——「建了没启动」与「跑完了」的分界
 	Labels  map[string]string
 }
 
@@ -140,10 +142,8 @@ func (d *Docker) reconcileSessionContainer(ctx context.Context, name, executionI
 	if !found {
 		return false, nil
 	}
-	if st.Labels[executionIDLabel] != executionID {
-		return false, errors.Wrap(ErrEngineCall, fmt.Sprintf(
-			"containerbackend: 对账命中同名容器 %s 但执行标识不符（got=%q want=%q）——拒绝创建，绝不动别人的容器",
-			name, st.Labels[executionIDLabel], executionID))
+	if err := containerOwnedBy(name, st.Labels, executionID); err != nil {
+		return false, err
 	}
 	if st.Running {
 		return true, nil
@@ -173,8 +173,10 @@ func (d *Docker) inspectByName(ctx context.Context, name string) (dockerContaine
 		return dockerContainerState{}, false, err
 	}
 	var s struct {
+		ID    string `json:"Id"`
 		State struct {
-			Running bool `json:"Running"`
+			Running   bool   `json:"Running"`
+			StartedAt string `json:"StartedAt"`
 		} `json:"State"`
 		Config struct {
 			Labels map[string]string `json:"Labels"`
@@ -183,7 +185,12 @@ func (d *Docker) inspectByName(ctx context.Context, name string) (dockerContaine
 	if err := json.NewDecoder(resp.Body).Decode(&s); err != nil {
 		return dockerContainerState{}, false, errors.Wrap(ErrEngineCall, "containerbackend: 解析容器状态应答失败: "+err.Error())
 	}
-	return dockerContainerState{Running: s.State.Running, Labels: s.Config.Labels}, true, nil
+	return dockerContainerState{
+		ID:      s.ID,
+		Running: s.State.Running,
+		Started: startedAt(s.State.StartedAt),
+		Labels:  s.Config.Labels,
+	}, true, nil
 }
 
 // createSessionContainer 创建保活容器（不启动——启动在 Create 主流程）。

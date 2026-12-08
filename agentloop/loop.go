@@ -58,6 +58,13 @@ const fieldControlConsumed = "control_consumed"
 // 时回落到这里；文案逐字保留=兼容基线）。
 const defaultForceFinalPrompt = "预算已用尽：请基于已有信息立即给出最终回答，不要再调用工具。"
 
+// budgetDeniedObservation 额度闸拒绝调用时回喂模型的工具观察文本。
+//
+// 额度用尽时这次调用**确定未施加**——如实回喂，模型下轮看到的是真相
+// （「没做」），而不是悬着一条没有结果的工具请求（协议上不成立，且
+// verifyHistory 会把整份历史判成「半截」⇒ 会话报废）。
+const budgetDeniedObservation = "工具调用被额度闸拒绝（预算用尽），副作用未施加；请基于已有证据给出结论，不要再请求已超额的工具。"
+
 // 事件类型词表（eventbus typ 字段取值）。
 //
 // 工具事件配对语义：EventToolCall 是**执行前**的请求事件（参数完整、副作用
@@ -77,7 +84,8 @@ const (
 
 // 工具结果 outcome 取值（EventToolResult payload 的 outcome 键）：执行面
 // 复用 pipeline.Kind 词表（applied/replayed/uncertain/refused/failed），
-// 审批闸拒绝为 "approval_denied"（副作用未施加的专用收口值）。
+// 审批闸拒绝为 "approval_denied"、额度闸拒绝为 "budget_denied"
+// （副作用未施加的专用收口值）。
 
 // Emitter 事件发射面。eventbus.DurablePublisher 与本包的 busEmitter
 // 都满足它；nil = 不出事件。
@@ -648,6 +656,13 @@ func (l *Loop) drive(ctx context.Context, st *runState) (*Result, error) {
 		if forced {
 			// 收尾轮仍请求工具：额度口径到此为止，不再放行。
 			st.res.Status = contract.StatusTimedOut
+			// 额度用尽不是「对话到一半」：本轮 assistant 请求已在历史里，
+			// 工具结果必须补齐（否则终态快照是一份「半截历史」，ADR-0004
+			// 判它异常 ⇒ 恢复时 verifyHistory fail-closed 拒绝 ⇒ 同一
+			// sessionID 再也跑不起来——一次**正常**的预算事件把会话判死）。
+			if err := l.closeBudgetDenied(ctx, st, calls); err != nil {
+				return st.res, err
+			}
 			break
 		}
 
@@ -771,6 +786,11 @@ func (l *Loop) drive(ctx context.Context, st *runState) (*Result, error) {
 			}
 		}
 		if stopped {
+			// 中段截停与 forced 同口径：被额度拦下的调用（以及本轮它后面
+			// 那几次）没有工具结果 ⇒ 同样补一条「未施加」的回填，历史才自洽。
+			if err := l.closeBudgetDenied(ctx, st, calls); err != nil {
+				return st.res, err
+			}
 			break
 		}
 	}
@@ -782,6 +802,48 @@ func (l *Loop) drive(ctx context.Context, st *runState) (*Result, error) {
 		return st.res, err
 	}
 	return st.res, nil
+}
+
+// closeBudgetDenied 把本轮**未答复**的工具调用收口：补一条「未施加」的
+// 工具结果回填（历史自洽），并在账本模式下把该调用收口为终态（确定未
+// 施加）。
+//
+// 为什么收场路径必须收口（issue #118）：
+//
+//   - 本包的核心契约是「助手回合与工具结果**一起提交**」——ADR-0004 说
+//     得更硬：历史要么完整要么没有这一段，中间态 fail-closed 报错不猜。
+//     额度用尽时 break 出去，assistant 请求已在历史里、工具结果却缺席 ⇒
+//     提交下去的是一份「半截历史」⇒ 恢复时 verifyHistory 判它篡改 ⇒
+//     **同一 sessionID 再也跑不起来**（一次**正常**的预算事件把会话判死，
+//     且没有自救入口）。
+//   - 账本模式：账目若停在 planned，恢复时会被当成「还没执行」而照常施加
+//     ——被额度明确拒绝的副作用在下一轮被施加（issue #119）。收口成终态
+//     后恢复路径跳过它，账目与历史同口径（「未施加」如实回喂）。
+//
+// 「未答复」的判据是 st.done（已回填过结果的调用 ID 集合）——本轮已执行
+// 的调用不动，只补缺席的那些。
+func (l *Loop) closeBudgetDenied(ctx context.Context, st *runState, calls []chat.ToolCall) error {
+	for _, call := range calls {
+		if slices.Contains(st.done, call.ID) {
+			continue // 本轮已答复（前面几次已执行并回填）：不动
+		}
+		st.messages = append(st.messages, chat.Message{
+			Role:       chat.RoleTool,
+			Content:    budgetDeniedObservation,
+			ToolCallID: call.ID,
+		})
+		st.done = append(st.done, call.ID)
+		// 账目收口：确定未施加（终态）⇒ 恢复时不会被当成「还没执行」。
+		if err := l.journalReject(ctx, st.sessionID, call.ID, budgetDeniedObservation); err != nil {
+			return err
+		}
+		l.emit(ctx, st, EventToolResult, map[string]any{
+			"call_id": call.ID, "tool": call.Name,
+			"outcome": "budget_denied", "content": budgetDeniedObservation,
+			"bytes": len(budgetDeniedObservation),
+		})
+	}
+	return nil
 }
 
 // loadHistory 读恢复点：历史 + 已完成工具调用。首次运行（ErrNotFound）

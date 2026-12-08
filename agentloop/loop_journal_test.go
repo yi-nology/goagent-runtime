@@ -9,6 +9,8 @@ import (
 
 	"github.com/oekit/pkg/errors"
 
+	"github.com/oagentkit/agent/roundguard"
+	"github.com/yi-nology/goagent-kernel/contract"
 	"github.com/yi-nology/goagent-kernel/invocation"
 
 	"github.com/yi-nology/goagent-runtime/agentloop"
@@ -124,6 +126,12 @@ func (m *memJournal) trace() []string {
 // journalLoop 装一个带账本的循环（工具执行体把轨迹记进 trace）。
 func journalLoop(t *testing.T, mem *storage.Mem, j *memJournal, m chat.Model, trace *[]string) *agentloop.Loop {
 	t.Helper()
+	return journalLoopBudget(t, mem, j, m, trace, roundguard.Budget{})
+}
+
+// journalLoopBudget 装一个带账本 + 预算的循环（收场路径的额度闸要用）。
+func journalLoopBudget(t *testing.T, mem *storage.Mem, j *memJournal, m chat.Model, trace *[]string, budget roundguard.Budget) *agentloop.Loop {
+	t.Helper()
 	pipe, err := pipeline.New(mem.Effects(), time.Minute, []pipeline.Tool{{
 		Name: "calc", Safe: true,
 		Handler: func(_ context.Context, _ []byte) (string, error) {
@@ -136,6 +144,7 @@ func journalLoop(t *testing.T, mem *storage.Mem, j *memJournal, m chat.Model, tr
 	}
 	l, err := agentloop.New(agentloop.Config{
 		Model: m, Tools: pipe, Store: mem.Checkpoints(), Journal: j,
+		Budget: budget,
 	})
 	if err != nil {
 		t.Fatalf("建循环失败: %v", err)
@@ -277,5 +286,60 @@ func TestJournalPlansBeforeExecution(t *testing.T) {
 	}
 	if e.State != invocation.StateResultRecorded {
 		t.Fatalf("账目应收口到 result_recorded，got %s", e.State)
+	}
+}
+
+// TestJournalBudgetDeniedCallClosedAndNotApplied 额度拒绝的调用：账目收口
+// 成终态（确定未施加）+ 恢复时不得被施加（issue #118 的账本面 / #119 的
+// 形态）。
+//
+// 账本模式下历史不会「半截」（账本能背书未答复调用）⇒ 会话不砖死；但
+// 账目若停在 planned，恢复时它会被当成「还没执行」而照常施加——被额度
+// 明确拒绝的副作用在下一轮被施加（issue #119 的复现形态）。
+func TestJournalBudgetDeniedCallClosedAndNotApplied(t *testing.T) {
+	ctx := context.Background()
+	mem := storage.NewMem()
+	j := newMemJournal()
+	var trace []string
+	m := &fakeModel{errAt: -1, script: []chat.ChatResponse{
+		{ToolCalls: []chat.ToolCall{
+			{ID: "call-1", Name: "calc", Arguments: `{}`},
+			{ID: "call-2", Name: "calc", Arguments: `{}`},
+		}},
+		{Content: "收工"},
+	}}
+	// 总额度 1 次 ⇒ 同轮第二次调用（call-2）被额度闸拦下。
+	l := journalLoopBudget(t, mem, j, m, &trace, roundguard.Budget{MaxToolCalls: 1})
+
+	res, err := l.Run(ctx, "sess-1", "跑一单")
+	if err != nil {
+		t.Fatalf("Run 失败: %v", err)
+	}
+	if res.Status != contract.StatusTimedOut {
+		t.Fatalf("额度用尽应为 timed_out，got %s", res.Status)
+	}
+	if len(trace) != 1 {
+		t.Fatalf("被额度拒绝的调用不得执行，轨迹=%v", trace)
+	}
+
+	// 账目收口：call-2 必须是终态（确定未施加），不能停在 planned。
+	e, err := j.Get(ctx, "sess-1", "call-2")
+	if err != nil {
+		t.Fatalf("读账目失败: %v", err)
+	}
+	if e.State != invocation.StateRejected {
+		t.Fatalf("被额度拒绝的调用账目应收口成 rejected（确定未施加），got %s", e.State)
+	}
+
+	// ★ 判据：恢复时不得把被额度拒绝的调用再施加一遍（issue #119 的形态）。
+	res2, err := l.Run(ctx, "sess-1", "再跑")
+	if err != nil {
+		t.Fatalf("恢复失败: %v", err)
+	}
+	if got := len(trace); got != 1 {
+		t.Fatalf("恢复不得施加被额度拒绝的调用，轨迹=%v", trace)
+	}
+	if res2.Status != contract.StatusSucceeded {
+		t.Fatalf("恢复后应跑得完，got %s", res2.Status)
 	}
 }

@@ -124,6 +124,35 @@ func (l *Loop) journalFinish(ctx context.Context, sessionID, callID string) erro
 	return l.journalAdvance(ctx, sessionID, callID, invocation.StateResultRecorded, invocation.Update{})
 }
 
+// journalReject 把账目收口为「确定未施加」（rejected 终态）。
+//
+// 用途：额度闸拒绝的调用（收场路径的 closeBudgetDenied）——这次调用确定
+// 没执行，账目必须这么记；否则它停在 planned，恢复时会被当成「还没执行」
+// 而照常施加——被额度明确拒绝的副作用在下一轮被施加（issue #119）。
+//
+// 词表说明：内核转移表里 planned/approved 的唯一终态出口就是 rejected
+// （语义即「副作用确定未施加」）。真正的决策来源写在 Reason 里（额度闸
+// 还是审批闸），不靠状态名区分——本仓不发明第二份状态真相。
+//
+// 只收**尚未开始**的账目：已在途（executing）或已收口的账目不动——那不是
+// 「额度拒绝」能判的形态，猜就是编造。
+func (l *Loop) journalReject(ctx context.Context, sessionID, callID, reason string) error {
+	if l.cfg.Journal == nil {
+		return nil
+	}
+	e, err := l.cfg.Journal.Get(ctx, sessionID, callID)
+	if err != nil {
+		return errors.Wrap(err, "读账目失败", "session", sessionID, "call_id", callID)
+	}
+	switch e.State {
+	case invocation.StatePlanned, invocation.StateApproved:
+		return l.journalAdvance(ctx, sessionID, callID, invocation.StateRejected,
+			invocation.Update{Reason: reason})
+	default:
+		return nil
+	}
+}
+
 // journalLegitimate 账本背书的**合法未完成调用**集合（callID 集合）。
 //
 // 这是 verifyHistory 的放行面：历史里留着未答复的工具调用只有两种可能——

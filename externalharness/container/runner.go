@@ -100,11 +100,27 @@ func (r *Runner) Run(ctx context.Context, inv externalharness.Invocation) (exter
 	if !res.OK && out.ExitCode == 0 {
 		out.ExitCode = 1
 	}
-	if timedOut(res, callCtx) {
-		out.TimedOut = true
-	}
-	if ctx.Err() == context.Canceled {
-		out.Cancelled = true
+	// 终局改判的优先级：**完成优先**（对齐 procx 侧既判口径，issue #134）。
+	//
+	// procx（oekit/pkg）的口径：超时/取消只在**执行失败路径**上分类——进程
+	// 自己正常跑完（waitErr == nil）时**不看 ctx 的事后状态**，收尾瞬间 ctx
+	// 被取消/到期不把一次已完成执行改判成 cancelled/timeout；非零退出、
+	// 被中止的失败路径才按 ctx 的状态分类（本地 deadline 先判 → ErrTimeout，
+	// 调用方取消 → ErrCanceled）。
+	//
+	// 本面同款：执行体**自己正常跑完**（无执行错误 + res.OK）时不叠加
+	// ctx 的事后标记；执行失败路径（非零退出 / 预算到点 / 通道报错）才判。
+	//
+	// 为什么不能反过来：结果已在手、退出码正常，却被打上「没跑完」的标记，
+	// 会让 Detail 里的事实（result 已产出）与分类（cancelled/timeout）
+	// 自相矛盾——「超时不是完成、完成不是超时」的口径要求完成事实优先。
+	if !completed(execErr, res) {
+		if timedOut(res, callCtx) {
+			out.TimedOut = true
+		}
+		if ctx.Err() == context.Canceled {
+			out.Cancelled = true
+		}
 	}
 	if inv.MaxStdout > 0 {
 		if len(out.Stdout) > inv.MaxStdout {
@@ -154,15 +170,33 @@ func stableExecutionID(id string) string {
 	return "harness-" + hex.EncodeToString(sum[:10])
 }
 
-// timedOut 判调用是否被墙钟预算收场（context 或后端 Detail 均可判定）。
+// completed 报告这次执行是否**干净完成**（procx 同款口径：执行体自己
+// 正常跑完）。
+//
+// 判据两条缺一不可：执行通道没有报错（execErr == nil）**且**执行体自报成功
+// （res.OK）——非零退出与预算到点都是「调用自己失败」，仍走失败路径的分类。
+func completed(execErr error, res backend.Result) bool {
+	return execErr == nil && res.OK
+}
+
+// budgetExceeded 后端自报的墙钟预算超限（**执行事实**，与 ctx 的事后状态无关）。
+//
+// 三份容器实现都在墙钟到点时落 Result{OK=false, Detail{budget_exceeded:
+// "wall_clock"}}（见 containerbackend 的 docker/k8s/opensandbox 会话面）——
+// 那是容器自己撞了预算，不是一次「收尾瞬间 ctx 竞态」的改判。
+func budgetExceeded(res backend.Result) bool {
+	d, ok := res.Detail.(map[string]any)
+	if !ok {
+		return false
+	}
+	v, _ := d["budget_exceeded"].(string)
+	return v == "wall_clock"
+}
+
+// timedOut 判调用是否被墙钟预算收场（后端自报的事实或本地 deadline 到点）。
 func timedOut(res backend.Result, callCtx context.Context) bool {
-	if errors.Is(callCtx.Err(), context.DeadlineExceeded) {
+	if budgetExceeded(res) {
 		return true
 	}
-	if d, ok := res.Detail.(map[string]any); ok {
-		if v, _ := d["budget_exceeded"].(string); v == "wall_clock" {
-			return true
-		}
-	}
-	return false
+	return errors.Is(callCtx.Err(), context.DeadlineExceeded)
 }

@@ -27,6 +27,9 @@ type fakeSession struct {
 	block      bool
 	destroyed  bool
 	destroyErr error
+	// execHook 自定义执行行为（可选）：拿到 ctx，自行决定返回什么。
+	// 竞态窗口（ctx 在收尾瞬间被取消/到期）只能靠它复刻。
+	execHook func(ctx context.Context) (backend.Result, error)
 }
 
 func (s *fakeSession) ID() string { return s.id }
@@ -34,8 +37,11 @@ func (s *fakeSession) ID() string { return s.id }
 func (s *fakeSession) Exec(ctx context.Context, call containerbackend.SessionCall) (backend.Result, error) {
 	s.mu.Lock()
 	s.execCalls = append(s.execCalls, call)
-	block, result, execErr := s.block, s.result, s.execErr
+	block, result, execErr, hook := s.block, s.result, s.execErr, s.execHook
 	s.mu.Unlock()
+	if hook != nil {
+		return hook(ctx)
+	}
 	if block {
 		<-ctx.Done()
 		return backend.Result{}, ctx.Err()
@@ -226,6 +232,88 @@ func TestRunnerStdoutTruncationKeepsRuneBoundary(t *testing.T) {
 	}
 	if out.Stdout != "你" {
 		t.Fatalf("截断切点没对齐码点边界: %q", out.Stdout)
+	}
+}
+
+// TestRunnerCompletionWinsOverLateCancel 是「完成瞬间 ctx 取消」的回归用例：
+// 执行体**已经正常跑完**、结果已在手，但 ctx 恰在收尾瞬间被取消 ⇒ 不得把
+// 一次已完成执行改判成 cancelled（issue #134）。
+//
+// 口径同 procx：waitErr == nil（进程自己跑完）时不看 ctx 的事后状态。
+func TestRunnerCompletionWinsOverLateCancel(t *testing.T) {
+	be := &fakeBackend{}
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	be.session = &fakeSession{
+		id: "sess-1",
+		execHook: func(context.Context) (backend.Result, error) {
+			// 执行体跑完了（结果在手），就在这一刻 ctx 被取消。
+			cancel()
+			return backend.Result{OK: true, Stdout: "done"}, nil
+		},
+	}
+	runner, err := container.New(container.Config{
+		Backend: be,
+		Spec: func(context.Context, externalharness.Invocation) (containerbackend.SessionSpec, error) {
+			return containerbackend.SessionSpec{Image: "img"}, nil
+		},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	out, err := runner.Run(ctx, externalharness.Invocation{
+		ExecutionID: "exec-1", Argv: []string{"run"},
+	})
+	if err != nil {
+		t.Fatalf("Run: %v", err)
+	}
+	if out.Cancelled {
+		t.Fatalf("已跑完的执行被改判成 cancelled: %+v", out)
+	}
+	if out.TimedOut {
+		t.Fatalf("已跑完的执行被改判成 timedout: %+v", out)
+	}
+	if out.ExitCode != 0 || out.Stdout != "done" {
+		t.Fatalf("已完成的结果被改动: %+v", out)
+	}
+}
+
+// TestRunnerCompletionWinsOverLateDeadline 是「完成瞬间 ctx 到期」的回归用例：
+// 本地墙钟预算恰好在执行体收尾时到点，而执行体**自己正常跑完**并交回结果
+// ⇒ 不得把这次已完成执行改判成 timeout（issue #134）。
+func TestRunnerCompletionWinsOverLateDeadline(t *testing.T) {
+	be := &fakeBackend{}
+	be.session = &fakeSession{
+		id: "sess-1",
+		execHook: func(ctx context.Context) (backend.Result, error) {
+			// 等墙钟到点（与真实后端的收场同一时点），然后交回成功结果。
+			<-ctx.Done()
+			return backend.Result{OK: true, Stdout: "done"}, nil
+		},
+	}
+	runner, err := container.New(container.Config{
+		Backend: be,
+		Spec: func(context.Context, externalharness.Invocation) (containerbackend.SessionSpec, error) {
+			return containerbackend.SessionSpec{Image: "img"}, nil
+		},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	out, err := runner.Run(context.Background(), externalharness.Invocation{
+		ExecutionID: "exec-1", Argv: []string{"run"}, Timeout: 20 * time.Millisecond,
+	})
+	if err != nil {
+		t.Fatalf("Run: %v", err)
+	}
+	if out.TimedOut {
+		t.Fatalf("已跑完的执行被改判成 timedout: %+v", out)
+	}
+	if out.Cancelled {
+		t.Fatalf("已跑完的执行被改判成 cancelled: %+v", out)
+	}
+	if out.ExitCode != 0 || out.Stdout != "done" {
+		t.Fatalf("已完成的结果被改动: %+v", out)
 	}
 }
 

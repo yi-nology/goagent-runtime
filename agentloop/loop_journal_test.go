@@ -343,3 +343,106 @@ func TestJournalBudgetDeniedCallClosedAndNotApplied(t *testing.T) {
 		t.Fatalf("恢复后应跑得完，got %s", res2.Status)
 	}
 }
+
+// budgetResumeCase 造出「上一轮崩在执行前、账本里留着两条未收口调用」的
+// 形态（issue #119 的复现底座）。
+//
+// 崩点：推进 executing 报错 ⇒ 两条调用都停在 planned（身份已落账、还没
+// 开始执行）——恢复时它们会被按账本续跑（ActionExecute）。
+func budgetResumeCase(t *testing.T, budget roundguard.Budget) (*storage.Mem, *memJournal, *fakeModel, *[]string) {
+	t.Helper()
+	ctx := context.Background()
+	mem := storage.NewMem()
+	j := newMemJournal()
+	var trace []string
+	m := &fakeModel{errAt: -1, script: []chat.ChatResponse{
+		{ToolCalls: []chat.ToolCall{
+			{ID: "call-1", Name: "calc", Arguments: `{}`},
+			{ID: "call-2", Name: "calc", Arguments: `{}`},
+		}},
+		{Content: "收工"},
+	}}
+	j.failTo = invocation.StateExecuting
+	l := journalLoopBudget(t, mem, j, m, &trace, budget)
+	if _, err := l.Run(ctx, "sess-1", "跑一单"); err == nil {
+		t.Fatal("注入的故障应让本轮失败（模拟崩在执行前）")
+	}
+	for _, id := range []string{"call-1", "call-2"} {
+		e, err := j.Get(ctx, "sess-1", id)
+		if err != nil {
+			t.Fatalf("读账目失败: %v", err)
+		}
+		if e.State != invocation.StatePlanned {
+			t.Fatalf("%s 应停在 planned（崩在执行前），got %s", id, e.State)
+		}
+	}
+	j.failTo = ""
+	return mem, j, m, &trace
+}
+
+// TestJournalResumeRespectsBudgetToolCalls 恢复路径必须过额度闸（issue #119）：
+// 恢复时不得施加额度已经拒绝的调用。
+//
+// 形态：账本里留着两条未收口的调用，恢复时总额度只够一次 ⇒ 第二条必须
+// 被拒（不施加）、如实回喂「未施加」、账目收口成终态。
+//
+// 修复前：恢复链整条没有预算检查 ⇒ 两条都被照常施加（预算/成本闸在恢复
+// 路径上静默失效）。
+func TestJournalResumeRespectsBudgetToolCalls(t *testing.T) {
+	ctx := context.Background()
+	mem, j, m, trace := budgetResumeCase(t, roundguard.Budget{MaxToolCalls: 1})
+
+	l := journalLoopBudget(t, mem, j, m, trace, roundguard.Budget{MaxToolCalls: 1})
+	res, err := l.Run(ctx, "sess-1", "继续")
+	if err != nil {
+		t.Fatalf("恢复失败: %v", err)
+	}
+	// ★ 判据：额度只够一次 ⇒ 只施加了一次。
+	if got := len(*trace); got != 1 {
+		t.Fatalf("恢复不得施加额度拒绝的调用（施加次数=%d want=1）", got)
+	}
+	// 账目收口：第二条是终态（确定未施加），不是「还没执行」。
+	e, err := j.Get(ctx, "sess-1", "call-2")
+	if err != nil {
+		t.Fatalf("读账目失败: %v", err)
+	}
+	if e.State != invocation.StateRejected {
+		t.Fatalf("额度拒绝的调用账目应收口成 rejected（确定未施加），got %s", e.State)
+	}
+	// 模型看到「未施加」的回填（模型看到的必须是真相）。
+	observed := false
+	for _, msg := range m.lastRequest().Messages {
+		if msg.Role == chat.RoleTool && msg.ToolCallID == "call-2" {
+			observed = true
+		}
+	}
+	if !observed {
+		t.Fatal("额度拒绝的调用必须回喂「未施加」（模型看到的必须是真相）")
+	}
+	if res.Status != contract.StatusSucceeded {
+		t.Fatalf("恢复后应跑得完，got %s", res.Status)
+	}
+}
+
+// TestJournalResumeRespectsBudgetPerTool 单工具额度在恢复路径上同样生效
+// （issue #119）：额度判据归 kernel roundguard，恢复路径必须把它接上。
+func TestJournalResumeRespectsBudgetPerTool(t *testing.T) {
+	ctx := context.Background()
+	budget := roundguard.Budget{MaxPerTool: map[string]int{"calc": 1}}
+	mem, j, m, trace := budgetResumeCase(t, budget)
+
+	l := journalLoopBudget(t, mem, j, m, trace, budget)
+	if _, err := l.Run(ctx, "sess-1", "继续"); err != nil {
+		t.Fatalf("恢复失败: %v", err)
+	}
+	if got := len(*trace); got != 1 {
+		t.Fatalf("恢复不得施加单工具额度拒绝的调用（施加次数=%d want=1）", got)
+	}
+	e, err := j.Get(ctx, "sess-1", "call-2")
+	if err != nil {
+		t.Fatalf("读账目失败: %v", err)
+	}
+	if e.State != invocation.StateRejected {
+		t.Fatalf("额度拒绝的调用账目应收口成 rejected（确定未施加），got %s", e.State)
+	}
+}

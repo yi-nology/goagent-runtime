@@ -39,6 +39,7 @@ import (
 
 	"github.com/oekit/pkg/errors"
 
+	"github.com/oagentkit/agent/roundguard"
 	"github.com/yi-nology/goagent-kernel/contract"
 	"github.com/yi-nology/goagent-kernel/invocation"
 
@@ -267,6 +268,20 @@ func (l *Loop) resumePending(ctx context.Context, st *runState) error {
 func (l *Loop) resumeOne(ctx context.Context, st *runState, call chat.ToolCall, e invocation.Entry) error {
 	switch invocation.Recovery(e) {
 	case invocation.ActionExecute:
+		// ★ 恢复路径也必须过额度闸（issue #119）：恢复链整条没有预算检查
+		// ⇒ 上一轮被预算明确拒绝的调用，在下一次 Run 里被照常施加——预算
+		// 这道「安全与成本闸」在崩溃/超时恢复路径上静默失效（策略明确拒绝
+		// 的副作用照常发生）。
+		//
+		// 判据归 kernel roundguard（CheckToolCalls / CheckTool），本包只把
+		// 判据接上，不另写额度逻辑。被拒的调用走 closeBudgetRefused：如实
+		// 回喂「未施加」+ 账目收口（确定未施加）。
+		if v := roundguard.CheckToolCalls(l.cfg.Budget, st.used); !v.Allowed {
+			return l.closeBudgetRefused(ctx, st, call)
+		}
+		if v := roundguard.CheckTool(l.cfg.Budget, st.used, call.Name); !v.Allowed {
+			return l.closeBudgetRefused(ctx, st, call)
+		}
 		return l.executeCall(ctx, st, call)
 	case invocation.ActionRecord:
 		return l.fillCall(ctx, st, call, e)
@@ -280,6 +295,20 @@ func (l *Loop) resumeOne(ctx context.Context, st *runState, call chat.ToolCall, 
 		}
 		return l.closeCall(ctx, st, call, e, "not_applied")
 	}
+}
+
+// closeBudgetRefused 额度闸拒绝一次待执行的调用：把「预算已拒绝、确定
+// 未施加」如实回喂给模型，并把账目收口成终态（恢复路径不得再施加它）。
+//
+// 与收场路径的 closeBudgetDenied 同款思路（issue #118/#119）：拒绝要如实
+// 回喂——模型看到的必须是真相（这次没做），账目也必须这么记（否则下一轮
+// 又把它当成「还没执行」）。
+func (l *Loop) closeBudgetRefused(ctx context.Context, st *runState, call chat.ToolCall) error {
+	if err := l.journalReject(ctx, st.sessionID, call.ID, budgetDeniedObservation); err != nil {
+		return err
+	}
+	e := invocation.Entry{State: invocation.StateRejected, Reason: budgetDeniedObservation}
+	return l.closeCall(ctx, st, call, e, "budget_denied")
 }
 
 // executeCall 执行一次调用，并把结果落成账目 + 回填进历史。

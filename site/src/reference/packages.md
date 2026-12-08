@@ -101,7 +101,7 @@ title: 机器事实（包 × 依赖 × 能力）
 | `github.com/oekit/concurrency` | `v0.44.1` | 直接 |
 | `github.com/oekit/pkg` | `v0.74.1` | 直接 |
 | `github.com/oekit/workflow` | `v0.11.6` | 直接 |
-| `github.com/yi-nology/goagent-kernel` | `v0.89.0` | 直接 |
+| `github.com/yi-nology/goagent-kernel` | `v0.90.0` | 直接 |
 | `modernc.org/sqlite` | `v1.61.0` | 直接 |
 | `github.com/dustin/go-humanize` | `v1.1.0` | 间接 |
 | `github.com/google/uuid` | `v1.6.0` | 间接 |

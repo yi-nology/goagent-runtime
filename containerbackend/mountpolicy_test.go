@@ -5,6 +5,8 @@ package containerbackend
 import (
 	"context"
 	"net/http/httptest"
+	"runtime"
+	"strings"
 	"testing"
 
 	kerrors "github.com/oekit/pkg/errors"
@@ -143,3 +145,71 @@ func TestDockerMountPolicy(t *testing.T) {
 		}
 	})
 }
+
+// TestMountPolicyWindowsHostBoundary 平台边界声明与错误文案（issue #135）。
+//
+// 判据**不动**（fail-closed 正确）：Windows 宿主路径（盘符 "C:\data"）仍被
+// 一票拒绝。补的是两件事：
+//
+//  1. 边界声明（静态）：MountPolicy 注释与包文档写明「本后端面向 Linux
+//     引擎，Windows 宿主路径不支持挂载」——平台边界没声明，宿主只能从
+//     错误文案里猜「是不是我写错了」；
+//  2. 错误文案（动态）：Windows 宿主上补一句平台提示——原来那条「含『:』」
+//     的错误把真实原因（平台不支持）说成了声明含冒号（误导）。
+//
+// 反向验证：把 windowsHostHint 改回恒返回空串（修前的形态）⇒ 本用例
+// 转红，报错文本即 issue 描述的「拿不到平台边界」形态。
+func TestMountPolicyWindowsHostBoundary(t *testing.T) {
+	t.Run("判据不动：Windows 宿主路径照旧拒绝（fail-closed）", func(t *testing.T) {
+		f := &fakeEngine{}
+		d := newFake(t, f)
+		_, err := d.Exec(context.Background(), backend.Job{
+			Image:  "img",
+			Mounts: []backend.Mount{{Source: `C:\data`, Target: "/data", ReadOnly: true}},
+		})
+		if err == nil || !kerrors.Is(err, ErrMountDenied) {
+			t.Fatalf("Windows 宿主路径仍须被拒绝（fail-closed 不动）：%v", err)
+		}
+		if !strings.Contains(err.Error(), "含「:」") {
+			t.Fatalf("「:」形态的命中文案必须保留（两种形态要能分辨）：%v", err)
+		}
+		// 宿主在 Windows 上时，错误文案必须把「平台不支持」写出来（真实
+		// 原因不是声明含冒号）。Linux 宿主上这条提示不出现（静态声明在
+		// MountPolicy 注释与包文档里）。
+		if runtime.GOOS == "windows" && !strings.Contains(err.Error(), "Windows 宿主路径不受支持") {
+			t.Fatalf("Windows 宿主上的错误文案必须点明平台边界：%v", err)
+		}
+	})
+
+	t.Run("Windows 宿主上必须补平台提示（真实原因不是声明含冒号）", func(t *testing.T) {
+		hint := windowsHostHint("windows")
+		if hint == "" {
+			t.Fatal("Windows 宿主上必须补平台提示（真实原因是平台不支持，不是声明含冒号）")
+		}
+		if !strings.Contains(hint, "Windows") || !strings.Contains(hint, "不受支持") {
+			t.Fatalf("平台提示必须点明平台边界：%q", hint)
+		}
+	})
+
+	t.Run("非 Windows 宿主不加平台噪声", func(t *testing.T) {
+		if h := windowsHostHint("linux"); h != "" {
+			t.Fatalf("Linux 宿主上不得追加 Windows 噪声：%q", h)
+		}
+	})
+
+	t.Run("两种命中形态可分辨（盘符含「:」 vs 相对路径非绝对）", func(t *testing.T) {
+		f := &fakeEngine{}
+		d := newFake(t, f)
+		_, err := d.Exec(context.Background(), backend.Job{
+			Image:  "img",
+			Mounts: []backend.Mount{{Source: "reldata", Target: "/data", ReadOnly: true}},
+		})
+		if err == nil || !kerrors.Is(err, ErrMountDenied) {
+			t.Fatalf("相对来源仍须被拒绝：%v", err)
+		}
+		if !strings.Contains(err.Error(), "不是绝对路径") {
+			t.Fatalf("非绝对路径形态必须与「含冒号」形态可分辨：%v", err)
+		}
+	})
+}
+

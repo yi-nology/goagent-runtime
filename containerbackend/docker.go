@@ -44,6 +44,15 @@
 //	res, err := b.Exec(ctx, backend.Job{Image: "registry.example/app@sha256:…", ...})
 //
 // README 的「执行后端」一节有同样的接线说明与升级边界。
+//
+// # 平台边界（挂载面，issue #135）
+//
+// 本包的三份实现都面向 **Linux 引擎**；挂载白名单（MountPolicy）的判据是
+// POSIX 语义（绝对路径 + 两端不含「:」）。**Windows 宿主不支持挂载**：
+// 盘符路径（"C:\data"）必然命中「:」一票拒绝 ⇒ Windows 宿主上的挂载
+// 整体不可用。这是 fail-closed 的正确结果（判据不动，不引入 filepath
+// 改造——那等于宣布支持 Windows 挂载），但边界必须声明出来：错误文案在
+// Windows 宿主上会点明「平台不支持」，静态声明见 MountPolicy 注释。
 package containerbackend
 
 import (

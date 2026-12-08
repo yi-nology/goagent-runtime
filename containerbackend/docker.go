@@ -61,7 +61,6 @@ import (
 	"io"
 	"net/http"
 	"net/url"
-	"strconv"
 	"time"
 
 	"github.com/oekit/concurrency/async"
@@ -197,6 +196,9 @@ var errWallClock = errors.New("containerbackend: 作业超出墙钟预算")
 //     是它的失败，不是引擎的故障）；
 //   - 作业跑完（无论成败）都读退出码与日志并清理容器；清理失败不掩盖
 //     主结果（记进 Detail）。
+//   - ExecutionID 非空 ⇒ 幂等键（issue #121）：确定性容器名 + 创建前对账
+//     + execution-id 标签——「创建已发出但应答丢失」的重试接管既有容器，
+//     不产生第二份作业；命中同名但标识不符 ⇒ 拒绝（绝不动别人的容器）。
 func (d *Docker) Exec(ctx context.Context, j backend.Job) (backend.Result, error) {
 	if err := j.Validate(); err != nil {
 		return backend.Result{}, errors.New("containerbackend: " + err.Error())
@@ -204,19 +206,66 @@ func (d *Docker) Exec(ctx context.Context, j backend.Job) (backend.Result, error
 	if err := d.checkMounts(j); err != nil {
 		return backend.Result{}, err
 	}
-	id, err := d.create(ctx, j)
-	if err != nil {
-		return backend.Result{}, err
+
+	// 幂等键（issue #121）：ExecutionID 非空 ⇒ 确定性容器名 + 创建前对账；
+	// 空 ⇒ 纳秒随机名（非幂等路径，契约已声明）。
+	name := oneShotContainerName(j.ExecutionID)
+	var owned *dockerContainerState
+	reconciled := false
+	if j.ExecutionID != "" {
+		st, found, err := d.reconcileOneShotContainer(ctx, name, j.ExecutionID)
+		if err != nil {
+			return backend.Result{}, err
+		}
+		if found {
+			owned, reconciled = &st, true
+		}
+	}
+
+	id := name
+	if owned == nil {
+		created, err := d.create(ctx, j, name)
+		if err != nil {
+			if !errors.Is(err, errContainerNameConflict) {
+				// 创建结果不明（传输失败 / 5xx）⇒ **不删容器**：它可能已被
+				// 并发重试接管并启动，删了会砍掉在跑的作业——与 K8s 一步式的
+				// uncertain 落点同一 fail-safe 姿态（孤儿由接管方收尾）。
+				return backend.Result{}, err
+			}
+			// 409 = 对账与创建之间的竞态窗口：并发创建者先到了 ⇒ 补一次
+			// 对账（归属复核后接管它），与 K8s 的 409 落点同一纪律。
+			st, found, rerr := d.reconcileOneShotContainer(ctx, name, j.ExecutionID)
+			if rerr != nil {
+				return backend.Result{}, rerr
+			}
+			if !found {
+				return backend.Result{}, errors.Wrap(ErrEngineCall,
+					"containerbackend: 创建返回 409 但对账查不到同名容器，拒绝（无法确认归属，fail-closed）")
+			}
+			owned, reconciled = &st, true
+		} else {
+			id = created
+		}
+	}
+	if owned != nil && owned.ID != "" {
+		id = owned.ID // 接管既有容器：按容器 ID 收尾（不按名字误删后来者）
 	}
 	// 无论后续成败，容器都要清掉：留着的是「跑完的作业还占着名册」。
+	// 删除归属：**对账命中方（重试者）负责收尾**——与 K8s 一步式对账路径
+	// 同一口径（谁对账命中谁收场）。
 	defer func() {
 		cctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 10*time.Second)
 		defer cancel()
 		_ = d.remove(cctx, id)
 	}()
 
-	if err := d.start(ctx, id); err != nil {
-		return backend.Result{}, err
+	// 启动：新建的容器必启动；接管的既有容器按状态决定——原创建者在
+	// 「创建应答丢失」时从没走到 start ⇒ 它还是惰性的，接管方启动它；
+	// 已经启动过（在跑或已跑完）⇒ 不重复启动（引擎会回 304）。
+	if owned == nil || !owned.Started {
+		if err := d.start(ctx, id); err != nil {
+			return backend.Result{}, err
+		}
 	}
 
 	if j.Budget.WallClock > 0 {
@@ -252,7 +301,7 @@ func (d *Docker) Exec(ctx context.Context, j backend.Job) (backend.Result, error
 			res := backend.Result{
 				OK:     false,
 				Stderr: errWallClock.Error(),
-				Detail: map[string]any{"budget_exceeded": "wall_clock"},
+				Detail: mergeDetail(map[string]any{"budget_exceeded": "wall_clock"}, j.ExecutionID, reconciled),
 			}
 			// 读日志用脱离取消的 ctx：此刻 ctx 已被墙钟取消（不脱离 ⇒ 请求
 			// 立刻失败，一行输出都拿不回来）。
@@ -279,9 +328,17 @@ func (d *Docker) Exec(ctx context.Context, j backend.Job) (backend.Result, error
 		ExitCode: status.ExitCode,
 		Stdout:   stdout,
 		Stderr:   stderr,
+		// 幂等事实进明细（execution_id / reconciled）：宿主按键读，不按
+		// 实现猜——与 K8s 一步式同一张表。
+		Detail: mergeDetail(nil, j.ExecutionID, reconciled),
 	}
 	if status.OOMKilled {
-		res.Detail = map[string]any{"oom_killed": true}
+		detail, _ := res.Detail.(map[string]any)
+		if detail == nil {
+			detail = map[string]any{}
+		}
+		detail["oom_killed"] = true
+		res.Detail = detail
 		if res.Stderr != "" {
 			res.Stderr += "\n"
 		}
@@ -291,7 +348,10 @@ func (d *Docker) Exec(ctx context.Context, j backend.Job) (backend.Result, error
 }
 
 // create 创建容器（不启动）。
-func (d *Docker) create(ctx context.Context, j backend.Job) (string, error) {
+//
+// name 由调用方给（一步式作业名：ExecutionID 非空 ⇒ 确定性派生，issue
+// #121）；ExecutionID 非空时容器打 execution-id 标签（对账的认人点）。
+func (d *Docker) create(ctx context.Context, j backend.Job, name string) (string, error) {
 	var body createBody
 	body.Image = j.Image
 	body.Cmd = j.Args
@@ -306,13 +366,20 @@ func (d *Docker) create(ctx context.Context, j backend.Job) (string, error) {
 	}
 	body.HostConfig.Memory = j.Budget.MaxMemory
 	body.HostConfig.NetworkMode = dockerNetworkModeNone // Egress()=denied 的兑现点：每个作业都断网
+	if j.ExecutionID != "" {
+		body.Labels = map[string]string{executionIDLabel: j.ExecutionID} // 幂等对账的认人点
+	}
 
-	q := url.Values{"name": {"gak-" + strconv.FormatInt(time.Now().UnixNano(), 36)}}
+	q := url.Values{"name": {name}}
 	resp, err := d.engineRequest(ctx, http.MethodPost, "/containers/create", body, q)
 	if err != nil {
 		return "", err
 	}
 	defer func() { _ = resp.Body.Close() }()
+	if resp.StatusCode == http.StatusConflict {
+		// 容器名已被占：并发创建者先到了（对账与创建之间的竞态窗口）。
+		return "", errContainerNameConflict
+	}
 	if err := expectOK(resp); err != nil {
 		return "", err
 	}
@@ -330,12 +397,18 @@ func (d *Docker) create(ctx context.Context, j backend.Job) (string, error) {
 }
 
 // start 启动容器。
+//
+// 304 = 容器已在跑（引擎契约：already started）⇒ 幂等启动，不算错误
+// （接管既有容器时可能与原创建者撞上，见 issue #121）。
 func (d *Docker) start(ctx context.Context, id string) error {
 	resp, err := d.engineRequest(ctx, http.MethodPost, "/containers/"+id+"/start", nil, nil)
 	if err != nil {
 		return err
 	}
 	defer func() { _ = resp.Body.Close() }()
+	if resp.StatusCode == http.StatusNotModified {
+		return nil
+	}
 	return expectOK(resp)
 }
 

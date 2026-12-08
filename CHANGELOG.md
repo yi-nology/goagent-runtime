@@ -2,6 +2,493 @@
 
 > 本文件由 `matrix-tools/scripts/gen_changelogs.py` 从 git 历史生成，按 tag 切段、取每段内的 conventional commit 渲染。
 
+## [v0.14.3] — 2026-12-08
+
+### 修复(workflow)：runState 的并发声明与实现对齐——锁外只走锁保护读面（#128）
+
+workflow/state.go 声明「全部字段由 mu 保护」，但 engine.go 多处**无锁**读写
+runState 字段：Resume 读 status/pendingToken/pendingNode/pendingTarget、
+ReturnTo 读同一组、resumeGate 读 pendingNode/pendingTry/pendingDigest、
+resumeSub/returnToSub 读 pending 锚点、applySubResult 读 pendingTry/
+pendingTarget、Run 读 status/input/pending 锚点。当前实害＝否（每个入口
+loadState 新建 st，同 runID 并发由文档约束宿主串行化），但一旦宿主绕过串行化
+（Resume 与 Run 并发是直觉上容易写的形态）或未来有人在 execute 窗口外并发
+调用这些路径，就是真数据竞态，且 -race 只有并发真发生才报、门禁不拦。
+issue #128。
+改动（走 issue 建议切片 ①：逐点补 st.mu，锁窗口只盖字段访问、不盖执行）：
+- workflow/state.go：
+  - 并发声明改成**可实现**的形态：全部**可变**字段由 mu 保护，锁外只走本文件
+    的锁保护读面；runID 是身份锚点（构造后不再变、不参与并发写），可无锁读；
+  - 新增锁保护读面：pendingAnchor（挂起锚点的一次性快照：状态/令牌/节点/子
+    流程目标必须看到**同一时刻**的一致组合——逐字段各读一次会拼出「一半新
+    一半旧」的锚点，假令牌会让 fail-closed 的决策闸放行陈旧决策）、pending()、
+    statusValue()、inputValue()、statusView()；
+  - snapshotForPlan 改为自持锁（它读 Done/Status 两个可变字段）；buildFields
+    补「调用方须持锁」声明。
+- workflow/engine.go：Status / Run / Resume / ReturnTo / resumeGate /
+  resumeSub / returnToSub / applySubResult / Reopen 的锁外直读全部改走锁保护
+  读面（锁窗口只盖字段访问，节点执行体仍不持锁调用）。
+- workflow/doc.go 与 api-lifecycle.yaml：落「同一 runID 的并发入口（Run /
+  Resume / ReturnTo）须由宿主串行化」——状态**字段**的访问由 mu 保护，但**跨
+  入口的逻辑串行化**不是锁能兜的（cluster 的任务板认领就是这一层）。
+- 新增 workflow/state_race_test.go：把「声明」变成机器可判的东西。
+验证：
+- 新增两条用例：TestRunStateConcurrentAccessIsRaceFree（同一份 runState 的
+  写面（commit）与读面（snapshotForPlan / pending / statusValue / inputValue /
+  statusView）并发，-race 必须全绿）、TestConcurrentResumeAndRunSameRunID
+  （issue 点名的形态：同一 runID 的 Resume 与 Run 并发——不崩、不数据竞争、
+  失败只可能是可判的冲突/状态漂移）；
+- 反向验证（变异）：把 snapshotForPlan 改回「无锁直读字段」（修前形态）⇒
+  -race 报出数据竞争，原文：「WARNING: DATA RACE / Write at 0x… by goroutine
+  9: workflow.(*Engine).commit() state.go:414 / Previous read at 0x… by
+  goroutine 10: workflow.(*runState).snapshotForPlan() state.go:229」；恢复后绿；
+- GOWORK=off go vet ./... / go build ./... / go test ./... -count=1 全绿；
+  go test -race ./workflow/ -count=1 全绿；
+- 站点生成页按仓内流程重新生成（node site/scripts/gen_reference_pages.mjs——
+  生产代码行数变了，packages.md / llms.txt 必须同步）。
+未做（issue 边界）：
+- 未动 kernel checkpoint.StoreCAS 的单调判据；
+- 未改「同一 runID 的并发入口须由宿主串行化」这条约束本身（保留，并落进包
+  文档与 api-lifecycle 定级说明）。
+
+### 修复(cluster)：worker 路径的静默失败给出观测出口——List/Finish 失败上报宿主回调（#127）
+
+worker 路径上有两类失败被**静默吞掉**：任务板 List 失败（当作「无任务」继续睡）
+与结果收场 Finish 失败（裸 return，任务保持可恢复等接管重跑）。两类失败都
+**不产生事件**，而 Observer 只看事件面 ⇒ PG 抖动时整个集群集体空转、或某任务
+跨副本无限重试，从外部**完全不可诊断**（「卡死的集群从外部不可诊断」）。
+issue #127。
+现状（probe）：
+- cluster/worker.go claimReadyTask：`env.board.List` 失败 ⇒ `return
+  taskboard.Task{}, false`，worker 当作「无任务」继续睡——PG 持续抖动时整个
+  集群集体空转，零日志零信号；
+- cluster/worker.go runClaimedTask 收尾：`env.store.Finish` 失败 ⇒ 裸
+  return（注释说「任务保持可恢复状态，等接管重跑」）。重试判据本身对（幂等闸
+  兜重复施加），但结果事件持续写失败时同一任务进入跨副本无限重试循环，无观测
+  面能发现。
+改动（只加观测出口，重试/接管判据不动——issue 边界）：
+- 新增 cluster/workererror.go：
+  - 失败阶段词表：`"list"`（任务板读面）/ `"finish"`（结果收场）——稳定
+    词表，宿主可按此分流；
+  - workerErrorSink：失败观测出口 + 节流器。节流口径＝**同一会话同一阶段**
+    的连续失败——首次立刻上报；此后同一退避窗口（30s）内只报一次；窗口到期再
+    报一次且累计次数继续累加（次数进错误文本，宿主看得见「在持续失败」）；
+    成功一次即清零（下次失败重新立刻上报）。状态表有条目上限（1024），防长跑
+    进程无界增长；
+  - resultFinisher：结果收场面的窄接口（写结果事件 + 完成任务，同一事务）。
+- Cluster.Config 与 RemoteConfig 新增 `OnWorkerError func(err error, phase
+  string)`（可选；nil = 不回调）——形态与 agentloop.Config.OnEmitError 同款
+  （宿主自己落日志/打点，本包不替宿主决定观测形态）。
+- cluster/worker.go：
+  - claimReadyTask：List 失败 ⇒ 按节流口径上报（并**保留**原纪律：仍按「无
+    任务」下拍再来，不猜、不乱认领）；List 成功 ⇒ 清零计数；
+  - runClaimedTask：收场走新的 finishResult——失败**上抛**（任务保持可恢复、
+    等接管重跑，判据不变）+ 按节流口径上报；成功 ⇒ 清零计数；
+  - execEnv：board 由具体类型 `*pgstore.BoardStore` 改为接口面
+    `taskboard.RenewingBoard`（List/Claim/Release/Complete/Renew，pgstore 的
+    实现本就齐备），finisher 指向同一个 pgstore.Store——没有注入点就没法在仓内
+    用 fake 注入「持续失败」来证明回调被调。
+验证：
+- 新增 cluster/workererror_test.go（五条用例，fake board + fake finisher 注入
+  持续失败）：TestWorkerListFailureIsReported（读面失败必须上报、错误文本带原
+  始故障、且读不到任务板就不发起认领）、TestWorkerListFailureIsThrottled（连打
+  5 拍只回调 1 次；窗口内不再回调；退避到期再报且带累计次数）、TestWorkerFinish-
+  FailureIsReportedAndNotSwallowed（收场失败必须上抛且被上报；收场每次都真调
+  ——不因观测而跳过）、TestWorkerErrorCountResetsAfterSuccess（成功清零后下次
+  失败立刻上报、计数从 1 重新开始）、TestWorkerErrorPerSessionIsolation（不同会
+  话的失败各自计数）；
+- 反向验证（变异）：把 claimReadyTask 的 List 失败改回静默 `return
+  taskboard.Task{}, false`、把 finishResult 的上报去掉 ⇒ 五条用例全部转红，
+  报错原文：「任务板读失败必须上报：期望 1 次回调，got 0」「收场失败必须上报：
+  期望 1 次回调，got 0」——正是 issue 描述的「零观测信号」症状；恢复后转绿；
+- GOWORK=off go vet ./... / go build ./... / go test ./... -count=1 全绿；
+- 站点生成页按仓内流程重新生成（node site/scripts/gen_reference_pages.mjs——
+  生产代码行数变了，packages.md / llms.txt 必须同步）。
+未做（issue 边界）：
+- 未动重试/接管判据（List 失败仍按「下拍再来」、收场失败仍保持任务可恢复等接
+  管重跑）——本单只加观测出口，不加新失败策略；
+- 未对认领面（env.board.Claim）的失败单独开口：ErrTaken 是正常竞争（不是故
+  障），其余 Claim 失败极少，issue 点名的两处是 List 与 Finish。
+
+### 修复(errors)：错误构造出口单点化——stdlib errors 与 fmt.Errorf 归口 oekit/pkg/errors（#125）
+
+AGENTS.md 工程约定第 1 条要求「错误处理用 github.com/oekit/pkg/errors
+（New/Newf/Wrap），不混 stdlib errors」，但仍有 12 个生产文件混用 stdlib
+"errors" 与 fmt.Errorf。多数违规文件 import 的包名恰好叫 errors，肉眼难辨；
+功能无差别，但破坏「错误构造出口单点」纪律面（oekit errors 的 code/字段面与
+统计挂钩，漏网处静默降级为裸错误），且让逐文件核对变贵。issue #125。
+现状（probe）：
+- 生产文件（非 _test.go）import stdlib "errors" 的剩 4 个文件：
+  agentiface/agentloop.go、agentiface/contract.go、
+  artifactstore/artifactstoretest/artifactstoretest.go、bridge/llmchat/llmchat.go；
+- fmt.Errorf 残留 37 处，分布在 12 个文件：containerbackend/mountpolicy.go 5、
+  pgstore/schema.go 11、sqliteadapter/{store,exec,schema}.go 3/4/1、
+  bridge/einotool/einotool.go 4、bridge/einochat/convert/convert.go 2、
+  preset/preset.go 1、externalharness/{cli,codex,codex_parse}.go 2/1/1、
+  agentiface/contract.go 2。
+改动（只做装配层卫生；oekit errors 的判据本体不动）：
+- A 组：4 个文件的 stdlib "errors" import 换成 github.com/oekit/pkg/errors
+  （11 处 errors.New + 3 处 errors.Is；oekit errors 的 New/Is 与 stdlib 逐字等价）。
+- B 组：37 处 fmt.Errorf 归口——17 处无 %w 的改 errors.Newf（≡ fmt.Errorf 不带
+  %w）；20 处 %w 在末尾的改 errors.Wrapf(err, 格式, 其余实参)（≡
+  fmt.Errorf(格式+": %w", 实参..., err)）：错误文本逐字不变，errors.Is 全链仍可辨。
+- 唯一无逐字等价形态的一处：agentiface/contract.go 的
+  fmt.Errorf("执行体: %w（且补终态 %s 被宿主状态机拒绝: %v）", ...)——%w 在中间，
+  改 errors.Wrapf(err, "执行体（且补终态 %s 被宿主状态机拒绝: %v）", want, serr)：
+  错误链（err 仍可 errors.Is/As 判）保住，文本里的「: <err>」移到末尾。全仓无第二处
+  同形站点，也无用例匹配该文案。
+- artifactstore/artifactstoretest 的 stdlib import 一并收口（8 处 errors.Is，
+  语义等价）——issue 原文把它列为「errors.Is/As 判断用法属常规做法，不在违规面」，
+  但收口后门禁不留白名单缺口。
+- bridge/go.mod：github.com/oekit/pkg v0.61.5 由 indirect 升为直接依赖
+  （bridge 嵌套模块现在也走 oekit errors；版本不动，API 齐备）。
+防回潮（issue 建议切片 ③）：
+- 新增 agentiface/error_convention_gate_test.go：整仓生产代码（go/ast 解析，
+  含嵌套模块 bridge/ 与 artifactstore/s3/，白名单 examples/）不得 import stdlib
+  "errors"、不得调 fmt.Errorf；判据是机械计数（残留 stdlib errors 导入数 = 0 且
+  fmt.Errorf 调用数 = 0）。用例放在 #125 修复的包里——仓里没有「仓级包」，与
+  cluster/goroutine_gate_test.go（issue #123）同款处置。
+- scripts/check-dep-edges.sh 增加第二条判据：同样的 grep 闸（CI 的 test 作业已经
+  执行该脚本），并把两项计数打进输出。
+验证：
+- GOWORK=off go build ./... && GOWORK=off go vet ./... 全绿（主 module + bridge
+  嵌套模块）；
+- GOWORK=off go test ./... -count=1 全绿（主 module + bridge）；
+- bash scripts/check-dep-edges.sh ⇒「残留 stdlib errors 导入数 = 0，残留 fmt.Errorf
+  调用数 = 0」；
+- 反向验证（变异）：①把 artifactstore/artifactstoretest 的 import 改回 stdlib
+  "errors"、把 pgstore/schema.go 的一处 errors.Newf 改回 fmt.Errorf（两处都仍能
+  编译）⇒ 门禁用例转红，报错原文：「残留 stdlib errors 导入数 = 1（判据：必须 =
+  0）——../artifactstore/artifactstoretest/artifactstoretest.go:25」「残留
+  fmt.Errorf 调用数 = 1（判据：必须 = 0）——../pgstore/schema.go:349」；恢复后绿；
+  同一变异下 scripts/check-dep-edges.sh 也判红并打出同样的计数。
+- 站点生成物同步：node site/scripts/gen_reference_pages.mjs 重跑 ⇒
+  site/src/reference/packages.md 与 site/src/.vuepress/public/llms.txt 随依赖面/
+  行数事实更新（agentiface / artifactstoretest / bridge 三包 / preset 新增
+  oekit/pkg 依赖边）；npm run check:reference 与 check:links 均绿。
+
+### 修复(containerbackend)：会话 Exec 的调用方取消必须关流——Cancel 不再挂死到远端退出（#122）
+
+会话式 Exec（Docker hijack 与 K8s websocket）的**调用方取消不关流**：cancel 只改
+判据，不传到流 ⇒ 读侧醒不来 ⇒ Exec 挂死到**远端进程自己退出**为止。issue #122。
+现状（probe）：
+- containerbackend/dockersession.go：watcher 的「调用方取消」分支是空的（只有墙钟
+  分支执行 stream.Close()）；且 watcher 只在 Budget.WallClock > 0 时才挂——没有
+  墙钟预算时**根本没有 watcher**，取消完全无效（无限期挂死）；
+- containerbackend/k8sjobsessionexec.go：同款形态（websocket 通道不随 ctx 取消
+  传播 ⇒ watcher 显式关连接让读侧醒，但 Done 分支不关连接）；
+- 测试掩盖：externalharness/container 的 fakeSession 在 <-ctx.Done() 立即返回，
+  真实 hijack「取消不传播」的语义被替身抹掉。
+影响：
+- externalharness.Executor.Cancel 对容器会话后端**不成立**：默认 procxRunner 是
+  「取消=杀进程组」，接缝两侧语义不对称——Executor「取消由执行器收场」的承诺对
+  容器后端失约；
+- 取消后 goroutine + 连接被占住到远端退出；无 WallClock 时无限期；
+- 取消语义是控制面（control）的依赖：Cancel 返回成功但执行没停。
+改动（判据不动：取消语义 who-decides-what 已在 kernel/procx 定型，本仓只把
+「取消传到流」这最后一段接上）：
+- containerbackend/dockersession.go：watcher **总是**挂（墙钟 == 0 时不设定时器、
+  只听 Done）；「调用方取消」分支补上关流（stream.Close()）——**先定案再关流**的
+  顺序保持不变（取消的判据已由上游 ctx 定案，这里只负责把取消传到流；重新定案会
+  与 close 的竞态误判成传输故障——墙钟分支注释里的实录）；取消收场走取消判据
+  （errors.Wrap(ctx.Err()) ⇒ 可判为 context.Canceled），不再落成「传输故障」或
+  「终态不可判」；
+- containerbackend/k8sjobsessionexec.go：同款（总是挂 watcher + Done 分支关连接 +
+  取消收场走取消判据）；
+- containerbackend/dockersessionexec.go / k8sjobsessionexec.go：请求在途时被取消
+  ⇒ 按**取消**上抛，不再按「引擎不可达」（基础设施故障）上抛——取消中的请求失败
+  不是引擎故障（判据已定＝取消；exec 实例可能已被启动，进程级后果由容器生命周期
+  兜底，与墙钟收场同一口径）；
+- containerbackend/dockersessionfake_test.go：假引擎补 execStreams 计数（101 应答
+  **发出后**计数）——取消用例据此在**读侧阻塞中**取消（留一段收口时间让客户端把
+  应答收完），不靠 sleep 猜时机；
+- 新增 containerbackend/session_cancel_test.go：两条用例（Docker hijack 与 K8s
+  websocket），替身是「Read 永久阻塞、只有 Close 能醒」的真实形态
+  （fakeDockerHost 的 hang / fakeKube 的 sessExecHang）。
+验证：
+- TestDockerSessionCancelClosesStream / TestK8sSessionCancelClosesStream：断言调用
+  方取消后 Exec 在有限时间内返回 cancelled（errors.Is(err, context.Canceled)），
+  而不是传输故障/终态不可判，更不是挂死；
+- 反向验证（变异）：把两处 watcher 的「取消 ⇒ 关流」分支去掉（修前形态）⇒ 用例
+  转红，报错原文：「调用方取消后 Exec 必须在有限时间内返回（不得挂死到远端进程自然
+  退出）」（该次运行耗时 5.16s——正是 issue 描述的「Cancel 挂死到远端进程自然
+  退出」；恢复后两条用例 0.47s 通过）；
+- CI 上首跑暴露的一处竞态已修：取消若落在「exec 启动请求在途」，原实现报的是
+  「引擎不可达」（基础设施故障）——现在按取消上抛（见上），用例另留 150ms 收口
+  时间确保取消落在读侧；
+- 既有墙钟收场用例（dockersession_test.go TestDockerSessionBudget、k8sjobsession_test.go
+  「客户端墙钟：通道挂起时收场」）全部照常绿（判据顺序未动）；
+- GOWORK=off go build ./... / go vet ./... / go test ./... -count=1 全绿，
+  go test -race ./containerbackend/ -count=1 全绿；
+- 站点生成页按仓内流程重新生成（生产代码行数变了，packages.md / llms.txt 必须同步）。
+未做：
+- 未改取消语义本身（who decides what 归 kernel/procx）：本单只把「取消传到流」这
+  最后一段接上；
+- 未做进程级收场：hijack 关了连接后远端进程可能仍在跑（容器活着它就活着）——
+  这是另一层（进程级预算请调用方在 argv 里自管），按 issue 边界本切片先保「调用方
+  不等死」；
+- 未改 externalharness/container 的 fakeSession：它替的是**契约**（取消即返回），
+  换替身不会增加覆盖（只会挂死）——病灶在 containerbackend 这一层，已由新的
+  「阻塞流」用例钉住；
+- 未做真引擎实测：判据面是假引擎（httptest + hijack/websocket 替身）；真 Docker /
+  真集群上的取消传播行为需真机复跑。
+Refs #122
+
+### 修复(containerbackend/docker)：一步式 Exec 接上 ExecutionID 幂等契约——重试不再产生双份作业（#121）
+
+kernel backend.Job.ExecutionID 的幂等契约（后端用它派生稳定资源名并在创建前对账
+……不会产生第二份作业）在三份任务式后端里，唯独 Docker 一步式缺席。issue #121。
+现状（probe）：
+- containerbackend/docker.go 的 Exec 全程不读 j.ExecutionID；
+- create：容器名是 "gak-" + 纳秒随机（不对账、不打标签）——「创建已发出但响应
+  丢失」的重试按另一个名字建第二份容器；
+- 对照（机制都是现成的）：K8s 一步式 k8sjobidem.go 全套（确定性作业名 +
+  harness.io/execution-id 标签 + 对账先行）、Docker 会话面 dockersession.go
+  （确定性派生容器名 + reconcileSessionContainer 对账 + 打标）。
+影响：Docker 后端上「创建已发出但响应丢失」的重试 = **同一业务动作第二份容器
+在跑**（副作用双施），TTL/清理都不兜这层；与 kernel 契约文本不符，也与同一
+引擎的会话面行为不一致。
+改动（机制与 K8s 一步式同一张，不新发明）：
+- 新增 containerbackend/dockeridem.go（与 k8sjobidem.go 同一放置纪律）：
+  - oneShotContainerName：ExecutionID 非空 ⇒ 确定性派生容器名（gak-job- 前缀 +
+    散列尾，与 K8s 一步式作业名**同一张派生表**——同一业务动作在两个后端派生
+    同名，对账互不误伤）；空 ⇒ 纳秒随机名（非幂等路径，契约已声明）；
+  - reconcileOneShotContainer：创建前按派生名 inspect——404 ⇒ 照常创建；命中且
+    execution-id 标签相符 ⇒ 接管既有容器等它的终态（返回既有作业的结果，不
+    重跑）；标签不符 ⇒ 拒绝（绝不动别人的容器）；查询失败 ⇒ 拒绝（fail-closed）；
+  - containerOwnedBy：标签核对判据抽成**一张两处用**（一步式作业面 / 会话驻留
+    面），会话面原判据改走它（口径同一）；
+  - mergeDetail：幂等事实（execution_id / reconciled）进 Detail（与 K8s 一步式
+    同一张表，宿主按键读）。
+- containerbackend/docker.go：Exec 走「对账 → 创建/接管 → 启动 → wait → logs →
+  清理」；创建带 execution-id 标签；容器名被占（409）⇒ 对账与创建之间的竞态
+  窗口，补一次对账后接管（与 K8s 的 409 落点同一纪律）；**创建结果不明（传输
+  失败/5xx）⇒ 不删容器**（可能已被并发重试接管并启动，删了会砍掉在跑的作业
+  ——与 K8s 的 uncertain 落点同一 fail-safe 姿态）；接管既有容器时按「启动过
+  没有」决定要不要替它启动（原创建者在「创建应答丢失」时从没走到 start，它还
+  是惰性的）；start 容忍引擎的 304（已在跑 = 幂等启动，不是错误）；收尾按容器
+  ID 删（不按名字误删后来者）。
+- containerbackend/dockersession.go：inspect 切片补容器 ID 与 StartedAt（从未
+  启动的容器 StartedAt 是零值时间——「建了没启动」与「跑完了」的分界）；会话
+  对账改走共享的归属判据。
+- containerbackend/containerbackend_test.go：假引擎升级为**容器名册**（双键
+  id/name），并补三个仿真面：createLost（创建落对象后回 504 = 应答丢失）、
+  createRace（并发创建者先到 ⇒ 创建回 409）、名字被占回 409。
+验证：
+- 新增 containerbackend/dockeridem_test.go（七条用例）：
+  TestDockerExecResponseLostRetry（验收 1+2：应答丢失后重试 ⇒ 引擎里只有一份
+  容器、重试返回既有作业的结果且 Detail.reconciled=true）、
+  TestDockerExecReconcileBeforeCreate（验收 3：已存在时不发创建请求）、
+  TestDockerExecExecutionIDStableName（验收 4：同一标识派生同名）、
+  TestDockerExecConcurrentCreateRace（409 竞态窗口 ⇒ 补对账后接管）、
+  TestDockerExecExecutionIDLabelBinding（容器名与标签都绑定执行标识）、
+  TestDockerExecForeignContainerRefused（同名但标识不符 ⇒ 拒绝且不动它）、
+  TestDockerExecWithoutExecutionID（空标识保持非幂等现状）；
+- 反向验证（变异）：①把 Exec 的对账关掉（条件改成恒假，即修前形态）⇒ 用例
+  转红，报错原文：「重试后引擎里只允许一份容器（创建请求总共一次）：2」——
+  正是 issue 描述的「重试产生双份作业」；②把创建的执行标识标签去掉 ⇒ 转红：
+  「重试必须接管既有容器：containerbackend: 对账命中同名容器
+  gak-job-run-42-a1b2c3-12db7873efae 但执行标识不符（got="" want="run-42-a1B2c3"）
+  ——拒绝，绝不动别人的容器」；恢复后两绿；
+- GOWORK=off go build ./... / go vet ./... / go test ./... -count=1 全绿，
+  go test -race ./containerbackend/ -count=1 全绿；
+- 站点生成页按仓内流程重新生成（node site/scripts/gen_reference_pages.mjs——
+  生产代码行数变了，packages.md / llms.txt 必须同步）。
+未做：
+- 未给「创建结果不明」的孤儿容器加 TTL/reaper 兜底：Docker Engine 没有原生
+  TTL（会话面的兜底是进程内 reaper），本单只保「重试接管不双份」；宿主侧
+  运维（docker rm）兜底这一层，与会话面已有的边界声明同一口径；
+- 未把终态结果跨进程持久化（重试拿到的是**在跑/已跑完的容器**的结果，不是
+  历史账本）——业务级去重归宿主与 SideEffect 台账，本仓只兑现机制面；
+- 未做真 Docker 引擎实测：判据面是假引擎 + 合成容器名册；真引擎上的
+  「按名 inspect / 304 / 409」行为需真机复跑（用例已按引擎契约建模）。
+Refs #121
+
+### 修复(containerbackend/k8s)：409 冲突落点复核 execution-id 标签——不对别人的对象等终态（#132）
+
+K8s 两条路径上，对账命中都核对 executionIDLabel（「绝不对别人的对象等终态」），
+但 409 冲突落点跳过了这道复核。issue #132。
+现状（probe）：
+- containerbackend/k8sjob.go：创建 409 ⇒ reconciled = true，补读一次对象 UID 就开始
+  对着它等终态，**不核对命中对象的标签**；
+- containerbackend/k8sjobsession.go：同款形态（409 后补读 Pod UID 继续建会话）。
+风险面：作业名由 k8sStableJobName(ExecutionID) 确定性派生 ⇒ 需要同 ExecutionID 才
+同名，风险低；但标签复核存在的意义正是防「同名的非本 executions 家族对象」（集群
+里别的控制器/人工创建的同名对象、标签缺失的历史对象），409 路径在这类形态下会对着
+一个非本动作的对象等终态、**并按 UID 前置条件删它**（UID 就是它的 ⇒ 前置条件拦
+不住）——与同仓对账闸的判据不对称。
+改动（判据不动，只把 409 窗口接进同一套复核）：
+- containerbackend/k8sjob.go：409 落点补读对象后核对 executionIDLabel == j.ExecutionID
+  ——不符 ⇒ fail-closed 拒绝（ErrAPICall，文案与 k8sReconcileJob 同一口径：
+  「执行标识不符……不对别人的对象等终态」）；复核读不到（查询失败）/ 对象已不存在 ⇒
+  同样拒绝（无法确认归属 ⇒ fail-closed，与对账闸「查询失败 ⇒ 拒绝创建」同一纪律）。
+  拒绝路径上不设 jobUID ⇒ 收场时**不会**按 UID 删掉那个对象（本次创建的禁网策略仍
+  照常回收，不留孤儿策略）。
+- containerbackend/k8sjobsession.go：同款复核（Pod 面），不符 ⇒ 拒绝建会话 + 回收
+  本次创建的策略；读不到/已不存在同样拒绝。
+- containerbackend/k8sjobfake_test.go / k8sjobsessionfake_test.go：假集群补 409 归属
+  仿真面（jobConflictLabels / podCreateStatus / podConflictLabels）——用来造「同名
+  但不带执行标识标签」的对象（历史对象 / 别的控制器建的）。
+验证：
+- 新增 containerbackend/k8sconflict_test.go 两条用例：TestK8sExecConflictForeignObjectRefused
+  （一步式：409 命中非本执行标识的作业 ⇒ 拒绝、不删它、复核之外不再轮询）、
+  TestK8sSessionConflictForeignPodRefused（会话面：409 命中非本执行标识的 Pod ⇒ 拒绝、
+  不删它、本次创建的策略照常回收）；
+- 反向验证（变异）：把 k8sjob.go 的 409 落点回退成修前形态 ⇒ 用例转红，报错原文：
+  「409 命中非本执行标识的作业必须拒绝（fail-closed），不得对着它等终态」（该次运行
+  耗时 30s——正是坏实现对着别人的对象死等终态的症状）；把 k8sjobsession.go 回退 ⇒
+  「409 命中非本执行标识的 Pod 必须拒绝，绝不对着它建会话」；恢复后两绿；
+- 既有幂等用例（k8sjobidem_test.go：409 同标识竞态路径、响应丢失重试、名字稳定性、
+  标签绑定）全部照常绿；
+- GOWORK=off go build ./... / go vet ./... / go test ./... -count=1 全绿；
+- 站点生成页按仓内流程重新生成（node site/scripts/gen_reference_pages.mjs——
+  生产代码行数变了，packages.md / llms.txt 必须同步）。
+未做：
+- 未改命名派生与对账判据本体（归 kernel/同仓既有机制，本单只把 409 窗口接进复核）；
+- 未放宽 409 落点的 fail-closed 姿态：复核读不到也拒绝（宁可响亮失败，不对着身份
+  不明的对象等终态）；
+- 未做真集群实测：判据面是假 apiserver（httptest）；真实集群里 409 落点的标签
+  复核行为需真机复跑。
+Refs #132
+
+### 修复(containerbackend)：挂载判据补平台边界声明——Windows 宿主不受支持要说清楚（#135）
+
+MountPolicy 的判据是 POSIX 语义（绝对路径 + 两端不含「:」），面向 Linux 引擎。
+Windows 宿主上的路径（盘符 "C:\data"）必然命中「:」一票拒绝 ⇒ Windows 宿主上
+的挂载**整体不可用**。issue #135。
+现状（probe）：
+- containerbackend/mountpolicy.go:50-58：形态判据一票拒绝「:」、path.Clean/path.IsAbs
+  判绝对路径——两条各自都对（引擎目标是 Linux 容器），叠加效果是「Windows 宿主 +
+  挂载 = 全部拒绝」；
+- 但 MountPolicy 注释与包文档只论证了 Linux 语义，没写这条平台边界；
+- 宿主在 Windows 上装配挂载拿到的是「含『:』」的误导性错误（真实原因是平台
+  不支持，不是声明含冒号）。
+改动（判据不动，只补声明面与解释面）：
+- containerbackend/mountpolicy.go：文件头与 MountPolicy 注释补「平台边界」一节
+  （本后端面向 Linux 引擎；Windows 宿主路径不支持挂载；fail-closed 正确但不
+  假装覆盖）；新增 windowsHostHint(goos)：Windows 宿主上给形态错误追加一句
+  「当前宿主是 Windows：…Windows 宿主路径不受支持（盘符含「:」）」，别的平台
+  不加（不制造噪声）。goos 入参是为了判据面可测（CI 跑在 Linux 上，Windows
+  形态的文案也得被用例钉住）；
+- containerbackend/docker.go：包文档补同一节边界声明（宿主视角的第一落点）。
+- 判据本身**一字未动**：仍是一票拒绝、仍是 ErrMountDenied、仍是创建阶段拒绝
+  （先于任何引擎调用）；**不引入 filepath 改造**（那等于宣布支持 Windows 挂载，
+  是另一个话题）。
+验证：
+- 新增用例 containerbackend/mountpolicy_test.go 的 TestMountPolicyWindowsHostBoundary
+  四条子用例：判据不动（Windows 宿主路径照旧 ErrMountDenied 拒绝）/ Windows 宿主
+  必须补平台提示 / 非 Windows 宿主不加噪声 / 两种命中形态可分辨（盘符含「:」
+  vs 相对路径非绝对）；
+- 反向验证（变异）：把 windowsHostHint 改回恒返回空串（修前形态）⇒ 用例转红，
+  报错原文：「Windows 宿主上必须补平台提示（真实原因是平台不支持，不是声明含
+  冒号）」；恢复后转绿；
+- 文案原文（darwin 宿主，平台提示按设计不出现）：「挂载 "C:\\data"→"/data"
+  含「:」——会被引擎当 bind 选项解析: containerbackend: 挂载被安全策略拒绝」；
+- GOWORK=off go build ./... / go vet ./... / go test ./... -count=1 全绿；
+- 站点生成页按仓内流程重新生成（node site/scripts/gen_reference_pages.mjs——
+  生产代码行数变了，packages.md / llms.txt 必须同步）。
+未做：
+- 未改判据：fail-closed 与「Windows 宿主路径整体拒绝」的**结果**一字未动；
+- 未引入 filepath 改造（那等于宣布支持 Windows 挂载，属另一个话题）；
+- 未在 Linux 宿主上追加 Windows 提示（不制造噪声：静态边界声明已在文档面，
+  动态提示按宿主平台给）；
+- 未做真机/真凭据实测：判据面是假引擎 + 合成声明；真实 Windows 宿主上的
+  文案形态需在 Windows 机器上复跑（用例已按 goos 入参钉住该分支）。
+Refs #135
+
+### 修复(externalharness)：ExecutionID 从 ExecutionRef 透传进 Invocation——容器幂等链路不再是死路（#120）
+
+externalharness.Invocation.ExecutionID 的文档承诺与实现断裂：全仓没有任何生产代码给它赋值，容器 Runner 的幂等链路在真实接线中是死路。issue #120。
+现状：
+- externalharness/adapter.go 的字段文档明写「Executor 从 delegate.ExecutionRef 填入；容器 Runner 可据此派生稳定资源名/幂等键」；
+- externalharness/executor.go Start() 收到 ref delegate.ExecutionRef 后从未把 ref.Execution 写进 inv.ExecutionID（全文件 0 处引用 ExecutionID）；
+- ⇒ 容器 Runner 的派生分支 `if spec.ExecutionID == "" && inv.ExecutionID != ""` 在真实流里恒假，SessionSpec.ExecutionID 恒空、SessionCall.CallID 恒为空串；
+- ⇒ 每次经容器 Runner 的执行都落在**非幂等路径**上：创建响应丢失后重试会产生第二份驻留环境（仅 TTL 兜底回收，前一份白占）；Detail["call_id"] 对账锚恒空，宿主无法按 execution 归并。与 AGENTS.md 的幂等纪律（跨副本接管靠稳定键）相悖，而文档声称已兑现。
+改动：
+- externalharness/executor.go Start()：adapter.Invocation(...) 之后补 `inv.ExecutionID = string(ref.Execution)`——身份由 kernel 铸造（delegate.ExecutionRef），本仓只做**透传接线**，不发明第二套身份；
+- 身份只有一处来源：Adapter 自填的同名字段一律被覆盖（两个身份源就是两套口径）；
+- 核对并写明 inv.Session 的口径（issue 建议切片 1 的第二个问句）：它是**外部执行体侧**的会话标识（Harness 自己的会话，由宿主经 Request.Constraints 带入），不是委派身份，也不在 kernel 的 ExecutionRef / Request 里 ⇒ 仍归 Adapter 自填，与 ExecutionID 不是一回事 ⇒ 不改。
+验证：
+- 新增 externalharness/container/runner_test.go 的端到端用例 TestExecutorExecutionIDReachesContainerSpec（Executor.Start → 容器 Runner）：断言 ① Invocation.ExecutionID == "exec-1"（身份从 ExecutionRef 透传）② SessionSpec.ExecutionID 非空、派生成 "harness-" 前缀的合法标签（spec.Validate 绿）③ SessionCall.CallID == "exec-1"（对账锚不再恒空）④ 同一 ExecutionRef 重跑派生的幂等键**稳定** ⑤ 不同 ExecutionRef 派生**不同**幂等键；
+- 变异验证（先红后绿）：把 `inv.ExecutionID = string(ref.Execution)` 改回不赋值 ⇒ 用例红，报错原文复现 issue 症状（`Invocation.ExecutionID = ""，want "exec-1"（身份没从 ExecutionRef 透传）`）；恢复后绿；
+- 既有 runner_test 的手工注入（ExecutionID: "exec-1"）保留为**单测面**（直接测 Runner 的派生逻辑），端到端面由新用例覆盖；
+- GOWORK=off go build ./... / go vet ./... / go test ./... -count=1 全绿；站点生成页按仓内流程重新生成。
+未做：
+- 未改 kernel 侧 delegate 契约（身份铸造归 kernel，本仓只做透传接线，issue 边界）；
+- 未改 adapter.go 的 Invocation.Session 口径（外部会话归 Adapter，结论见上）；
+- 未改容器 Runner 的派生逻辑（stableExecutionID 已在，断点只在 Executor 一行）；
+- 未改 SessionCall.CallID 的语义（它一直就是执行身份，问题是取值恒空，现在通了）；
+- 未做真容器 / 真集群实测：判据面是仓内 fake 会话 + fake 后端（对账先于创建的机制在 containerbackend 侧，本单只保证 ExecutionID 能到达它）；真引擎面由 CI 的既有集成作业覆盖。
+Refs #120
+
+### 修复(externalharness/container)：完成优先——已跑完的执行不再被改判成 cancelled/timeout（#134）
+
+容器 Runner 在收尾瞬间用 ctx 的事后状态改判结果：进程已正常跑完、结果已在手，却因 ctx 恰在那一瞬间被取消/到期被打上「没跑完」的标记。issue #134（正文标注「待确认是否有意」，二选一）。
+现状（externalharness/container/runner.go）：
+- `if timedOut(res, callCtx) { out.TimedOut = true }` 与 `if ctx.Err() == context.Canceled { out.Cancelled = true }` 是在**执行结果已经在手之后**才去看 ctx 的状态；
+- ⇒ 结果、退出码、输出都在（res.OK=true / ExitCode=0 / stdout 完整），却被 Executor 的 applyProcessFacts 改判成 cancelled/timeout + partial——Detail 里的事实（result 已产出）与分类（cancelled）自相矛盾。
+裁定（对齐 procx 侧既判口径，issue 正文倾向对齐 procx）：
+- procx（oekit/pkg）的口径：超时/取消只在**执行失败路径**上分类——进程自己正常跑完（waitErr == nil）时**不看 ctx 的事后状态**（收尾瞬间 ctx 被取消/到期不改判）；非零退出、被中止的失败路径才按 ctx 分类（本地 deadline 先判 → ErrTimeout，调用方取消 → ErrCanceled）。
+- 故取 issue 的第 2 条「完成优先」：执行体**自己正常跑完**（无执行错误 + res.OK）时不再叠加 ctx 的事后标记；执行失败路径（非零退出 / 预算到点 / 通道报错）才判。
+- 后端自报的墙钟预算超限（Result{OK:false, Detail{budget_exceeded:"wall_clock"}}，三份容器实现的收场面）是**执行事实**，不是竞态改判——照旧认 timeout。
+改动：
+- externalharness/container/runner.go：新增 completed(execErr, res)（干净完成的判据）与 budgetExceeded(res)（后端自报的预算超限事实）两个小函数；把超时/取消判定收进 `if !completed(execErr, res)` 门内；
+- externalharness/container/runner.go：timedOut 拆出「后端事实」与「ctx deadline」两层，判定口径不变，只是把事实与事后状态分开；
+- 语义变化仅限 issue 指出的那个窗口：执行体已正常跑完时，ctx 在收尾瞬间被取消/到期不再改判结果。截断 / 超时 / 取消的其余判定口径、Executor 侧的进程事实覆盖机制不动（issue 边界）。
+验证：
+- 新增 externalharness/container/runner_test.go 两条回归用例：TestRunnerCompletionWinsOverLateCancel（执行体跑完后、返回结果前取消 ctx ⇒ 断言不出现 Cancelled/TimedOut、结果与退出码不动）、TestRunnerCompletionWinsOverLateDeadline（本地墙钟到点与执行体收尾同一时点、且执行体交回成功结果 ⇒ 断言不出现 TimedOut）；
+- fakeSession 加 execHook 钩子（竞态窗口只能靠它在返回结果前触发取消/到期来稳定复刻，不用 sleep 撞时序）；
+- 变异验证（先红后绿）：把判定门改回旧实现（不看完成事实）⇒ 两条全红，报错原文复现 issue 症状（`已跑完的执行被改判成 cancelled: {Stdout:done Stderr: ExitCode:0 TimedOut:false Cancelled:true ...}`、`已跑完的执行被改判成 timedout: {... TimedOut:true ...}`——结果与退出码都在，却被标成「没跑完」）；恢复后绿；
+- 既有 TestRunnerMapsTimeoutAndTruncation（后端自报 budget_exceeded ⇒ timeout）与 TestRunnerMapsCancel（取消 ⇒ cancelled）保持绿；
+- GOWORK=off go build ./... / go vet ./... / go test ./... -count=1 全绿；站点生成页按仓内流程重新生成。
+未做：
+- 未改 procx 侧（oekit/pkg 的既有口径就是本单对齐的基准）；
+- 未改 Executor 的 applyProcessFacts（进程事实覆盖机制不动，issue 边界）；
+- 未改后端自报预算超限的判定（那是执行事实，与竞态无关）；
+- 未做真容器 / 真集群实测：判据面是仓内 fake 会话（该竞态窗口无法用真后端稳定复现，procx 侧同样把判据抽成函数逐条钉死）；真引擎面由 CI 的既有集成作业覆盖。
+Refs #134
+
+### 修复(externalharness)：字节边界截断回退到码点边界——中文输出不再被腰斩（#133）
+
+三处按**字节**截断的路径会把多字节 UTF-8 切在码点中间，产出非法 UTF-8 进用户可见面。issue #133。
+现状：
+- externalharness/executor.go tail()：`"…" + s[len(s)-limit:]`（stderr 尾部 → Reason）；
+- externalharness/codex_parse.go truncateText()：`s[:max] + "…"`（不可解析的 JSONL 行样本）；
+- externalharness/container/runner.go：`out.Stdout[:inv.MaxStdout]`（容器 stdout 采集上限）。
+⇒ 外部执行体的输出是任选编码的字节流，中文（UTF-8 三字节/字）在切点落在码点中间时被腰斩：下游 JSON 序列化产出 \ufffd 替换符，事件面 / Trace / 宿主日志里的截断样本不可读、不可 grep。
+改动：
+- 新增 externalharness/truncate.go：TruncateHead / TruncateTail 两个共用小工具——先按字节上限粗切，再按 utf8.RuneStart 对齐码点边界（头部往回退、尾部向前找起点）；口径与 oekit/pkg procx 的 tailSnippet 同源（oekit/pkg#419 / agent#57 的判词）；
+- 三处改调共用工具：executor.go tail()、codex_parse.go truncateText()、container/runner.go 的 stdout 采集上限截断；
+- 长度语义按字节保留（内存上限不吃亏），只修边界：回退只会让结果更短（最多少一个码点），不会超过上限；
+- StdoutTruncated 标记语义不变（截断事实照旧结构化透出）。
+验证：
+- 新增 externalharness/truncate_test.go：TestTruncateHeadKeepsRuneBoundary / TestTruncateTailKeepsRuneBoundary（切点故意落在汉字中间 ⇒ 断言结果仍是合法 UTF-8 且切点对齐码点边界）、TestTruncateKeepsShortInputUntouched、TestTruncateKeepsASCIIIntact、TestTailKeepsRuneBoundary（Reason 侧）、TestTruncateTextKeepsRuneBoundary（codex 样本侧）；
+- externalharness/container/runner_test.go 新增 TestRunnerStdoutTruncationKeepsRuneBoundary（4 字节上限 + "你好世界" ⇒ 断言 stdout 截成合法的 "你" 而非半个字）；
+- 变异验证（先红后绿）：把三处改回按字节硬切 ⇒ 五条用例全红，报错原文含非法 UTF-8 字节（`tail() 的结果不是合法 UTF-8: "…\xb8\xad中中中…"`、`截断后的 stdout 不是合法 UTF-8: "你\xe5"`）；把共用工具改回按字节硬切 ⇒ 工具级用例同样全红（`截断结果不是合法 UTF-8: "外部\xe6"`）；恢复后全绿；
+- GOWORK=off go build ./... / go vet ./... / go test ./... -count=1 全绿；站点生成页按仓内流程重新生成（packages.md / llms.txt）。
+未做：
+- 未改截断上限值与触发面（issue 边界：只修码点安全）；
+- 未改输入本身是坏字节时的行为（不猜编码、不修复非法输入，只保证不把完整码点切成两半）；
+- 未改 procx 侧（oekit/pkg 的 tailSnippet 已是同款口径，本仓只对齐不重写）。
+Refs #133
+
+- 文档(changelog)：预写 v0.14.3 待发版段（外部执行面 + 容器后端 + 错误约定 + 并发口径）
+
+本段覆盖自 v0.14.2 之后的 10 条修复，按生成器口径渲染（--next-version v0.14.3）：
+- #133 externalharness 字节边界截断回退到码点边界（中文输出不再被腰斩）
+- #134 externalharness/container 完成优先：已跑完的执行不再被改判 cancelled/timeout
+- #120 externalharness Invocation.ExecutionID 从 ExecutionRef 透传（容器幂等链路不再是死路）
+- #121 containerbackend/docker 一步式 Exec 接上 ExecutionID 幂等契约（重试不再产生双份作业）
+- #122 containerbackend 会话 Exec 调用方取消必须关流（Cancel 不再挂死到远端退出）
+- #132 containerbackend/k8s 409 冲突落点复核 execution-id 标签
+- #135 containerbackend MountPolicy 补 Windows 平台边界声明与文案
+- #125 errors 构造出口单点化（stdlib errors / fmt.Errorf 归口 oekit/pkg/errors）
+- #127 cluster worker 静默失败给出观测出口（OnWorkerError + 节流上报）
+- #128 workflow runState 并发声明与实现对齐（锁外只走锁保护读面）
+本提交只改 CHANGELOG.md 与站点投影生成物（site/src/.vuepress/public/llms.txt、
+site/src/reference/releases.md），不改任何生产代码；历史段的手写发布说明原样保留
+（纯增量）。
+
 ## [v0.14.2] — 2026-12-08
 
 ### 修复(cluster)：等待起点按投递顺序排队——同会话并发投递不再拿到别人的结果

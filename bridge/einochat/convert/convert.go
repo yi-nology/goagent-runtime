@@ -15,10 +15,10 @@ package convert
 
 import (
 	"encoding/json"
-	"fmt"
 
 	"github.com/cloudwego/eino/schema"
 	ejsonschema "github.com/eino-contrib/jsonschema"
+	"github.com/oekit/pkg/errors"
 
 	"github.com/yi-nology/goagent-runtime/chat"
 )
@@ -38,7 +38,7 @@ func ToEinoMessages(msgs []chat.Message) ([]*schema.Message, error) {
 		case chat.RoleTool:
 			out = append(out, schema.ToolMessage(m.Content, m.ToolCallID))
 		default:
-			return nil, fmt.Errorf("convert: 未知 role %q（chat 词表外，拒绝猜测）", m.Role)
+			return nil, errors.Newf("convert: 未知 role %q（chat 词表外，拒绝猜测）", m.Role)
 		}
 	}
 	return out, nil
@@ -87,7 +87,7 @@ func ToEinoTools(specs []chat.ToolSpec) ([]*schema.ToolInfo, error) {
 		if s.Parameters != "" {
 			var sch ejsonschema.Schema
 			if err := json.Unmarshal([]byte(s.Parameters), &sch); err != nil {
-				return nil, fmt.Errorf("convert: 工具 %q 的 Parameters 不是合法 JSON Schema: %w", s.Name, err)
+				return nil, errors.Wrapf(err, "convert: 工具 %q 的 Parameters 不是合法 JSON Schema", s.Name)
 			}
 			info.ParamsOneOf = schema.NewParamsOneOfByJSONSchema(&sch)
 		}

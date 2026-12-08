@@ -15,7 +15,6 @@ package artifactstoretest
 
 import (
 	"context"
-	"errors"
 	"fmt"
 	"io"
 	"strings"
@@ -23,6 +22,7 @@ import (
 	"testing"
 
 	"github.com/oekit/concurrency/async"
+	"github.com/oekit/pkg/errors"
 
 	"github.com/yi-nology/goagent-kernel/artifact"
 

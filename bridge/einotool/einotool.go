@@ -14,9 +14,9 @@ package einotool
 import (
 	"context"
 	"encoding/json"
-	"fmt"
 
 	"github.com/cloudwego/eino/components/tool"
+	"github.com/oekit/pkg/errors"
 	"github.com/yi-nology/goagent-runtime/pipeline"
 )
 
@@ -25,10 +25,10 @@ import (
 func Adapt(ctx context.Context, t tool.InvokableTool) (pipeline.Tool, error) {
 	info, err := t.Info(ctx)
 	if err != nil {
-		return pipeline.Tool{}, fmt.Errorf("einotool: Info 失败: %w", err)
+		return pipeline.Tool{}, errors.Wrapf(err, "einotool: Info 失败")
 	}
 	if info == nil {
-		return pipeline.Tool{}, fmt.Errorf("einotool: Info 返回 nil")
+		return pipeline.Tool{}, errors.Newf("einotool: Info 返回 nil")
 	}
 
 	tl := pipeline.Tool{
@@ -44,13 +44,13 @@ func Adapt(ctx context.Context, t tool.InvokableTool) (pipeline.Tool, error) {
 		// 自己的 roundtrip 不变量（见 eino schema/tool.go 的 MarshalJSON）。
 		raw, merr := json.Marshal(info)
 		if merr != nil {
-			return pipeline.Tool{}, fmt.Errorf("einotool: 工具 %q 信息序列化失败: %w", info.Name, merr)
+			return pipeline.Tool{}, errors.Wrapf(merr, "einotool: 工具 %q 信息序列化失败", info.Name)
 		}
 		var shaped struct {
 			JSONSchema json.RawMessage `json:"json_schema"`
 		}
 		if err := json.Unmarshal(raw, &shaped); err != nil {
-			return pipeline.Tool{}, fmt.Errorf("einotool: 工具 %q 参数模式提取失败: %w", info.Name, err)
+			return pipeline.Tool{}, errors.Wrapf(err, "einotool: 工具 %q 参数模式提取失败", info.Name)
 		}
 		if len(shaped.JSONSchema) > 0 {
 			// 两种版本形态都接：eino 某些版本把 json_schema 序列化成字符串

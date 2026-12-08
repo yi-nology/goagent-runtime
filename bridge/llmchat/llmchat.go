@@ -20,12 +20,12 @@ package llmchat
 
 import (
 	"context"
-	"errors"
 	"io"
 
 	"github.com/cloudwego/eino/components/model"
 	"github.com/cloudwego/eino/schema"
 	"github.com/oagentkit/llm"
+	"github.com/oekit/pkg/errors"
 	"github.com/yi-nology/goagent-runtime/bridge/einochat/convert"
 	"github.com/yi-nology/goagent-runtime/chat"
 )

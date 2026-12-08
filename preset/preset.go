@@ -33,6 +33,8 @@ import (
 	"fmt"
 	"strings"
 
+	"github.com/oekit/pkg/errors"
+
 	"github.com/oagentkit/agent/blackboard"
 
 	"github.com/yi-nology/goagent-runtime/agentloop"
@@ -142,7 +144,7 @@ type Expert struct {
 func MultiAgent(ctx context.Context, cfg runtime.Config, experts []Expert,
 	board *blackboard.Board, opts *blackboard.ConveneOptions) (*blackboard.ConveneResult, error) {
 	if len(experts) == 0 {
-		return nil, fmt.Errorf("preset: MultiAgent 至少要有一位专家")
+		return nil, errors.Newf("preset: MultiAgent 至少要有一位专家")
 	}
 	if opts == nil {
 		opts = &blackboard.ConveneOptions{MaxRounds: DefaultMultiAgentRounds}

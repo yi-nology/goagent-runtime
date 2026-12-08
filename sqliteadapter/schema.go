@@ -8,7 +8,8 @@ package sqliteadapter
 import (
 	"context"
 	"database/sql"
-	"fmt"
+
+	"github.com/oekit/pkg/errors"
 )
 
 // schemaDDL 一套参考表（幂等：全部 CREATE TABLE IF NOT EXISTS）。
@@ -144,7 +145,7 @@ CREATE TABLE IF NOT EXISTS gak_control_effect (
 // 装配期做，不在运行期做。
 func (s *Store) EnsureSchema(ctx context.Context) error {
 	if err := s.ensureSchema(ctx, schemaDDL); err != nil {
-		return fmt.Errorf("sqliteadapter: 建表失败: %w", err)
+		return errors.Wrapf(err, "sqliteadapter: 建表失败")
 	}
 	return nil
 }

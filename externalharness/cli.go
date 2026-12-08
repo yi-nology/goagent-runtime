@@ -2,7 +2,6 @@ package externalharness
 
 import (
 	"context"
-	"fmt"
 	"os/exec"
 	"strings"
 	"time"
@@ -72,7 +71,7 @@ func NewCLI(cfg CLIConfig) (*CLIAdapter, error) {
 		return nil, errors.New("externalharness: CLI Adapter 的 Offer 没有名字（留痕无从定位）")
 	}
 	if !cfg.ResumePolicy.Valid() {
-		return nil, fmt.Errorf("externalharness: CLI Adapter 的续跑声明 %q 不在词表内", cfg.ResumePolicy)
+		return nil, errors.Newf("externalharness: CLI Adapter 的续跑声明 %q 不在词表内", cfg.ResumePolicy)
 	}
 	if cfg.ProbeTimeout <= 0 {
 		cfg.ProbeTimeout = 5 * time.Second
@@ -161,7 +160,7 @@ func (c *CLIAdapter) probe(ctx context.Context, args []string) (RunOutput, error
 		StderrTruncated: res.StderrTruncated,
 	}
 	if res.ExitCode != 0 {
-		return out, fmt.Errorf("externalharness: 版本探测退出码 %d（%s）", res.ExitCode, tail(res.Stderr))
+		return out, errors.Newf("externalharness: 版本探测退出码 %d（%s）", res.ExitCode, tail(res.Stderr))
 	}
 	return out, nil
 }

@@ -9,6 +9,11 @@
 #
 # 判据口径：纯判据包的**生产依赖面与测试依赖面**都不得出现数据库驱动。
 # 失败形态是**变红**；判据跑不起来（go list 失败）同样判红——不许报绿。
+#
+# 第二条判据（issue #125）：**错误构造面**——整仓生产代码不得 import stdlib
+# errors、不得调 fmt.Errorf；错误构造出口必须单点（github.com/oekit/pkg/errors）。
+# 判据是机械计数：残留 stdlib errors 导入数 = 0 且 fmt.Errorf 调用数 = 0。
+# 白名单：examples/（样例代码，issue #125 明确不计）。
 set -uo pipefail
 
 cd "$(dirname "$0")/.."
@@ -65,8 +70,48 @@ else
   done
 fi
 
-if [ "$fail" -ne 0 ]; then
-  echo "依赖面门禁判红：纯判据包带了驱动边，或主 module 链入了对象存储 SDK"
+# 错误构造面门禁（issue #125）：整仓生产代码不得 import stdlib errors、
+# 不得调 fmt.Errorf——出口单点才有 code/字段面与统计挂得上。
+# 扫描面：生产 .go 文件（非 _test.go），白名单 examples/。
+# 注：变量一律用 ${} 定界——bash 3.2 会把多字节字符吃进变量名。
+prod_go_list=$(find . -type d \( -name '.git' -o -name 'node_modules' \) -prune -o \
+  -type f -name '*.go' -not -name '*_test.go' -not -path './examples/*' -print | sort)
+
+stdlib_errors_n=0
+stdlib_errors_files=""
+for f in $prod_go_list; do
+  # 只认「独立成行的 "errors"」——即 import 行，不是注释里的同形文本。
+  if grep -q '^[[:space:]]*"errors"$' "$f"; then
+    stdlib_errors_n=$((stdlib_errors_n + 1))
+    stdlib_errors_files="${stdlib_errors_files} $f"
+  fi
+done
+
+fmt_errorf_n=0
+fmt_errorf_files=""
+for f in $prod_go_list; do
+  # 行首注释里的「fmt.Errorf」字样不算调用（只判真实调用行）。
+  n=$(grep -n 'fmt\.Errorf(' "$f" 2>/dev/null | grep -v ':[[:space:]]*//' | wc -l | tr -d ' ')
+  if [ "$n" -gt 0 ]; then
+    fmt_errorf_n=$((fmt_errorf_n + n))
+    fmt_errorf_files="${fmt_errorf_files} $f"
+  fi
+done
+
+if [ "${stdlib_errors_n}" -ne 0 ]; then
+  echo "✗ 残留 stdlib errors 导入数 = ${stdlib_errors_n}（判据：必须 = 0）——${stdlib_errors_files}"
+  echo "  错误构造出口必须单点：改用 github.com/oekit/pkg/errors（issue #125）"
+  fail=1
+fi
+if [ "${fmt_errorf_n}" -ne 0 ]; then
+  echo "✗ 残留 fmt.Errorf 调用数 = ${fmt_errorf_n}（判据：必须 = 0）——${fmt_errorf_files}"
+  echo "  不得绕开 oekit errors 的构造出口（issue #125）"
+  fail=1
+fi
+echo "ℹ️ 错误构造面门禁计数：残留 stdlib errors 导入数 = ${stdlib_errors_n}，残留 fmt.Errorf 调用数 = ${fmt_errorf_n}"
+
+if [ "${fail}" -ne 0 ]; then
+  echo "依赖面门禁判红：纯判据包带了驱动边，或主 module 链入了对象存储 SDK，或错误构造面未归口"
   exit 1
 fi
-echo "✅ 依赖面门禁通过：${PURE_PKGS} 的生产与测试依赖面均无数据库驱动；主 module 无对象存储 SDK"
+echo "✅ 依赖面门禁通过：${PURE_PKGS} 的生产与测试依赖面均无数据库驱动；主 module 无对象存储 SDK；错误构造面已归口 oekit errors（stdlib errors 导入 0 处 / fmt.Errorf 0 处）"

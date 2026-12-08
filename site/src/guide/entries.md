@@ -26,7 +26,7 @@ CGO_ENABLED=0 go run ./examples/longrunning   # 中断 → 恢复，副作用不
 | 形态 | tier | 上游依赖仓 | 备注 |
 |---|---|---|---|
 | Simple / ReAct / Long-running | 5（本仓） | goagent-kernel（tier 4，判据） | 零外部服务、零 LLM SDK |
-| Workflow | 5（本仓） | + oekit/workflow（矩阵内：Pipe / Parallel / Async / Switch 力学） | 判据仍全在 kernel（`checkpoint.BuildPlan` / `StoreCAS`） |
+| Workflow | 5（本仓） | + oekit/workflow（上游：Pipe / Parallel / Async / Switch 力学） | 判据仍全在 kernel（`checkpoint.BuildPlan` / `StoreCAS`） |
 | Multi-Agent | 5（本仓） | + agent（tier 3：`blackboard` + `dispatch`，均 eino-free） | 主模块零 LLM SDK 边界不破 |
 
 ## 两条边界结论（成文不悬置）

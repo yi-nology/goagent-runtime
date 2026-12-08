@@ -4,7 +4,7 @@
 > （状态 / 幂等 / 预算 / 恢复）装配成「一个普通 Go 团队不读几十个包也能用」的运行时。
 > **判据不另写一套**——状态机 / 幂等闸 / 回合守卫 / 恢复 / 抢占接管全部来自 goagent-kernel，
 > 本仓只做接线。
-> 文档站: https://oagentkit.github.io/goagent-runtime  |  GitHub: https://github.com/yi-nology/goagent-runtime
+> 文档站: https://yi-nology.github.io/goagent-runtime  |  GitHub: https://github.com/yi-nology/goagent-runtime
 
 > 本文件由 `site/scripts/gen_reference_pages.mjs` 生成，数字取自 README / go.mod /
 > Makefile / ci.yml / CHANGELOG.md / docs/adr，随构建刷新。
@@ -21,22 +21,22 @@
 4. **cluster 的「接管不重复施加副作用」有前提**：靠宿主声明业务幂等键 `pipeline.Tool.IdempotencyKey`（如订单号）；未声明时跨副本这一步依赖模型给出稳定 tool_call_id。
 
 ## AI 直读入口（同族）
-- goagent-kernel（编排内核）: https://oagentkit.github.io/goagent-kernel/llms.txt
+- goagent-kernel（编排内核）: https://yi-nology.github.io/goagent-kernel/llms.txt
 - oekit（基础库矩阵）: https://oekit.github.io/llms.txt
 - oagentkit（Agent/LLM 编排工具链矩阵）: https://oagentkit.github.io/llms.txt
 
 ## 文档（人读）
-- 五分钟上手: https://oagentkit.github.io/goagent-runtime/guide/quickstart.html
-- 架构总览: https://oagentkit.github.io/goagent-runtime/guide/architecture.html
-- 核心概念: https://oagentkit.github.io/goagent-runtime/guide/concepts.html
-- 包导览: https://oagentkit.github.io/goagent-runtime/packages/
-- 模板选型（embedded / standalone / cluster）: https://oagentkit.github.io/goagent-runtime/templates/
-- 崩溃恢复语义: https://oagentkit.github.io/goagent-runtime/advanced/recovery.html
-- 坑速查（症状→真因→处置）: https://oagentkit.github.io/goagent-runtime/reference/pitfalls.html
-- 机器事实（包 × 依赖 × 能力）: https://oagentkit.github.io/goagent-runtime/reference/packages.html
-- 门禁体系: https://oagentkit.github.io/goagent-runtime/reference/gates.html
-- 决策记录（ADR，设计推导与取舍）: https://oagentkit.github.io/goagent-runtime/reference/adr.md
-- 版本记录: https://oagentkit.github.io/goagent-runtime/reference/releases.html
+- 五分钟上手: https://yi-nology.github.io/goagent-runtime/guide/quickstart.html
+- 架构总览: https://yi-nology.github.io/goagent-runtime/guide/architecture.html
+- 核心概念: https://yi-nology.github.io/goagent-runtime/guide/concepts.html
+- 包导览: https://yi-nology.github.io/goagent-runtime/packages/
+- 模板选型（embedded / standalone / cluster）: https://yi-nology.github.io/goagent-runtime/templates/
+- 崩溃恢复语义: https://yi-nology.github.io/goagent-runtime/advanced/recovery.html
+- 坑速查（症状→真因→处置）: https://yi-nology.github.io/goagent-runtime/reference/pitfalls.html
+- 机器事实（包 × 依赖 × 能力）: https://yi-nology.github.io/goagent-runtime/reference/packages.html
+- 门禁体系: https://yi-nology.github.io/goagent-runtime/reference/gates.html
+- 决策记录（ADR，设计推导与取舍）: https://yi-nology.github.io/goagent-runtime/reference/adr.md
+- 版本记录: https://yi-nology.github.io/goagent-runtime/reference/releases.html
 - 完整仓内事实: https://github.com/yi-nology/goagent-runtime#readme
 
 ## 事实快照

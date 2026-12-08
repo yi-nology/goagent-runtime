@@ -267,17 +267,18 @@ func (e *Engine) Status(ctx context.Context, runID string) (RunStatus, error) {
 	if err != nil || !exists {
 		return RunStatus{Exists: exists}, err
 	}
+	v := st.statusView()
 	return RunStatus{
 		Exists:        true,
-		Status:        st.status,
-		Seq:           st.seq,
-		Done:          append([]string(nil), st.done...),
-		PendingNode:   st.pendingNode,
-		PendingToken:  st.pendingToken,
-		PendingPrompt: st.pendingPrompt,
+		Status:        v.status,
+		Seq:           v.seq,
+		Done:          v.done,
+		PendingNode:   v.pending.node,
+		PendingToken:  v.pending.token,
+		PendingPrompt: v.pending.prompt,
 		Expired:       e.pendingExpired(st) || e.subPendingExpired(ctx, st),
-		DefinitionID:  st.definitionID,
-		VersionID:     st.versionID,
+		DefinitionID:  v.definition,
+		VersionID:     v.version,
 	}, nil
 }
 
@@ -486,7 +487,7 @@ func (e *Engine) Run(ctx context.Context, runID string, input Values) (*Result, 
 			return nil, verr
 		}
 		if len(input) > 0 {
-			same, cerr := equalValues(input, st.input)
+			same, cerr := equalValues(input, st.inputValue())
 			if cerr != nil {
 				return nil, cerr
 			}
@@ -494,7 +495,7 @@ func (e *Engine) Run(ctx context.Context, runID string, input Values) (*Result, 
 				return nil, errors.Wrap(ErrInputMismatch, "同一 runID 的续跑必须用同一份根输入", "run_id", runID)
 			}
 		}
-		if st.status == contract.StatusWaitingApproval {
+		if st.statusValue() == contract.StatusWaitingApproval {
 			expired, eerr := e.expireIfNeeded(ctx, st)
 			if eerr != nil {
 				return nil, eerr
@@ -506,16 +507,17 @@ func (e *Engine) Run(ctx context.Context, runID string, input Values) (*Result, 
 			if sub, serr := e.subExpired(ctx, st); serr != nil {
 				return nil, serr
 			} else if sub {
-				n, _ := e.graph.Node(st.pendingNode)
+				p := st.pending()
+				n, _ := e.graph.Node(p.node)
 				child, cerr := New(e.cfg, n.Sub)
 				if cerr != nil {
 					return nil, errors.Wrap(cerr, "子流程执行器装配失败", "node", n.ID)
 				}
-				_, rerr := child.Run(ctx, st.pendingTarget, nil)
+				_, rerr := child.Run(ctx, p.target, nil)
 				if rerr == nil {
 					rerr = errors.Wrap(ErrGateExpired, "子流程挂起超过决策时限")
 				}
-				return e.finishFailedNode(ctx, st, n, st.pendingTry, rerr)
+				return e.finishFailedNode(ctx, st, n, p.try, rerr)
 			}
 			return e.resultFromState(st), nil
 		}
@@ -527,16 +529,17 @@ func (e *Engine) Run(ctx context.Context, runID string, input Values) (*Result, 
 	}
 	if len(inner.Run) == 0 {
 		res := e.resultFromState(st)
-		switch contract.ClassifyStatus(st.status) {
+		status := st.statusValue()
+		switch contract.ClassifyStatus(status) {
 		case contract.StatusTerminal:
-			if st.status == contract.StatusSucceeded {
+			if status == contract.StatusSucceeded {
 				return res, nil
 			}
-			return res, errors.Wrapf(ErrTerminal, "运行状态为 %s，继续执行需显式 Reopen/Rerun", st.status)
+			return res, errors.Wrapf(ErrTerminal, "运行状态为 %s，继续执行需显式 Reopen/Rerun", status)
 		case contract.StatusUnknown:
 			// 词表外状态可能是宿主自定义终态：判不了就不放行（与 kernel
 			// 对词表外状态的口径一致）。
-			return nil, errors.Wrapf(ErrBlocked, "运行状态 %q 不在词表内（可能是宿主自定义终态），拒绝自动收口", st.status)
+			return nil, errors.Wrapf(ErrBlocked, "运行状态 %q 不在词表内（可能是宿主自定义终态），拒绝自动收口", status)
 		}
 		// 过程态但所有节点都已完成（典型：最后一个波次提交后、终态提交前
 		// 进程退出）：补一次终态提交，不重跑任何节点。
@@ -547,7 +550,7 @@ func (e *Engine) Run(ctx context.Context, runID string, input Values) (*Result, 
 		return e.resultFromState(st), nil
 	}
 	if exists {
-		e.emit(ctx, st, EventRunStarted, map[string]any{"status": st.status, "resume": true})
+		e.emit(ctx, st, EventRunStarted, map[string]any{"status": st.statusValue(), "resume": true})
 	}
 	return e.execute(ctx, st, inner)
 }
@@ -599,7 +602,7 @@ func (e *Engine) Reopen(ctx context.Context, runID string, nodeIDs ...string) er
 	if verr := e.bindVersion(st); verr != nil {
 		return verr
 	}
-	if st.status == contract.StatusWaitingApproval {
+	if st.statusValue() == contract.StatusWaitingApproval {
 		return errors.Wrap(ErrAwaitingDecision, "挂起中的运行先落决策再重开", "run_id", runID)
 	}
 	for _, id := range nodeIDs {
@@ -663,21 +666,23 @@ func (e *Engine) Resume(ctx context.Context, runID, token string, approved bool,
 	} else if expired {
 		return e.resultFromState(st), errors.Wrap(ErrGateExpired, "挂起超过决策时限，决策不再接受", "run_id", runID)
 	}
-	if st.status != contract.StatusWaitingApproval {
-		return nil, errors.Wrapf(ErrNotAwaiting, "当前状态 %q 不是等待决策", st.status)
+	status := st.statusValue()
+	if status != contract.StatusWaitingApproval {
+		return nil, errors.Wrapf(ErrNotAwaiting, "当前状态 %q 不是等待决策", status)
 	}
-	if token == "" || st.pendingToken != token {
+	p := st.pending()
+	if token == "" || p.token != token {
 		return nil, errors.Wrap(ErrStaleDecision, "决策令牌与当前挂起不匹配", "run_id", runID)
 	}
-	if st.pendingNode == "" {
+	if p.node == "" {
 		return nil, errors.Wrap(ErrNotAwaiting, "快照标记等待决策但没有挂起节点（数据不一致）", "run_id", runID)
 	}
 	if e.cfg.GateWorkspace != nil {
-		if err := e.cfg.GateWorkspace.Reattach(ctx, runID, st.pendingNode); err != nil {
+		if err := e.cfg.GateWorkspace.Reattach(ctx, runID, p.node); err != nil {
 			return nil, errors.Wrap(err, "人工闸工作区重建失败（决策未落，可重试）", "run_id", runID)
 		}
 	}
-	if st.pendingTarget != "" {
+	if p.target != "" {
 		return e.resumeSub(ctx, st, approved, decision)
 	}
 	return e.resumeGate(ctx, st, approved, decision)
@@ -713,26 +718,28 @@ func (e *Engine) ReturnTo(ctx context.Context, runID, token, targetNode string, 
 	} else if expired {
 		return e.resultFromState(st), errors.Wrap(ErrGateExpired, "挂起超过决策时限，决策不再接受", "run_id", runID)
 	}
-	if st.status != contract.StatusWaitingApproval {
-		return nil, errors.Wrapf(ErrNotAwaiting, "当前状态 %q 不是等待决策", st.status)
+	status := st.statusValue()
+	if status != contract.StatusWaitingApproval {
+		return nil, errors.Wrapf(ErrNotAwaiting, "当前状态 %q 不是等待决策", status)
 	}
-	if token == "" || st.pendingToken != token {
+	p := st.pending()
+	if token == "" || p.token != token {
 		return nil, errors.Wrap(ErrStaleDecision, "决策令牌与当前挂起不匹配", "run_id", runID)
 	}
-	if st.pendingNode == "" {
+	if p.node == "" {
 		return nil, errors.Wrap(ErrNotAwaiting, "快照标记等待决策但没有挂起节点（数据不一致）", "run_id", runID)
 	}
 	if e.cfg.GateWorkspace != nil {
-		if err := e.cfg.GateWorkspace.Reattach(ctx, runID, st.pendingNode); err != nil {
+		if err := e.cfg.GateWorkspace.Reattach(ctx, runID, p.node); err != nil {
 			return nil, errors.Wrap(err, "人工闸工作区重建失败（决策未落，可重试）", "run_id", runID)
 		}
 	}
-	n, ok := e.graph.Node(st.pendingNode)
+	n, ok := e.graph.Node(p.node)
 	if !ok {
-		return nil, errors.Wrapf(ErrUnknownNode, "挂起节点 %s 不在当前图内（图换过？）", st.pendingNode)
+		return nil, errors.Wrapf(ErrUnknownNode, "挂起节点 %s 不在当前图内（图换过？）", p.node)
 	}
 	if n.Kind == KindSubWorkflow {
-		if n.Sub == nil || st.pendingTarget == "" {
+		if n.Sub == nil || p.target == "" {
 			return nil, errors.Newf("挂起节点 %s 的子流程锚点不完整（快照与图不一致）", n.ID)
 		}
 		return e.returnToSub(ctx, st, n, targetNode, decision)
@@ -766,9 +773,10 @@ func (e *Engine) ReturnTo(ctx context.Context, runID, token, targetNode string, 
 
 // resumeGate 落本层人工闸的决策。
 func (e *Engine) resumeGate(ctx context.Context, st *runState, approved bool, decision []byte) (*Result, error) {
-	n, ok := e.graph.Node(st.pendingNode)
+	p := st.pending()
+	n, ok := e.graph.Node(p.node)
 	if !ok {
-		return nil, errors.Wrapf(ErrUnknownNode, "挂起节点 %s 不在当前图内（图换过？）", st.pendingNode)
+		return nil, errors.Wrapf(ErrUnknownNode, "挂起节点 %s 不在当前图内（图换过？）", p.node)
 	}
 	if n.Kind != KindGate || n.Gate == nil {
 		return nil, errors.Newf("挂起节点 %s 不是人工闸节点（快照与图不一致）", n.ID)
@@ -781,16 +789,16 @@ func (e *Engine) resumeGate(ctx context.Context, st *runState, approved bool, de
 	}
 	in, err := e.resolveInput(st, n)
 	if err != nil {
-		return e.finishFailedNode(ctx, st, n, st.pendingTry, err)
+		return e.finishFailedNode(ctx, st, n, p.try, err)
 	}
 	// 审批绑定输入版本：批准时重算摘要，挂起期间输入变了就拒绝恢复。
 	// 拒绝/退回不受此限（它们不把旧输入当成已批准的事实）。
-	if approved && !n.Gate.NoInputBinding && st.pendingDigest != "" {
+	if approved && !n.Gate.NoInputBinding && p.digest != "" {
 		digest, derr := inputDigest(in)
 		if derr != nil {
 			return nil, derr
 		}
-		expected, perr := artifact.ParseDigest(st.pendingDigest)
+		expected, perr := artifact.ParseDigest(p.digest)
 		if perr != nil {
 			return nil, errors.Wrap(perr, "挂起快照的输入摘要非法（数据不一致）", "run_id", st.runID, "node", n.ID)
 		}
@@ -812,9 +820,9 @@ func (e *Engine) resumeGate(ctx context.Context, st *runState, approved bool, de
 		cause = validateValues(out)
 	}
 	if cause != nil {
-		return e.finishFailedNode(ctx, st, n, st.pendingTry, cause)
+		return e.finishFailedNode(ctx, st, n, p.try, cause)
 	}
-	e.finishSucceededNode(ctx, st, n, st.pendingTry, out, decision)
+	e.finishSucceededNode(ctx, st, n, p.try, out, decision)
 	// 决策先落库再跑后续节点：崩溃窗口最多丢失「决策之后的推进」，
 	// 不会把已经收下的人工决策退回挂起态。
 	if cerr := e.commit(ctx, st, contract.StatusRunning); cerr != nil {
@@ -825,20 +833,21 @@ func (e *Engine) resumeGate(ctx context.Context, st *runState, approved bool, de
 
 // resumeSub 把决策转发给子流程，并按子流程结果收口父节点。
 func (e *Engine) resumeSub(ctx context.Context, st *runState, approved bool, decision []byte) (*Result, error) {
-	n, ok := e.graph.Node(st.pendingNode)
+	p := st.pending()
+	n, ok := e.graph.Node(p.node)
 	if !ok || n.Kind != KindSubWorkflow || n.Sub == nil {
-		return nil, errors.Newf("挂起节点 %s 不是可转发的子流程节点（快照与图不一致）", st.pendingNode)
+		return nil, errors.Newf("挂起节点 %s 不是可转发的子流程节点（快照与图不一致）", p.node)
 	}
 	child, err := New(e.cfg, n.Sub)
 	if err != nil {
 		return nil, errors.Wrap(err, "子流程执行器装配失败", "node", n.ID)
 	}
-	res, rerr := child.Resume(ctx, st.pendingTarget, st.pendingToken, approved, decision)
+	res, rerr := child.Resume(ctx, p.target, p.token, approved, decision)
 	if rerr != nil && (errors.Is(rerr, ErrNotAwaiting) || errors.Is(rerr, ErrStaleDecision)) {
 		// 崩溃窗口的合法形态：子流程已经消费了决策（并发到了下一道闸或
 		// 已收口），但父快照还没来得及提交新令牌。按子流程**现状**续上：
 		// Run 会跳过已完成节点、跑到下一道闸或收口，再把新的挂起锚点交回。
-		res, rerr = child.Run(ctx, st.pendingTarget, nil)
+		res, rerr = child.Run(ctx, p.target, nil)
 	}
 	return e.applySubResult(ctx, st, n, res, rerr, decision)
 }
@@ -849,21 +858,23 @@ func (e *Engine) returnToSub(ctx context.Context, st *runState, n Node, targetNo
 	if err != nil {
 		return nil, errors.Wrap(err, "子流程执行器装配失败", "node", n.ID)
 	}
-	res, rerr := child.ReturnTo(ctx, st.pendingTarget, st.pendingToken, targetNode, decision)
+	p := st.pending()
+	res, rerr := child.ReturnTo(ctx, p.target, p.token, targetNode, decision)
 	if rerr != nil && (errors.Is(rerr, ErrNotAwaiting) || errors.Is(rerr, ErrStaleDecision)) {
-		res, rerr = child.Run(ctx, st.pendingTarget, nil)
+		res, rerr = child.Run(ctx, p.target, nil)
 	}
 	return e.applySubResult(ctx, st, n, res, rerr, decision)
 }
 
 // applySubResult 把子流程的决策结果收口到父节点（续跑/再挂起/失败三路）。
 func (e *Engine) applySubResult(ctx context.Context, st *runState, n Node, res *Result, rerr error, decision []byte) (*Result, error) {
+	p := st.pending()
 	if rerr != nil {
 		if ctx.Err() != nil || errors.Is(rerr, checkpoint.ErrStaleSeq) || errors.Is(rerr, errSuspensionFailed) {
 			// 存储/取消不是业务失败：原样上抛，让宿主按可重试处置。
 			return nil, rerr
 		}
-		return e.finishFailedNode(ctx, st, n, st.pendingTry, rerr)
+		return e.finishFailedNode(ctx, st, n, p.try, rerr)
 	}
 	if res.Status == contract.StatusWaitingApproval {
 		st.mu.Lock()
@@ -873,7 +884,7 @@ func (e *Engine) applySubResult(ctx context.Context, st *runState, n Node, res *
 		st.mu.Unlock()
 		e.emit(ctx, st, EventGatePending, map[string]any{
 			"node_id": n.ID, "pending_token": res.PendingToken,
-			"pending_prompt": res.PendingPrompt, "sub_run_id": st.pendingTarget,
+			"pending_prompt": res.PendingPrompt, "sub_run_id": p.target,
 		})
 		if cerr := e.commit(ctx, st, contract.StatusWaitingApproval); cerr != nil {
 			return nil, cerr
@@ -881,17 +892,17 @@ func (e *Engine) applySubResult(ctx context.Context, st *runState, n Node, res *
 		return e.resultFromState(st), nil
 	}
 	if res.Status != contract.StatusSucceeded {
-		return e.finishFailedNode(ctx, st, n, st.pendingTry,
+		return e.finishFailedNode(ctx, st, n, p.try,
 			errors.Newf("子流程收口状态为 %s，不是 succeeded", res.Status))
 	}
 	out, oerr := collectSubOutput(n.SubOutput, res)
 	if oerr != nil {
-		return e.finishFailedNode(ctx, st, n, st.pendingTry, oerr)
+		return e.finishFailedNode(ctx, st, n, p.try, oerr)
 	}
 	if verr := validateValues(out); verr != nil {
-		return e.finishFailedNode(ctx, st, n, st.pendingTry, verr)
+		return e.finishFailedNode(ctx, st, n, p.try, verr)
 	}
-	e.finishSucceededNode(ctx, st, n, st.pendingTry, out, decision)
+	e.finishSucceededNode(ctx, st, n, p.try, out, decision)
 	if cerr := e.commit(ctx, st, contract.StatusRunning); cerr != nil {
 		return nil, cerr
 	}

@@ -22,6 +22,7 @@
 | ADR-0017 | [会话控制面装配与安全点收敛](ADR-0017-会话控制面装配与安全点收敛.md) | 会话控制面把 K-02 指令接到「持久化 + 双条件 CAS + 安全点消费」上——暂停是控制面事实（checkpoint 留 running 安全点），取消封口，Steer/Queue 用快照消费集合保恰一次，集群暂停任务归还而不完成、Resume 不重复追加输入。 | 已采纳 |
 | ADR-0018 | [Agent Execution Profile 契约与装配](ADR-0018-Agent-Execution-Profile契约与装配.md) | Profile 是版本化声明面（执行体/工作区/权限/凭证引用/预算/输出契约/能力要求），Go 函数值仍归宿主；能力匹配复用 K-05 `runner.Match`，输出契约在终答面校验（不合规不落 succeeded），一份 `Settings` 喂给 Runtime/SessionOptions/Cluster/Remote。 | 已采纳 |
 | ADR-0019 | [执行机能力声明与拉取式匹配](ADR-0019-执行机能力声明与拉取式匹配.md) | 执行机能力从自由标签升级为 K-05 类型化声明——调度侧 `runner.Select` 做确定性可行选择，拉取侧 `runner.Match` 过滤接单，失联接管前由宿主对账闸决定是否接管；taskboard 与租约判据不变。 | 已采纳 |
+| ADR-0020 | [kernel 契约面清单随包面扩张修订](ADR-0020-kernel契约面清单随包面扩张修订.md) | 契约面是封闭集合但不是死名单——随 kernel 包面扩张修订、由脚本双向对账；红线始终是「不发明第二套判据」。 | 已采纳 |
 
 ## 写法约定
 

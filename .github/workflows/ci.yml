@@ -33,6 +33,8 @@ jobs:
         run: bash scripts/check-dep-edges.sh
       - name: 文档指路门禁（文档/注释指的路必须真实存在）
         run: bash scripts/check-doc-paths.sh
+      - name: kernel 契约面门禁（AGENTS.md 清单 ⇄ 实际 import 面双向对账）
+        run: bash scripts/check-kernel-import-faces.sh
 
   race:
     name: race（并发面竞态检测）

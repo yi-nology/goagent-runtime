@@ -146,6 +146,7 @@ res, err := session.Run(ctx, "帮我查一下 A 仓库存")
 存储判据全部来自 kernel 契约，本仓**不另写一套**：
 
 - `storage` 的内存、`sqliteadapter`、`pgstore` 三个副作用闸实现都跑 kernel 的 `sidetest` 共享契约套件（33 子测试，含带凭据裁决）；PG 上另有 SIGKILL 故障恢复 e2e（integration CI）；
+- `pgstore/` / `sqliteadapter/` 对 kernel 的 import 落在**封闭集合**内：生产代码只碰契约面（`checkpoint` `controlplane` `eventbus` `invocation` `runner` `scheduling` `sideeffect` `taskboard` `tenant`），测试代码额外碰 kernel 的判据套件面（[ADR-0020](docs/adr/ADR-0020-kernel契约面清单随包面扩张修订.md)）；清单与实际 import 面由脚本双向对账，越界与清单过时都红；
 - 内存快照存取的单调/拒零序号判据移植自 kernel `examples/reference-runtime`（MIT、同作者）；
 - 恢复语义由 `agentloop` / `runtime` 的端到端用例钉住；
 - cluster 模板的判据同样来自 kernel（`taskboard` 抢占/租约/接管代次、`sideeffect` 幂等闸、`roundguard` 预算、`eventbus` 事件面）——本仓只做接线，证据在真 PG 集成用例里；

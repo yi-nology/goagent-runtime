@@ -118,6 +118,19 @@ oekit 基座与矩阵模块都在高频发版 ⇒ 地板是**跑步机**，落�
 关联问题单：oagentkit/matrix-tools#315。
 
 
+- 文档(changelog)：预写 v0.14.1 待发版段（预算收场/恢复闸/goroutine 门禁/在途计数）
+
+v0.14.0 之后的 4 个修复提交，按家族工具 gen_changelogs.py 生成 v0.14.1 段：
+- #123 cluster: 3 处裸 goroutine 改走 async.GoSafe（心跳 panic 不再杀进程）；
+- #124 cluster/machine: 在途计数增减对称（一次 panic 不再让执行机永久假满载）；
+- #118 agentloop: 预算收场必须留下可恢复的历史（未答复调用补合成回填）；
+- #119 agentloop: 恢复路径接上预算闸（被额度拒绝的调用不得在恢复时施加）。
+CHANGELOG.md 按仓内既有做法只做**插入**（生成器产出的新段落在最前，既有
+段落与手写补充一字未动）；site 的 releases 页与 llms.txt 按生成器同步。
+CHANGELOG 覆盖检查（gen_changelogs.py --check）与 site 生成页检查、链接
+门禁、站点构建均本地跑通。
+
+
 ## [v0.14.0] — 2026-12-07
 
 ### 新增(externalharness)：Runner 接缝与容器执行后端（#79）

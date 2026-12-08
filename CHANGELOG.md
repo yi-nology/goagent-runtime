@@ -136,6 +136,18 @@ them from drifting apart again.
 Closes #138
 
 
+- 文档(changelog)：预写 v0.14.4 待发版段（契约面清单 + 指路 + CI 卫生 + workflow 版本钉法）
+
+本段覆盖自 v0.14.3 之后的 4 条修复，按生成器口径渲染（--next-version v0.14.4）：
+- #137 kernel 契约面清单随包面扩张修订 + 双向对账门禁（ADR-0020 + check-kernel-import-faces.sh）
+- #136 pgstore 指路接回真实入口 + 文档指路门禁（make integration + check-doc-paths.sh）
+- #139 .PHONY 补全 + 尾换行 + api-lifecycle 判据接到本仓 push（check-repo-hygiene.sh）
+- #138 actions 版本与 go-version 钉法全仓统一 + 版本卫生门禁（check-workflow-versions.sh）
+本提交只改 CHANGELOG.md 与站点投影生成物（site/src/.vuepress/public/llms.txt、
+site/src/reference/releases.md），不改任何生产代码；历史段的手写发布说明原样保留
+（纯增量）。
+
+
 ## [v0.14.3] — 2026-12-08
 
 ### 修复(workflow)：runState 的并发声明与实现对齐——锁外只走锁保护读面（#128）

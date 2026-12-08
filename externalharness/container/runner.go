@@ -108,7 +108,9 @@ func (r *Runner) Run(ctx context.Context, inv externalharness.Invocation) (exter
 	}
 	if inv.MaxStdout > 0 {
 		if len(out.Stdout) > inv.MaxStdout {
-			out.Stdout = out.Stdout[:inv.MaxStdout]
+			// 切点对齐码点边界：容器 stdout 是原始字节流，按字节切会把中文
+			// 腰斩成非法 UTF-8 —— 进事件面 / Trace 后不可读、不可 grep（#133）。
+			out.Stdout = externalharness.TruncateHead(out.Stdout, inv.MaxStdout)
 			out.StdoutTruncated = true
 		}
 	}

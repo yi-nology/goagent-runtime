@@ -41,12 +41,15 @@ type fakeDockerHost struct {
 	deleteAttempts int // DELETE 全量计数（含 404）
 
 	// exec 流脚本：frames 为多路复用帧（frame() 构造）；hang = 挂住不给
-	// EOF（墙钟收场用例——客户端关流才返回）；exitCode/running 是 exec
+	// EOF（墙钟/取消收场用例——客户端关流才返回）；exitCode/running 是 exec
 	// inspect 的应答面。
 	frames   [][]byte
 	hang     bool
 	exitCode int
 	running  bool
+	// execStreams hijack 流已建立的次数（调用确实进到读侧的信号——
+	// 取消用例据此在**读侧阻塞中**取消，不靠 sleep 猜时机）。
+	execStreams int
 }
 
 func (f *fakeDockerHost) handler() http.Handler {
@@ -143,6 +146,11 @@ func (f *fakeDockerHost) handler() http.Handler {
 		defer func() { _ = conn.Close() }()
 		_, _ = brw.WriteString("HTTP/1.1 101 UPGRADED\r\nContent-Type: application/vnd.docker.raw-stream\r\nConnection: Upgrade\r\nUpgrade: tcp\r\n\r\n")
 		_ = brw.Flush()
+		// 流已应答（客户端的 101 应答已在路上）——计数放在应答**之后**：
+		// 取消用例据此知道「应答已发出」，再给客户端一点收口时间。
+		f.mu.Lock()
+		f.execStreams++
+		f.mu.Unlock()
 		for _, fr := range frames {
 			if _, err := conn.Write(fr); err != nil {
 				return
@@ -181,6 +189,7 @@ type fakeDockerSnapshot struct {
 	execCreates    []dockerExecCreateBody
 	removed        []string
 	deleteAttempts int
+	execStreams    int // hijack 流已建立次数
 	live           []string // 活容器名
 }
 
@@ -194,6 +203,7 @@ func (f *fakeDockerHost) snapshot() fakeDockerSnapshot {
 		execCreates:    append([]dockerExecCreateBody(nil), f.execCreates...),
 		removed:        append([]string(nil), f.removed...),
 		deleteAttempts: f.deleteAttempts,
+		execStreams:    f.execStreams,
 	}
 	for key, c := range f.containers {
 		if c.id == key { // 双键去重：只数 id 键

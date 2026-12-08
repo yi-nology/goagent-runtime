@@ -462,8 +462,17 @@ func (e *RemoteExecutor) pullLoop(ctx context.Context, slot *executor) {
 		default:
 		}
 		e.inflight.Add(1)
-		runClaimedTask(ctx, e.env, slot.loop, task)
-		e.inflight.Add(-1)
+		// 在途计数的增减必须**对称**（issue #124）：任务执行链路上任何 panic
+		// （宿主工具执行体、loop 内部）都会被外层 async.GoSafe 收编——进程
+		// 不死，但裸的 Add(-1) 会被跳过 ⇒ inflight 从此永久虚高 1 ⇒ 心跳
+		// 负载虚报 + matchTask 槽位判零 ⇒ 一次 panic = 执行机永久假满载，
+		// 且外部没有任何信号（负载看起来只是「满」）。
+		//
+		// defer 让「-1」与「+1」同生共死：panic 也要还账。
+		func() {
+			defer e.inflight.Add(-1)
+			runClaimedTask(ctx, e.env, slot.loop, task)
+		}()
 	}
 }
 

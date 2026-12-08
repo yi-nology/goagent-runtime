@@ -2,7 +2,6 @@ package externalharness
 
 import (
 	"context"
-	"fmt"
 	"strings"
 	"time"
 
@@ -186,7 +185,7 @@ func parseCodexVersion(stdout string) (string, error) {
 	}
 	version := fields[len(fields)-1]
 	if !strings.HasPrefix(version, "v") && !looksLikeVersion(version) {
-		return "", fmt.Errorf("externalharness: codex --version 输出不可解析（%q）", firstLine(stdout))
+		return "", errors.Newf("externalharness: codex --version 输出不可解析（%q）", firstLine(stdout))
 	}
 	return version, nil
 }

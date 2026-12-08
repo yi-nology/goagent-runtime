@@ -10,7 +10,6 @@ package sqliteadapter
 
 import (
 	"database/sql"
-	"fmt"
 	"os"
 	"path/filepath"
 	"time"
@@ -71,14 +70,14 @@ type Store struct {
 // 「重启后状态还在」这条判据无从验证）。
 func Open(path string, opts ...Option) (*Store, error) {
 	if path == "" {
-		return nil, fmt.Errorf("sqliteadapter: 数据文件路径不能为空")
+		return nil, errors.Newf("sqliteadapter: 数据文件路径不能为空")
 	}
 	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
-		return nil, fmt.Errorf("sqliteadapter: 建数据目录失败: %w", err)
+		return nil, errors.Wrapf(err, "sqliteadapter: 建数据目录失败")
 	}
 	db, err := sql.Open("sqlite", "file:"+path+dsnParams)
 	if err != nil {
-		return nil, fmt.Errorf("sqliteadapter: 打开数据库失败: %w", err)
+		return nil, errors.Wrapf(err, "sqliteadapter: 打开数据库失败")
 	}
 	// 单写连接：进程内多个 goroutine 的写串行化。
 	// ⚠️ 职责**只限进程内**——跨进程串行化靠 BEGIN IMMEDIATE + 文件锁。

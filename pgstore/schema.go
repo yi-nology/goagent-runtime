@@ -23,10 +23,10 @@ import (
 	"context"
 	"crypto/rand"
 	"encoding/hex"
-	"fmt"
 
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
+	"github.com/oekit/pkg/errors"
 )
 
 // schemaDDL 一套参考表（幂等：全部 CREATE TABLE IF NOT EXISTS）。
@@ -345,19 +345,19 @@ END $mig$;
 // 缺省 schema（public）里，读侧的 search_path 指到的却是一套空 schema。
 func EnsureSchema(ctx context.Context, pool *pgxpool.Pool, schema string) error {
 	if !validSchemaName(schema) {
-		return fmt.Errorf("pgstore: 非法的 schema 名 %q（须匹配 ^[a-z_][a-z0-9_]*$）", schema)
+		return errors.Newf("pgstore: 非法的 schema 名 %q（须匹配 ^[a-z_][a-z0-9_]*$）", schema)
 	}
 	return runTx(ctx, pool, func(tx pgx.Tx) error {
 		if _, err := tx.Exec(ctx, "SET LOCAL search_path TO "+schema); err != nil {
-			return fmt.Errorf("pgstore: 指定 search_path 失败（schema %s）: %w", schema, err)
+			return errors.Wrapf(err, "pgstore: 指定 search_path 失败（schema %s）", schema)
 		}
 		if _, err := tx.Exec(ctx, schemaDDL); err != nil {
-			return fmt.Errorf("pgstore: 建表失败（schema %s）: %w", schema, err)
+			return errors.Wrapf(err, "pgstore: 建表失败（schema %s）", schema)
 		}
 		// 控制面表组（schema_control.go）：与上表同一事务执行——半截 schema
 		// （运行表建了、控制面表没建）不落地。
 		if _, err := tx.Exec(ctx, controlDDL); err != nil {
-			return fmt.Errorf("pgstore: 控制面建表失败（schema %s）: %w", schema, err)
+			return errors.Wrapf(err, "pgstore: 控制面建表失败（schema %s）", schema)
 		}
 		// 动作身份三列（ErrActionConflict）**只在这里定义一次**：CREATE TABLE
 		// 不带它们，新老表统一由下面三条幂等 ALTER 加上——两处各写一份列
@@ -368,18 +368,18 @@ ALTER TABLE pgref_effect_action ADD COLUMN IF NOT EXISTS id_resource TEXT;
 ALTER TABLE pgref_effect_action ADD COLUMN IF NOT EXISTS id_safety SMALLINT;
 ALTER TABLE pgref_effect_action ADD COLUMN IF NOT EXISTS id_payload_hash TEXT;`
 		if _, err := tx.Exec(ctx, identityDDL); err != nil {
-			return fmt.Errorf("pgstore: 动作身份列迁移失败（schema %s）: %w", schema, err)
+			return errors.Wrapf(err, "pgstore: 动作身份列迁移失败（schema %s）", schema)
 		}
 		// vN+1（issue #275/#278）：租户列 / 复合主键 / run_id。同一事务内执行，
 		// 失败整体回滚——迁移不会留下「列加了但主键没换」的半截 schema。
 		if _, err := tx.Exec(ctx, tenantDDL); err != nil {
-			return fmt.Errorf("pgstore: 租户/控制面迁移失败（schema %s）: %w", schema, err)
+			return errors.Wrapf(err, "pgstore: 租户/控制面迁移失败（schema %s）", schema)
 		}
 		// 执行机类型化能力列（issue #86）：旧表幂等补列；新表已在
 		// CREATE TABLE 里。与其余迁移同事务，失败整体回滚。
 		const machineDDL = `ALTER TABLE pgref_machine ADD COLUMN IF NOT EXISTS descriptor JSONB;`
 		if _, err := tx.Exec(ctx, machineDDL); err != nil {
-			return fmt.Errorf("pgstore: 执行机能力列迁移失败（schema %s）: %w", schema, err)
+			return errors.Wrapf(err, "pgstore: 执行机能力列迁移失败（schema %s）", schema)
 		}
 		return nil
 	})
@@ -407,11 +407,11 @@ func validSchemaName(s string) bool {
 func NewSchema(ctx context.Context, pool *pgxpool.Pool) (string, error) {
 	var b [8]byte
 	if _, err := rand.Read(b[:]); err != nil {
-		return "", fmt.Errorf("pgstore: 生成 schema 名失败: %w", err)
+		return "", errors.Wrapf(err, "pgstore: 生成 schema 名失败")
 	}
 	name := "pgref_t_" + hex.EncodeToString(b[:])
 	if _, err := pool.Exec(ctx, "CREATE SCHEMA "+name); err != nil {
-		return "", fmt.Errorf("pgstore: 建 schema 失败: %w", err)
+		return "", errors.Wrapf(err, "pgstore: 建 schema 失败")
 	}
 	return name, nil
 }
@@ -419,10 +419,10 @@ func NewSchema(ctx context.Context, pool *pgxpool.Pool) (string, error) {
 // DropSchema 删除一个 schema（含其中的表）。
 func DropSchema(ctx context.Context, pool *pgxpool.Pool, schema string) error {
 	if !validSchemaName(schema) {
-		return fmt.Errorf("pgstore: 非法的 schema 名 %q", schema)
+		return errors.Newf("pgstore: 非法的 schema 名 %q", schema)
 	}
 	if _, err := pool.Exec(ctx, "DROP SCHEMA IF EXISTS "+schema+" CASCADE"); err != nil {
-		return fmt.Errorf("pgstore: 删 schema 失败: %w", err)
+		return errors.Wrapf(err, "pgstore: 删 schema 失败")
 	}
 	return nil
 }

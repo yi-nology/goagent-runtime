@@ -12,6 +12,7 @@ require (
 	github.com/cloudwego/eino v0.9.23
 	github.com/eino-contrib/jsonschema v1.0.3
 	github.com/oagentkit/llm v0.27.0
+	github.com/oekit/pkg v0.61.5
 	github.com/yi-nology/goagent-runtime v0.8.0
 )
 
@@ -41,7 +42,6 @@ require (
 	github.com/oagentkit/textx v0.12.0 // indirect
 	github.com/oekit/concurrency v0.40.0 // indirect
 	github.com/oekit/logx v0.12.1 // indirect
-	github.com/oekit/pkg v0.61.5 // indirect
 	github.com/pelletier/go-toml/v2 v2.4.3 // indirect
 	github.com/pkg/errors v0.9.1 // indirect
 	github.com/sirupsen/logrus v1.10.2 // indirect

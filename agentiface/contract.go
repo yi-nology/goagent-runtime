@@ -2,8 +2,8 @@ package agentiface
 
 import (
 	"context"
-	"errors"
-	"fmt"
+
+	"github.com/oekit/pkg/errors"
 
 	"github.com/oagentkit/agent/iface"
 	"github.com/yi-nology/goagent-kernel/contract"
@@ -60,10 +60,10 @@ func (c *Contract) Run(ctx context.Context, in iface.Input) (iface.Result, error
 		if serr := c.RC.SetStatus(want); serr != nil {
 			if err != nil {
 				return iface.Result{Status: c.RC.Status()},
-					fmt.Errorf("执行体: %w（且补终态 %s 被宿主状态机拒绝: %v）", err, want, serr)
+					errors.Wrapf(err, "执行体（且补终态 %s 被宿主状态机拒绝: %v）", want, serr)
 			}
 			return iface.Result{Status: c.RC.Status()},
-				fmt.Errorf("补终态 %s 被宿主状态机拒绝: %v", want, serr)
+				errors.Newf("补终态 %s 被宿主状态机拒绝: %v", want, serr)
 		}
 		status = want
 	}

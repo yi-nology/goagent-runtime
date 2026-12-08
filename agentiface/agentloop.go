@@ -2,7 +2,8 @@ package agentiface
 
 import (
 	"context"
-	"errors"
+
+	"github.com/oekit/pkg/errors"
 
 	"github.com/oagentkit/agent/iface"
 	"github.com/yi-nology/goagent-kernel/contract"

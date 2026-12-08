@@ -15,7 +15,6 @@
 package containerbackend
 
 import (
-	"fmt"
 	"path"
 	"runtime"
 	"strings"
@@ -81,19 +80,19 @@ func windowsHostHint(goos string) string {
 // check 判一次挂载声明是否落在策略内。
 func (p MountPolicy) check(m backend.Mount) error {
 	if strings.Contains(m.Source, ":") || strings.Contains(m.Target, ":") {
-		return fmt.Errorf("挂载 %q→%q 含「:」——会被引擎当 bind 选项解析%s",
+		return errors.Newf("挂载 %q→%q 含「:」——会被引擎当 bind 选项解析%s",
 			m.Source, m.Target, windowsHostHint(runtime.GOOS))
 	}
 	src := path.Clean(m.Source)
 	if !path.IsAbs(src) {
-		return fmt.Errorf("挂载来源 %q 不是绝对路径（相对形态会被引擎当命名卷解释）%s",
+		return errors.Newf("挂载来源 %q 不是绝对路径（相对形态会被引擎当命名卷解释）%s",
 			m.Source, windowsHostHint(runtime.GOOS))
 	}
 	if !path.IsAbs(path.Clean(m.Target)) {
-		return fmt.Errorf("挂载目标 %q 不是绝对路径%s", m.Target, windowsHostHint(runtime.GOOS))
+		return errors.Newf("挂载目标 %q 不是绝对路径%s", m.Target, windowsHostHint(runtime.GOOS))
 	}
 	if !m.ReadOnly && !p.AllowWritable {
-		return fmt.Errorf("挂载 %q→%q 是读写挂载而策略未放开（缺省只读）", m.Source, m.Target)
+		return errors.Newf("挂载 %q→%q 是读写挂载而策略未放开（缺省只读）", m.Source, m.Target)
 	}
 	for _, a := range p.AllowedSources {
 		allow := path.Clean(a)
@@ -104,7 +103,7 @@ func (p MountPolicy) check(m backend.Mount) error {
 			return nil
 		}
 	}
-	return fmt.Errorf("挂载来源 %q 不在白名单内（允许：%v）", m.Source, p.AllowedSources)
+	return errors.Newf("挂载来源 %q 不在白名单内（允许：%v）", m.Source, p.AllowedSources)
 }
 
 // checkMounts 挂载判据闸：任何一条不满足即在创建阶段拒绝（先于引擎调用）。

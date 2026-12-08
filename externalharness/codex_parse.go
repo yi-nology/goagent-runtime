@@ -67,7 +67,7 @@ func parseCodexOutput(opts CodexOptions, _ Invocation, out RunOutput) (delegate.
 	}
 	if opts.SchemaPath != "" && !json.Valid([]byte(ev.Message)) {
 		return delegate.Receipt{}, delegate.Result{},
-			fmt.Errorf("externalharness: codex 结构化输出不是合法 JSON（schema=%s）", opts.SchemaPath)
+			errors.Newf("externalharness: codex 结构化输出不是合法 JSON（schema=%s）", opts.SchemaPath)
 	}
 	return delegate.Receipt{Status: delegate.StatusCompleted, Summary: ev.Message},
 		delegate.Result{

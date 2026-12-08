@@ -8,7 +8,6 @@ package sqliteadapter
 import (
 	"context"
 	"database/sql"
-	"fmt"
 	"time"
 
 	"github.com/oekit/pkg/errors"
@@ -99,14 +98,14 @@ func (e exec) run(ctx context.Context, fn func(tx *sql.Tx) error) error {
 	}
 	tx, err := e.db.BeginTx(ctx, nil)
 	if err != nil {
-		return fmt.Errorf("sqliteadapter: 开事务失败: %w", err)
+		return errors.Wrapf(err, "sqliteadapter: 开事务失败")
 	}
 	if err := fn(tx); err != nil {
 		_ = tx.Rollback()
 		return err
 	}
 	if err := tx.Commit(); err != nil {
-		return fmt.Errorf("sqliteadapter: 提交事务失败: %w", err)
+		return errors.Wrapf(err, "sqliteadapter: 提交事务失败")
 	}
 	return nil
 }
@@ -139,11 +138,11 @@ func (e exec) now(ctx context.Context, tx *sql.Tx) (time.Time, error) {
 	//     唯一连接的写事务抢连接 ⇒ 挂到 ctx 超时。
 	// ⇒ nil tx 是**调用方漏传**的编程错误，显式报错让人一眼看出。
 	if tx == nil {
-		return time.Time{}, fmt.Errorf("sqliteadapter: 读存储时钟必须传事务句柄：tx 为 nil（调用方漏传 tx）")
+		return time.Time{}, errors.Newf("sqliteadapter: 读存储时钟必须传事务句柄：tx 为 nil（调用方漏传 tx）")
 	}
 	var ms int64
 	if err := tx.QueryRowContext(ctx, `SELECT CAST(unixepoch('subsec') * 1000 AS INTEGER)`).Scan(&ms); err != nil {
-		return time.Time{}, fmt.Errorf("sqliteadapter: 读存储时钟失败: %w", err)
+		return time.Time{}, errors.Wrapf(err, "sqliteadapter: 读存储时钟失败")
 	}
 	return time.UnixMilli(ms).UTC(), nil
 }

@@ -472,6 +472,23 @@ Refs #134
 - 未改 procx 侧（oekit/pkg 的 tailSnippet 已是同款口径，本仓只对齐不重写）。
 Refs #133
 
+- 文档(changelog)：预写 v0.14.3 待发版段（外部执行面 + 容器后端 + 错误约定 + 并发口径）
+
+本段覆盖自 v0.14.2 之后的 10 条修复，按生成器口径渲染（--next-version v0.14.3）：
+- #133 externalharness 字节边界截断回退到码点边界（中文输出不再被腰斩）
+- #134 externalharness/container 完成优先：已跑完的执行不再被改判 cancelled/timeout
+- #120 externalharness Invocation.ExecutionID 从 ExecutionRef 透传（容器幂等链路不再是死路）
+- #121 containerbackend/docker 一步式 Exec 接上 ExecutionID 幂等契约（重试不再产生双份作业）
+- #122 containerbackend 会话 Exec 调用方取消必须关流（Cancel 不再挂死到远端退出）
+- #132 containerbackend/k8s 409 冲突落点复核 execution-id 标签
+- #135 containerbackend MountPolicy 补 Windows 平台边界声明与文案
+- #125 errors 构造出口单点化（stdlib errors / fmt.Errorf 归口 oekit/pkg/errors）
+- #127 cluster worker 静默失败给出观测出口（OnWorkerError + 节流上报）
+- #128 workflow runState 并发声明与实现对齐（锁外只走锁保护读面）
+本提交只改 CHANGELOG.md 与站点投影生成物（site/src/.vuepress/public/llms.txt、
+site/src/reference/releases.md），不改任何生产代码；历史段的手写发布说明原样保留
+（纯增量）。
+
 ## [v0.14.2] — 2026-12-08
 
 ### 修复(cluster)：等待起点按投递顺序排队——同会话并发投递不再拿到别人的结果

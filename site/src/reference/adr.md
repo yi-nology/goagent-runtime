@@ -27,5 +27,6 @@ title: 决策记录（ADR）
 | [ADR-0017](/goagent-runtime/adr/ADR-0017-会话控制面装配与安全点收敛.html) | 会话控制面装配与安全点收敛 | 会话控制面把 K-02 指令接到「持久化 + 双条件 CAS + 安全点消费」上——暂停是控制面事实（checkpoint 留 running 安全点），取消封口，Steer/Queue 用快照消费集合保恰一次，集群暂停任务归还而不完成、Resume 不重复追加输入。 | 已采纳（Accepted） |
 | [ADR-0018](/goagent-runtime/adr/ADR-0018-Agent-Execution-Profile契约与装配.html) | Agent Execution Profile 契约与装配 | Execution Profile 是版本化声明面——工作区/权限/凭证引用/预算/输出契约/能力要求进 Profile，Go 函数值仍归宿主；能力匹配读 K-05，输出契约在终答面判 failed，一份 `Settings` 喂给 Runtime/SessionOptions/Cluster/Remote。 | 已采纳（Accepted） |
 | [ADR-0019](/goagent-runtime/adr/ADR-0019-执行机能力声明与拉取式匹配.html) | 执行机能力声明与拉取式匹配 | 执行机能力从自由标签升级为 K-05 类型化声明——调度侧用 `runner.Select` 做确定性可行选择，拉取侧用 `runner.Match` 过滤接单，失联接管前由宿主对账闸决定是否接管；taskboard 与租约判据不变。 | 已采纳（Accepted） |
+| [ADR-0020](/goagent-runtime/adr/ADR-0020-kernel契约面清单随包面扩张修订.html) | kernel 契约面清单随包面扩张修订 | 契约面是封闭集合但不是死名单——随 kernel 包面扩张修订、由脚本双向对账；红线始终是「不发明第二套判据」。 | 已采纳（Accepted） |
 
 > 仓内索引：https://github.com/yi-nology/goagent-runtime/blob/main/docs/adr/README.md（新增 ADR 的流程写在那里）。

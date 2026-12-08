@@ -635,18 +635,10 @@ func dimsKey(dims map[string]string) string {
 }
 
 func payloadInt64(payload map[string]any, key string) int64 {
-	switch v := payload[key].(type) {
-	case int:
-		return int64(v)
-	case int64:
-		return v
-	case float64:
-		return int64(v)
-	case uint64:
-		return int64(v)
-	default:
+	if payload == nil {
 		return 0
 	}
+	return anyToInt64(payload[key])
 }
 
 func payloadBool(payload map[string]any, key string) (bool, bool) {

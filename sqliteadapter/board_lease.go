@@ -17,11 +17,10 @@ package sqliteadapter
 
 import (
 	"context"
-	"crypto/rand"
 	"database/sql"
-	"encoding/hex"
 
 	"github.com/oekit/pkg/errors"
+	"github.com/oekit/pkg/stringx"
 
 	"github.com/yi-nology/goagent-kernel/taskboard"
 )
@@ -114,13 +113,13 @@ func depsDone(ctx context.Context, tx *sql.Tx, deps []taskboard.TaskID) error {
 	return nil
 }
 
-// mintToken 铸一枚随机令牌（跨进程不复用不重合 ⇒ ABA 封死）。
+// mintToken 铸一枚随机令牌（跨进程不复用不重合 ⇒ ABA 封死；委托 stringx.RandomToken）。
 func mintToken() (string, error) {
-	var buf [16]byte
-	if _, err := rand.Read(buf[:]); err != nil {
+	tok, err := stringx.RandomToken(16, stringx.TokenHex)
+	if err != nil {
 		return "", errors.Wrap(err, "sqliteadapter: 铸造令牌失败")
 	}
-	return "tok-" + hex.EncodeToString(buf[:]), nil
+	return "tok-" + tok, nil
 }
 
 // releaseOrComplete 释放与完成共用的条件更新：只认令牌，不认内容。

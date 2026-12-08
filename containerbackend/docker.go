@@ -197,7 +197,7 @@ var errWallClock = errors.New("containerbackend: 作业超出墙钟预算")
 //   - 作业跑完（无论成败）都读退出码与日志并清理容器；清理失败不掩盖
 //     主结果（记进 Detail）。
 //   - ExecutionID 非空 ⇒ 幂等键（issue #121）：确定性容器名 + 创建前对账
-//     + execution-id 标签——「创建已发出但应答丢失」的重试接管既有容器，
+//   - execution-id 标签——「创建已发出但应答丢失」的重试接管既有容器，
 //     不产生第二份作业；命中同名但标识不符 ⇒ 拒绝（绝不动别人的容器）。
 func (d *Docker) Exec(ctx context.Context, j backend.Job) (backend.Result, error) {
 	if err := j.Validate(); err != nil {
@@ -274,8 +274,8 @@ func (d *Docker) Exec(ctx context.Context, j backend.Job) (backend.Result, error
 		defer cancel(nil)
 		watcherDone := make(chan struct{})
 		deadline := j.Budget.WallClock
-		// 引擎 wait 是长轮询，墙钟到点主动收场（走 GoSafe：本仓禁止裸 goroutine）。
-		async.GoSafe(func() {
+		// 引擎 wait 是长轮询，墙钟到点主动收场（走 GoSafeLabeled：带任务归属标签）。
+		async.GoSafeLabeled("containerbackend.docker_wallclock", func() {
 			defer close(watcherDone)
 			t := time.NewTimer(deadline)
 			defer t.Stop()

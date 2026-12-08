@@ -17,8 +17,6 @@ package pgstore
 
 import (
 	"context"
-	"crypto/rand"
-	"encoding/hex"
 	"fmt"
 	"sort"
 	"sync"
@@ -27,6 +25,7 @@ import (
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
 	"github.com/oekit/pkg/errors"
+	"github.com/oekit/pkg/stringx"
 
 	"github.com/yi-nology/goagent-kernel/scheduling"
 	"github.com/yi-nology/goagent-kernel/taskboard"
@@ -404,13 +403,13 @@ func depsDone(ctx context.Context, tx pgx.Tx, deps []string) error {
 	return nil
 }
 
-// mintToken 铸一枚随机令牌（跨进程不复用不重合 ⇒ ABA 封死）。
+// mintToken 铸一枚随机令牌（跨进程不复用不重合 ⇒ ABA 封死；委托 stringx.RandomToken）。
 func mintToken() (string, error) {
-	var buf [16]byte
-	if _, err := rand.Read(buf[:]); err != nil {
+	tok, err := stringx.RandomToken(16, stringx.TokenHex)
+	if err != nil {
 		return "", errors.Wrap(err, "pgstore: 铸造令牌失败")
 	}
-	return "tok-" + hex.EncodeToString(buf[:]), nil
+	return "tok-" + tok, nil
 }
 
 func ptr[T any](v T) *T { return &v }

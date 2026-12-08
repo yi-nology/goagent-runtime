@@ -2,12 +2,11 @@ package container
 
 import (
 	"context"
-	"crypto/sha256"
-	"encoding/hex"
 	"os"
 	"strings"
 	"time"
 
+	"github.com/oekit/pkg/encoding"
 	"github.com/oekit/pkg/errors"
 
 	"github.com/oagentkit/guardx/sandbox"
@@ -166,8 +165,7 @@ func (r *Runner) resolveEnv(ctx context.Context, inv externalharness.Invocation)
 
 // stableExecutionID 委派身份 → 合法标签值（容器资源名/幂等键用）。
 func stableExecutionID(id string) string {
-	sum := sha256.Sum256([]byte(id))
-	return "harness-" + hex.EncodeToString(sum[:10])
+	return "harness-" + encoding.Sha256Hex([]byte(id))[:20]
 }
 
 // completed 报告这次执行是否**干净完成**（procx 同款口径：执行体自己

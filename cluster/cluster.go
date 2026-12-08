@@ -118,6 +118,7 @@ import (
 
 	"github.com/jackc/pgx/v5/pgxpool"
 	"github.com/oekit/concurrency/async"
+	"github.com/oekit/concurrency/retry"
 	"github.com/oekit/pkg/errors"
 
 	"github.com/oagentkit/agent/roundguard"
@@ -192,6 +193,9 @@ type Config struct {
 	Workers int
 	// LeaseTTL 认领租约有效期；零值 = DefaultLeaseTTL。
 	LeaseTTL time.Duration
+	// LeaseRenewTimeout 单拍续期超时（透传给 kernel worker.LeaseSessionConfig.RenewTimeout，
+	// 零值 = kernel 缺省 LeaseTTL/4；负值装配期 fail-fast 拒绝）。
+	LeaseRenewTimeout time.Duration
 	// PollInterval worker 空闲轮询间隔；零值 = DefaultPollInterval。
 	PollInterval time.Duration
 	// WaitTimeout Wait 的默认超时；零值 = DefaultWaitTimeout。
@@ -333,6 +337,9 @@ func New(ctx context.Context, cfg Config, dsn string) (*Cluster, error) {
 	if dsn == "" {
 		return nil, errors.New("cluster 必须给 PG 连接串（空 DSN = 无处安放会话与租约）")
 	}
+	if cfg.LeaseRenewTimeout < 0 {
+		return nil, errors.New("cluster: LeaseRenewTimeout 不能为负")
+	}
 	cfg = withDefaults(cfg)
 	if cfg.Quota != nil && cfg.QuotaResource == "" {
 		return nil, errors.New("cluster: 配置了配额但没给 QuotaResource（空资源键无法记账）")
@@ -368,19 +375,20 @@ func New(ctx context.Context, cfg Config, dsn string) (*Cluster, error) {
 		bus:     eventbus.New(),
 		agentID: agentID,
 		env: &execEnv{
-			store:         store,
-			board:         board,
-			leaseTTL:      cfg.LeaseTTL,
-			gateIdentity:  cfg.GateIdentity,
-			control:       cfg.Control,
-			takeoverGate:  takeoverGate(cfg.ReconcileTakeover),
-			quota:         cfg.Quota,
-			quotaResource: cfg.QuotaResource,
-			quotaAmount:   cfg.QuotaAmount,
-			quotaTTL:      cfg.QuotaTTL,
-			quotaOwner:    string(agentID),
-			finisher:      store,
-			workerErrors:  newWorkerErrorSink(cfg.OnWorkerError, workerErrorBackoff),
+			store:             store,
+			board:             board,
+			leaseTTL:          cfg.LeaseTTL,
+			leaseRenewTimeout: cfg.LeaseRenewTimeout,
+			gateIdentity:      cfg.GateIdentity,
+			control:           cfg.Control,
+			takeoverGate:      takeoverGate(cfg.ReconcileTakeover),
+			quota:             cfg.Quota,
+			quotaResource:     cfg.QuotaResource,
+			quotaAmount:       cfg.QuotaAmount,
+			quotaTTL:          cfg.QuotaTTL,
+			quotaOwner:        string(agentID),
+			finisher:          store,
+			workerErrors:      newWorkerErrorSink(cfg.OnWorkerError, workerErrorBackoff),
 		},
 		baselines: map[string][]uint64{},
 		drainCh:   make(chan struct{}),
@@ -576,16 +584,17 @@ func (c *Cluster) ResultCursor(ctx context.Context) (uint64, error) {
 }
 
 // WaitSince 从 since 之后的事件里等本会话的结果（跨副本等待用）。
+// 轮询节拍与超时/取消交由 oekit/concurrency/retry.Poll 承接（零 timer 泄漏）。
 func (c *Cluster) WaitSince(ctx context.Context, sessionID string, since uint64) (*agentloop.Result, error) {
 	if sessionID == "" {
 		return nil, errors.New("cluster: 等待结果的会话 ID 不能为空")
 	}
-	deadline := time.Now().Add(c.cfg.WaitTimeout)
 	cursor := since
-	for {
+	var found *agentloop.Result
+	err := retry.Poll(ctx, c.cfg.PollInterval, c.cfg.WaitTimeout, func() (bool, error) {
 		evs, err := c.events.ListAfter(ctx, cursor, 200)
 		if err != nil {
-			return nil, errors.Wrap(err, "cluster: 读事件面失败", "session", sessionID)
+			return false, errors.Wrap(err, "cluster: 读事件面失败", "session", sessionID)
 		}
 		for _, ev := range evs {
 			if ev.ID > cursor {
@@ -596,19 +605,20 @@ func (c *Cluster) WaitSince(ctx context.Context, sessionID string, since uint64)
 			}
 			res, err := decodeResult(ev.Payload)
 			if err != nil {
-				return nil, errors.Wrap(err, "cluster: 结果事件解码失败", "session", sessionID)
+				return false, errors.Wrap(err, "cluster: 结果事件解码失败", "session", sessionID)
 			}
-			return res, nil
+			found = res
+			return true, nil
 		}
-		if time.Now().After(deadline) {
+		return false, nil
+	})
+	if err != nil {
+		if errors.Is(err, retry.ErrTimeout) {
 			return nil, errors.Wrap(ErrWaitTimeout, "等待会话结果超时", "session", sessionID)
 		}
-		select {
-		case <-ctx.Done():
-			return nil, ctx.Err()
-		case <-time.After(c.cfg.PollInterval):
-		}
+		return nil, err
 	}
+	return found, nil
 }
 
 // ErrWaitTimeout 等待结果超时（结果仍未到达事件面）。
@@ -725,7 +735,7 @@ func (c *Cluster) CloseGraceful(ctx context.Context) error {
 	// 排空信号：worker 不再领新活，在途的 execute 自然收场后退出循环。
 	close(c.drainCh)
 	drained := make(chan struct{})
-	async.GoSafe(func() {
+	async.GoSafeLabeled("cluster.graceful_drain", func() {
 		c.workerWg.Wait()
 		close(drained)
 	})

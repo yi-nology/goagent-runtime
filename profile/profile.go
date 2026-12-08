@@ -6,7 +6,6 @@ import (
 	"fmt"
 	"io"
 	"slices"
-	"strings"
 	"time"
 
 	"github.com/oekit/pkg/errors"
@@ -16,6 +15,7 @@ import (
 	"github.com/yi-nology/goagent-kernel/delegate"
 	"github.com/yi-nology/goagent-kernel/worktree"
 
+	"github.com/yi-nology/goagent-runtime/internal/ident"
 	"github.com/yi-nology/goagent-runtime/workspace"
 )
 
@@ -390,16 +390,10 @@ func ParseJSON(data []byte) (Profile, error) {
 	return p, nil
 }
 
-// checkName 判身份/字符串字段：非空、无首尾空白、不含换行/NUL。
+// checkName 判身份/字符串字段（判据单源在 internal/ident，哨兵与前缀归本包）。
 func checkName(field, v string) error {
-	if strings.TrimSpace(v) == "" {
-		return errors.Wrap(ErrInvalidProfile, "profile: "+field+" 为空")
-	}
-	if v != strings.TrimSpace(v) {
-		return errors.Wrap(ErrInvalidProfile, "profile: "+field+" 含首尾空白")
-	}
-	if strings.ContainsAny(v, "\x00\n\r") {
-		return errors.Wrap(ErrInvalidProfile, "profile: "+field+" 含换行或 NUL")
+	if err := ident.CheckName(field, v); err != nil {
+		return errors.Wrap(ErrInvalidProfile, "profile: "+err.Error())
 	}
 	return nil
 }

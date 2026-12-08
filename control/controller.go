@@ -7,15 +7,25 @@ import (
 	"sync"
 	"time"
 
+	"github.com/oekit/concurrency/retry"
 	"github.com/oekit/pkg/errors"
 
 	"github.com/yi-nology/goagent-kernel/controlplane"
 
 	"github.com/yi-nology/goagent-runtime/agentloop"
+	"github.com/yi-nology/goagent-runtime/internal/ident"
 )
 
 // casRetries 控制状态 CAS 竞争的有限重试次数。
 const casRetries = 4
+
+// casRetryCfg CAS 竞争统一重试口径（只对 ErrStale 重试、零退避、ctx 感知）。
+var casRetryCfg = retry.Config{
+	Attempts: casRetries,
+	Retryable: func(err error) bool {
+		return errors.Is(err, ErrStale)
+	},
+}
 
 // Request 一条干预请求：kernel 指令 + 可选的用户消息正文。
 //
@@ -109,7 +119,7 @@ func (c *Controller) Declare(ctx context.Context, sessionID string, support cont
 	}
 	c.mu.Lock()
 	defer c.mu.Unlock()
-	for attempt := 0; attempt < casRetries; attempt++ {
+	err := retry.Do(ctx, casRetryCfg, func(_ int) error {
 		st, exists, err := c.load(ctx, sessionID)
 		if err != nil {
 			return err
@@ -125,15 +135,13 @@ func (c *Controller) Declare(ctx context.Context, sessionID string, support cont
 			next.Epoch = 1
 		}
 		next.Version = st.Version + 1
-		if _, err := c.store.CAS(ctx, st.Version, next); err != nil {
-			if errors.Is(err, ErrStale) {
-				continue
-			}
-			return err
-		}
-		return nil
+		_, err = c.store.CAS(ctx, st.Version, next)
+		return err
+	})
+	if errors.Is(err, ErrStale) {
+		return errors.Wrap(ErrStale, "control: Declare 竞争重试耗尽")
 	}
-	return errors.Wrap(ErrStale, "control: Declare 竞争重试耗尽")
+	return err
 }
 
 // Submit 投递一条干预指令并返回 kernel 裁决。
@@ -156,7 +164,7 @@ func (c *Controller) Submit(ctx context.Context, req Request, opts SubmitOptions
 
 	c.mu.Lock()
 	defer c.mu.Unlock()
-	for attempt := 0; attempt < casRetries; attempt++ {
+	decision, err := retry.DoValue(ctx, casRetryCfg, func(_ int) (controlplane.Decision, error) {
 		st, _, err := c.load(ctx, sessionID)
 		if err != nil {
 			return controlplane.Decision{}, err
@@ -209,14 +217,14 @@ func (c *Controller) Submit(ctx context.Context, req Request, opts SubmitOptions
 			c.applyAccepted(&next, req, now)
 		}
 		if _, err := c.store.CAS(ctx, st.Version, next); err != nil {
-			if errors.Is(err, ErrStale) {
-				continue
-			}
 			return controlplane.Decision{}, err
 		}
 		return decision, nil
+	})
+	if errors.Is(err, ErrStale) {
+		return controlplane.Decision{}, errors.Wrap(ErrStale, "control: 指令投递竞争重试耗尽")
 	}
-	return controlplane.Decision{}, errors.Wrap(ErrStale, "control: 指令投递竞争重试耗尽")
+	return decision, err
 }
 
 // applyAccepted 把已接受指令的控制效果写入状态（判据已由 Decide 给出）。
@@ -269,13 +277,13 @@ func (c *Controller) Poll(ctx context.Context, sessionID string) ([]agentloop.Si
 	}
 	if st.Cancelled {
 		return []agentloop.Signal{{
-			ID:   firstNonEmpty(st.CancelledBy, st.CancelRequested),
+			ID:   ident.FirstNonEmpty(st.CancelledBy, st.CancelRequested),
 			Type: agentloop.SignalCancel,
 		}}, nil
 	}
 	if st.Paused || st.PauseRequested != "" {
 		return []agentloop.Signal{{
-			ID:   firstNonEmpty(st.PausedBy, st.PauseRequested),
+			ID:   ident.FirstNonEmpty(st.PausedBy, st.PauseRequested),
 			Type: agentloop.SignalPause,
 		}}, nil
 	}
@@ -301,7 +309,7 @@ func (c *Controller) Ack(ctx context.Context, sessionID string, ids []string) er
 	}
 	c.mu.Lock()
 	defer c.mu.Unlock()
-	for attempt := 0; attempt < casRetries; attempt++ {
+	err := retry.Do(ctx, casRetryCfg, func(_ int) error {
 		st, exists, err := c.load(ctx, sessionID)
 		if err != nil {
 			return err
@@ -337,15 +345,13 @@ func (c *Controller) Ack(ctx context.Context, sessionID string, ids []string) er
 		}
 		next.Version = st.Version + 1
 		next.UpdatedAt = c.now()
-		if _, err := c.store.CAS(ctx, st.Version, next); err != nil {
-			if errors.Is(err, ErrStale) {
-				continue
-			}
-			return err
-		}
-		return nil
+		_, err = c.store.CAS(ctx, st.Version, next)
+		return err
+	})
+	if errors.Is(err, ErrStale) {
+		return errors.Wrap(ErrStale, "control: Ack 竞争重试耗尽")
 	}
-	return errors.Wrap(ErrStale, "control: Ack 竞争重试耗尽")
+	return err
 }
 
 // State 读会话控制状态（深拷贝）。
@@ -420,7 +426,7 @@ func (c *Controller) mutateQueue(ctx context.Context, sessionID, itemID, op, ope
 	}
 	c.mu.Lock()
 	defer c.mu.Unlock()
-	for attempt := 0; attempt < casRetries; attempt++ {
+	err := retry.Do(ctx, casRetryCfg, func(_ int) error {
 		st, exists, err := c.load(ctx, sessionID)
 		if err != nil {
 			return err
@@ -445,15 +451,13 @@ func (c *Controller) mutateQueue(ctx context.Context, sessionID, itemID, op, ope
 		})
 		next.Version = st.Version + 1
 		next.UpdatedAt = c.now()
-		if _, err := c.store.CAS(ctx, st.Version, next); err != nil {
-			if errors.Is(err, ErrStale) {
-				continue
-			}
-			return err
-		}
-		return nil
+		_, err = c.store.CAS(ctx, st.Version, next)
+		return err
+	})
+	if errors.Is(err, ErrStale) {
+		return errors.Wrap(ErrStale, "control: 队列变更竞争重试耗尽")
 	}
-	return errors.Wrap(ErrStale, "control: 队列变更竞争重试耗尽")
+	return err
 }
 
 // load 读状态；不存在时返回一个初始状态（Version 0，Epoch 1，未持久化）。
@@ -485,14 +489,4 @@ func signalType(k Kind) agentloop.SignalType {
 		return agentloop.SignalQueue
 	}
 	return agentloop.SignalSteer
-}
-
-// firstNonEmpty 返回第一个非空串。
-func firstNonEmpty(values ...string) string {
-	for _, v := range values {
-		if v != "" {
-			return v
-		}
-	}
-	return ""
 }

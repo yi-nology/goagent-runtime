@@ -18,6 +18,11 @@ func TestNewRemoteExecutorRejectsIncompleteConfig(t *testing.T) {
 	if _, err := NewRemoteExecutor(t.Context(), RemoteConfig{ID: "m-1", Model: stubModel{}}, ""); err == nil {
 		t.Fatal("缺 DSN 却装配成功（应在装配期拒绝）")
 	}
+	if _, err := NewRemoteExecutor(t.Context(), RemoteConfig{
+		ID: "m-1", Model: stubModel{}, LeaseRenewTimeout: -time.Second,
+	}, "postgres://x/y"); err == nil {
+		t.Fatal("负 LeaseRenewTimeout 却装配成功（应在装配期拒绝）")
+	}
 }
 
 // TestRemoteWithDefaults 零值走默认（不猜宿主意图，但执行槽与上报必须

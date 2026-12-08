@@ -29,14 +29,13 @@ package containerbackend
 
 import (
 	"context"
-	"crypto/sha256"
-	"encoding/hex"
 	"encoding/json"
 	"fmt"
 	"net/http"
 	"slices"
 	"strings"
 
+	"github.com/oekit/pkg/encoding"
 	"github.com/oekit/pkg/errors"
 
 	"github.com/yi-nology/goagent-kernel/backend"
@@ -48,10 +47,10 @@ import (
 // "execution-id"，服务侧线上契约），不共用本键。
 const executionIDLabel = "harness.io/execution-id"
 
-// k8sStableJobName 执行标识 → DNS-1123 label 作业名：确定性派生（同标识同
-// 名，跨进程一致），语义前缀保留可读性，散列尾防碰撞。任何形态的标识都
-// 落进词表（非 [a-z0-9-] 一律改写，两端 - 剥掉），长度封顶 63。
-func k8sStableJobName(executionID string) string {
+// stableResourceName 执行标识 → DNS-1123 label 稳定资源名（单源派生表）：
+// 确定性派生（同标识同名，跨进程一致），kindPrefix 区分一步式作业（gak-job）
+// 与驻留会话（gak-sess），散列尾防碰撞。任何形态的标识都落进词表，长度封顶 63。
+func stableResourceName(kindPrefix, executionID string) string {
 	prefix := k8sSanitizeDNSLabel(executionID)
 	if len(prefix) > 24 {
 		prefix = strings.Trim(prefix[:24], "-")
@@ -59,8 +58,12 @@ func k8sStableJobName(executionID string) string {
 	if prefix == "" {
 		prefix = "exec"
 	}
-	sum := sha256.Sum256([]byte(executionID))
-	return fmt.Sprintf("gak-job-%s-%s", prefix, hex.EncodeToString(sum[:])[:12])
+	return fmt.Sprintf("%s-%s-%s", kindPrefix, prefix, encoding.Sha256Hex([]byte(executionID))[:12])
+}
+
+// k8sStableJobName 一步式作业的确定性名称（复用 stableResourceName 单源）。
+func k8sStableJobName(executionID string) string {
+	return stableResourceName("gak-job", executionID)
 }
 
 // k8sSanitizeDNSLabel 把任意字符串改写成 DNS-1123 label 片段（小写字母数字

@@ -41,12 +41,15 @@ package cluster
 
 import (
 	"context"
+	"strconv"
 	"sync"
 	"sync/atomic"
 	"time"
 
 	"github.com/jackc/pgx/v5/pgxpool"
 	"github.com/oekit/concurrency/async"
+	"github.com/oekit/concurrency/loop"
+	"github.com/oekit/concurrency/retry"
 	"github.com/oekit/pkg/errors"
 
 	"github.com/oagentkit/agent/roundguard"
@@ -109,6 +112,9 @@ type RemoteConfig struct {
 	// LeaseTTL 任务认领租约有效期；零值 = DefaultLeaseTTL（与 Cluster
 	// 同一口径）。
 	LeaseTTL time.Duration
+	// LeaseRenewTimeout 单拍续期超时（与 Cluster.Config 同名同义：零值走
+	// kernel 缺省 LeaseTTL/4；负值装配期 fail-fast 拒绝）。
+	LeaseRenewTimeout time.Duration
 	// PollInterval 认领轮询间隔（执行槽空闲时的等待步长）；零值 =
 	// DefaultPollInterval。
 	PollInterval time.Duration
@@ -242,6 +248,9 @@ func NewRemoteExecutor(ctx context.Context, cfg RemoteConfig, dsn string) (*Remo
 	if dsn == "" {
 		return nil, errors.New("cluster: 执行机必须给 PG 连接串（出站拉取的唯一通道）")
 	}
+	if cfg.LeaseRenewTimeout < 0 {
+		return nil, errors.New("cluster: LeaseRenewTimeout 不能为负")
+	}
 	cfg = remoteWithDefaults(cfg)
 	if cfg.Quota != nil && cfg.QuotaResource == "" {
 		return nil, errors.New("cluster: 配置了配额但没给 QuotaResource（空资源键无法记账）")
@@ -287,19 +296,20 @@ func NewRemoteExecutor(ctx context.Context, cfg RemoteConfig, dsn string) (*Remo
 		board:    board,
 		machines: store.Machines(),
 		env: &execEnv{
-			store:         store,
-			board:         board,
-			leaseTTL:      cfg.LeaseTTL,
-			gateIdentity:  cfg.GateIdentity,
-			control:       cfg.Control,
-			takeoverGate:  takeoverGate(cfg.ReconcileTakeover),
-			quota:         cfg.Quota,
-			quotaResource: cfg.QuotaResource,
-			quotaAmount:   cfg.QuotaAmount,
-			quotaTTL:      cfg.QuotaTTL,
-			quotaOwner:    cfg.ID,
-			finisher:      store,
-			workerErrors:  newWorkerErrorSink(cfg.OnWorkerError, workerErrorBackoff),
+			store:             store,
+			board:             board,
+			leaseTTL:          cfg.LeaseTTL,
+			leaseRenewTimeout: cfg.LeaseRenewTimeout,
+			gateIdentity:      cfg.GateIdentity,
+			control:           cfg.Control,
+			takeoverGate:      takeoverGate(cfg.ReconcileTakeover),
+			quota:             cfg.Quota,
+			quotaResource:     cfg.QuotaResource,
+			quotaAmount:       cfg.QuotaAmount,
+			quotaTTL:          cfg.QuotaTTL,
+			quotaOwner:        cfg.ID,
+			finisher:          store,
+			workerErrors:      newWorkerErrorSink(cfg.OnWorkerError, workerErrorBackoff),
 		},
 		agent:   taskboard.AgentID(cfg.ID),
 		drainCh: make(chan struct{}),
@@ -372,7 +382,7 @@ func (e *RemoteExecutor) Start(ctx context.Context) error {
 	// 的语义直接矛盾。GoSafe 把 panic 收编上报（观测面留痕），心跳随之退出
 	// ⇒ 不再续期 ⇒ TTL 到点判离线：仍是「身份事实回归 DB 时钟裁决」，不伪造。
 	e.wg.Add(1)
-	async.GoSafe(func() {
+	async.GoSafeLabeled("cluster.remote_heartbeat", func() {
 		defer e.wg.Done()
 		e.heartbeatLoop(runCtx)
 	})
@@ -407,7 +417,7 @@ func (e *RemoteExecutor) Start(ctx context.Context) error {
 	for i := 0; i < e.cfg.MaxConcurrent; i++ {
 		slotSpec := spec
 		if slotSpec.executor == "" {
-			slotSpec.executor = e.cfg.ID + "/s" + itoa(i)
+			slotSpec.executor = e.cfg.ID + "/s" + strconv.Itoa(i)
 		}
 		loop, err := newExecLoop(e.store, pipe, slotSpec)
 		if err != nil {
@@ -419,7 +429,7 @@ func (e *RemoteExecutor) Start(ctx context.Context) error {
 		slot := &executor{id: slotSpec.executor, loop: loop}
 		e.slotWg.Add(1)
 		e.wg.Add(1)
-		async.GoSafe(func() {
+		async.GoSafeLabeled("cluster.remote_slot", func() {
 			defer e.wg.Done()
 			defer e.slotWg.Done()
 			e.pullLoop(runCtx, slot)
@@ -428,7 +438,7 @@ func (e *RemoteExecutor) Start(ctx context.Context) error {
 	// 配额回收节拍（判据在 QuotaStore；本函数只给周期）。
 	if e.cfg.Quota != nil {
 		e.wg.Add(1)
-		async.GoSafe(func() {
+		async.GoSafeLabeled("cluster.remote_quota_sweeper", func() {
 			defer e.wg.Done()
 			RunQuotaSweeper(runCtx, e.cfg.Quota, e.cfg.QuotaSweepInterval, e.cfg.OnQuotaError)
 		})
@@ -452,7 +462,7 @@ func (e *RemoteExecutor) pullLoop(ctx context.Context, slot *executor) {
 		}
 		task, ok := claimReadyTask(ctx, e.env, e.agent, e.env.leaseTTL)
 		if !ok {
-			if !sleepCtx(ctx, e.cfg.PollInterval) {
+			if retry.Wait(ctx, e.cfg.PollInterval) != nil {
 				return
 			}
 			continue
@@ -482,22 +492,28 @@ func (e *RemoteExecutor) pullLoop(ctx context.Context, slot *executor) {
 
 // heartbeatLoop 心跳节拍：续期 + 负载自报。
 //
-// 单拍失败不重试不中断：下一拍会带上那时的新鲜负载；持续失败 ⇒ TTL 到点
-// 判离线（诚实状态）。未注册身份的心跳会被显式拒绝（pgstore.ErrMachineNotFound）
-// ——例如身份被外部注销——同样走 TTL 判离线，不伪造在线。
+// 委托 oekit/concurrency/loop 承接固定节拍（忙时丢 tick、单轮 panic 收编、
+// 排空/取消时优雅排水）。单拍失败不重试不中断：下一拍会带上那时的新鲜负载；
+// 持续失败 ⇒ TTL 到点判离线（诚实状态）。未注册身份的心跳会被显式拒绝
+// （pgstore.ErrMachineNotFound）——同样走 TTL 判离线，不伪造在线。
 func (e *RemoteExecutor) heartbeatLoop(ctx context.Context) {
-	t := time.NewTicker(e.cfg.HeartbeatInterval)
-	defer t.Stop()
-	for {
+	hbCtx, cancel := context.WithCancel(ctx)
+	defer cancel()
+	async.GoSafeLabeled("cluster.remote_heartbeat_drain", func() {
 		select {
-		case <-ctx.Done():
-			return
 		case <-e.drainCh:
-			return
-		case <-t.C:
-			_ = e.machines.Heartbeat(ctx, e.cfg.ID, int(e.inflight.Load()), e.cfg.HeartbeatTTL)
+			cancel()
+		case <-hbCtx.Done():
 		}
-	}
+	})
+	loop.Run(hbCtx, loop.Config{
+		Interval:     e.cfg.HeartbeatInterval,
+		FirstDelay:   e.cfg.HeartbeatInterval,
+		IntervalMode: loop.IntervalFixed,
+		Name:         "cluster-machine-heartbeat",
+	}, func(runCtx context.Context) {
+		_ = e.machines.Heartbeat(runCtx, e.cfg.ID, int(e.inflight.Load()), e.cfg.HeartbeatTTL)
+	}).Wait()
 }
 
 // ID 执行机身份（= 任务认领的 taskboard.AgentID）。
@@ -514,7 +530,7 @@ func (e *RemoteExecutor) Machines() *pgstore.MachineStore { return e.machines }
 
 // deregister 注销登记（收尾路径；池还没关，注销走得起）。
 func (e *RemoteExecutor) deregister() error {
-	return e.machines.Deregister(context.WithoutCancel(context.Background()), e.cfg.ID)
+	return e.machines.Deregister(async.DetachedContext(context.Background()), e.cfg.ID)
 }
 
 // Close 立即收尾：**取消在途执行**（封口）→ 等 goroutine 退出 → 注销登记
@@ -554,7 +570,7 @@ func (e *RemoteExecutor) CloseGraceful(ctx context.Context) error {
 	// 心跳槽也随它退（排空中的执行机马上要下线，续不续心跳无意义）。
 	close(e.drainCh)
 	drained := make(chan struct{})
-	async.GoSafe(func() {
+	async.GoSafeLabeled("cluster.remote_graceful_drain", func() {
 		e.slotWg.Wait()
 		close(drained)
 	})

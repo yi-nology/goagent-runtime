@@ -15,7 +15,7 @@ package localfs
 
 import (
 	"context"
-	"crypto/sha256"
+	"crypto/sha256" // 流式摘要（io.Copy 增量），非流式场景走 oekit/pkg/encoding.Sha256Hex
 	"encoding/hex"
 	"encoding/json"
 	"io"
@@ -25,6 +25,8 @@ import (
 	"strings"
 	"time"
 
+	"github.com/oekit/concurrency/retry"
+	"github.com/oekit/pkg/encoding"
 	"github.com/oekit/pkg/errors"
 
 	"github.com/yi-nology/goagent-kernel/artifact"
@@ -140,28 +142,30 @@ func (s *Store) Put(ctx context.Context, req artifactstore.PutRequest, content i
 		return artifact.Ref{}, errors.Wrap(err, "artifactstore/localfs: 创建对象分片")
 	}
 	if err := os.Rename(tmp, target); err != nil {
-		return s.resolveExistingWrite(req, ref, err)
+		return s.resolveExistingWrite(ctx, req, ref, err)
 	}
 	return ref, nil
 }
 
 // resolveExistingWrite 目标已存在时按不可变语义裁决：
 // 同内容 + 同生产者/输入 ⇒ 幂等；异内容 ⇒ ErrImmutable；登记信息不同 ⇒ 冲突。
-func (s *Store) resolveExistingWrite(req artifactstore.PutRequest, ref artifact.Ref, renameErr error) (artifact.Ref, error) {
-	var (
-		existing record
-		err      error
-	)
+func (s *Store) resolveExistingWrite(ctx context.Context, req artifactstore.PutRequest, ref artifact.Ref, renameErr error) (artifact.Ref, error) {
 	// rename 失败说明目标已存在；极端并发下目标目录刚被改名、meta 尚不可见。
-	// 短暂重试只兜「刚改名」这一个窗口，不是为了掩盖真实 I/O 错误。
-	for attempt := 0; attempt < 20; attempt++ {
-		existing, err = s.readRecord(req.ID)
-		if err == nil || !errors.Is(err, artifactstore.ErrNotFound) {
-			break
-		}
-		time.Sleep(5 * time.Millisecond)
-	}
+	// 委托 oekit/concurrency/retry.DoValue 兜住「刚改名」短暂窗口（ctx 取消即止），
+	// 不掩盖真实 I/O 错误。
+	existing, err := retry.DoValue(ctx, retry.Config{
+		Attempts: 20,
+		Delay:    5 * time.Millisecond,
+		Retryable: func(rerr error) bool {
+			return errors.Is(rerr, artifactstore.ErrNotFound)
+		},
+	}, func(_ int) (record, error) {
+		return s.readRecord(req.ID)
+	})
 	if err != nil {
+		if ctx.Err() != nil {
+			return artifact.Ref{}, ctx.Err()
+		}
 		return artifact.Ref{}, errors.Wrap(renameErr, "artifactstore/localfs: 写入对象失败")
 	}
 	if !existing.ref().Digest.Equal(ref.Digest) {
@@ -380,8 +384,7 @@ func (s *Store) readRecord(id string) (record, error) {
 }
 
 func (s *Store) objectDir(id string) string {
-	sum := sha256.Sum256([]byte(id))
-	key := hex.EncodeToString(sum[:])
+	key := encoding.Sha256Hex([]byte(id))
 	return filepath.Join(s.objects, key[:2], key)
 }
 

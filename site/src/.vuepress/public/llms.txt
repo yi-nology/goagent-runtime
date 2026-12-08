@@ -41,13 +41,13 @@
 
 ## 事实快照
 - 模块: `github.com/yi-nology/goagent-runtime` · Go `1.27.4` · MIT
-- 能力包 28 个（生产代码 31099 行 / 141 个文件）
-- kernel 地板版本: `v0.86.0`；判据全部来自 kernel 契约面
+- 能力包 30 个（生产代码 31127 行 / 148 个文件）
+- kernel 地板版本: `v0.89.0`；判据全部来自 kernel 契约面
 - 第一方依赖 8 个（直接）/ 15 个（间接）
 - 模板: `NewEmbedded`（内存）/ `NewStandalone`（SQLite 单文件）/ `cluster`（PG + worker 池，多副本）
 - 已发布版本 27 个，最新 `v0.14.4`；决策记录 18 篇
 
-## 包一览（28）
+## 包一览（30）
 - `adjudicate` — 副作用未知态的周期裁决（证据回查 → 三态判定 → 落裁决
 - `agentiface` — 三入口 → `oagentkit/agent/iface` 窄接口适配器（agentloop / contract 边界…
 - `agentloop` — 可恢复回合循环（预算守卫 + 检查点 + 事件）
@@ -64,6 +64,8 @@
 - `control` — 会话控制面（kernel `controlplane` 九类指令 + 能力协商 + 双条件 CAS 单赢家 + 会话队列…
 - `externalharness` — 外部 Coding Harness 执行装配面（kernel `delegate.Executor` 契约）：Adapt…
 - `externalharness/container` — 外部 Harness 的容器执行后端装配（`Runner` 接口 + `containerbackend.Session…
+- `internal/eventutil` — —— 进程内 eventbus → Emitter 的共享装配（原 goagent-runtime
+- `internal/ident` — —— 身份串与环境变量键值判据的仓内单源（workspace 与 profile
 - `observe` — eventbus → 宿主回调（薄转发，不 Interpret 语义）
 - `pgstore` — PostgreSQL 参考实现：11 面统一门面 + 执行机类型化能力声明/`runner.Select`/`Selec…
 - `pipeline` — 工具注册与副作用施加（幂等键/资源/重试安全性映射）

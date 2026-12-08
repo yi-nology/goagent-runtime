@@ -167,3 +167,48 @@ func TestStaleBinderErrorIsFailClosed(t *testing.T) {
 		t.Fatal("判定失败时不应重跑任何节点")
 	}
 }
+
+// TestStalePartialRecordMissingDepIsFailClosed 对齐 kernel v0.87.0（#612）：
+// 节点存在 StepRecord、但 Inputs 漏记未跳过的有效前驱时，必须 fail-closed
+// 判该节点失效并重跑（不能把漏记的前驱静默当成「无产物依赖」）。
+func TestStalePartialRecordMissingDepIsFailClosed(t *testing.T) {
+	store := newMemStore(t)
+	counters := map[string]*atomic.Int32{"a": {}, "b": {}, "c": {}, "d": {}}
+	g := forkGraph(t, counters)
+	a1, b1, c1, d1 := ref("artifact:a", "v1"), ref("artifact:b", "v1"), ref("artifact:c", "v1"), ref("artifact:d", "v1")
+	binder := &fakeBinder{
+		records: map[string]sop.StepRecord{
+			"a": {Output: &a1},
+			// b 依赖前驱 a，但记录只写了 Output、漏记 Inputs["a"]（部分记录）。
+			"b": {Output: &b1},
+			"c": {Output: &c1},
+			"d": {Inputs: map[sop.StepID]artifact.Ref{"c": c1}, Output: &d1},
+		},
+		current: map[string]artifact.Ref{"a": a1, "b": b1, "c": c1, "d": d1},
+	}
+	eng, err := New(Config{Store: store, Artifacts: binder}, g)
+	if err != nil {
+		t.Fatalf("装配执行器失败: %v", err)
+	}
+	ctx := context.Background()
+	if _, err := eng.Run(ctx, "stale-5", nil); err != nil {
+		t.Fatalf("首次 Run 失败: %v", err)
+	}
+	stale, err := eng.Stale(ctx, "stale-5")
+	if err != nil {
+		t.Fatalf("Stale 失败: %v", err)
+	}
+	if got := strings.Join(stale, ","); got != "b" {
+		t.Fatalf("部分记录漏记前驱应 fail-closed 判 b 失效，实得 %q", got)
+	}
+	if _, err := eng.Rerun(ctx, "stale-5"); err != nil {
+		t.Fatalf("Rerun 失败: %v", err)
+	}
+	if counters["b"].Load() != 2 {
+		t.Fatalf("漏记前驱的 b 未重跑：b=%d", counters["b"].Load())
+	}
+	if counters["a"].Load() != 1 || counters["c"].Load() != 1 || counters["d"].Load() != 1 {
+		t.Fatalf("其余完整记录节点不应重跑：a=%d c=%d d=%d",
+			counters["a"].Load(), counters["c"].Load(), counters["d"].Load())
+	}
+}

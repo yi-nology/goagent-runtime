@@ -241,10 +241,14 @@ func (l *Loop) ReconcileOnce(ctx context.Context) (Stats, error) {
 		st.Settled++
 		l.observe(ctx, Observation{Item: item, Event: EventSettled, Resolution: res, Outcome: outcome})
 	}
-	// 错误面：Stats 已逐类计数（Deferred/Failures），返回值带首个错误 +
-	// 总数——pkg/errors 无 Join 且本仓不混 stdlib errors（AGENTS 红线）。
+	// 错误面：Stats 已逐类计数（Deferred/Failures），返回值经 oekit/pkg/errors.Append
+	// 完整聚合全部失败（errors.Is/As 可穿透每一项，不再丢失第 2..n 个错误）。
 	if len(errs) > 0 {
-		return st, errors.Wrap(errs[0], "adjudicate: 本轮对账有未决错误", "total", len(errs))
+		var joined error
+		for _, e := range errs {
+			joined = errors.Append(joined, e)
+		}
+		return st, errors.Wrap(joined, "adjudicate: 本轮对账有未决错误", "total", len(errs))
 	}
 	return st, nil
 }

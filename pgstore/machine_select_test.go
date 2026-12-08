@@ -12,6 +12,7 @@ import (
 	"github.com/yi-nology/goagent-kernel/controlplane"
 	"github.com/yi-nology/goagent-kernel/delegate"
 	"github.com/yi-nology/goagent-kernel/runner"
+	"github.com/yi-nology/goagent-kernel/runner/runnertest"
 )
 
 // TestMachineDescriptorSelect 执行机类型化声明落库 + K-05 确定性选择：
@@ -188,4 +189,61 @@ func TestMachineSelectFair(t *testing.T) {
 	if _, err := ms.SelectFair(ctx, bad, FairSelection{}); !errors.Is(err, runner.ErrNoCandidate) {
 		t.Fatalf("无可行机器应 ErrNoCandidate: %v", err)
 	}
+}
+
+// TestMachineStoreRunnerContract 接入 kernel v0.86.0 共享执行体选择器契约套件
+// （runner/runnertest）：四类拒绝原因 / 亲和命中 / 空候选 / 确定性选择，判据归 kernel。
+func TestMachineStoreRunnerContract(t *testing.T) {
+	dsn := requireDSN(t)
+	ctx := context.Background()
+	admin := basePool(t, dsn)
+
+	runnertest.Run(t, func(t *testing.T) runnertest.Harness {
+		schema, err := NewSchema(ctx, admin)
+		if err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(func() { _ = DropSchema(ctx, admin, schema) })
+		if err := EnsureSchema(ctx, admin, schema); err != nil {
+			t.Fatal(err)
+		}
+		pool := schemaPool(t, dsn, schema)
+		ms := NewMachineStore(pool)
+		now := time.Now()
+		ms.UseClock(func() time.Time { return now })
+
+		return runnertest.Harness{
+			Install: func(t *testing.T, descs []runner.Descriptor) {
+				t.Helper()
+				existing, err := ms.List(ctx)
+				if err != nil {
+					t.Fatalf("清空前 List 失败: %v", err)
+				}
+				for _, mc := range existing {
+					if err := ms.Deregister(ctx, mc.ID); err != nil {
+						t.Fatalf("注销旧执行机 %s 失败: %v", mc.ID, err)
+					}
+				}
+				for i := range descs {
+					d := descs[i]
+					if err := ms.Register(ctx, d.ID, MachineInfo{
+						MaxConcurrent: d.Capacity.Slots,
+						Descriptor:    &d,
+					}, time.Minute); err != nil {
+						t.Fatalf("注册执行机 %s 失败: %v", d.ID, err)
+					}
+				}
+			},
+			Select: func(ctx context.Context, req runner.Requirements) (runner.Descriptor, error) {
+				mc, err := ms.Select(ctx, req)
+				if err != nil {
+					return runner.Descriptor{}, err
+				}
+				if mc.Descriptor == nil {
+					return runner.Descriptor{}, errors.New("pgstore: 选中的执行机缺少 Descriptor")
+				}
+				return *mc.Descriptor, nil
+			},
+		}
+	})
 }

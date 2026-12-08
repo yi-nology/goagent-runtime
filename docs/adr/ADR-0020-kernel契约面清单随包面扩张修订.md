@@ -5,7 +5,7 @@
 | **状态** | 已采纳（Accepted） |
 | **日期** | 2026-12-08 |
 | **背景** | ADR-0002 把「本仓对 kernel 的 import 只允许契约面」写成纪律，并给了当时的包清单（checkpoint / controlplane / eventbus / sideeffect / sidetest / taskboard / tenant）。kernel 的包面扩张后（v0.85.0 起），`pgstore` 的**生产代码**已经 import `scheduling`（租约判定面 `scheduling.TaskLeaseOracle`）与 `runner`（选择判据本体 `runner.Select` / `runner.Match` / `runner.SelectFair`），测试面另涉 `artifact` / `backend` / `delegate` / `invocation/invocationtest` / `taskboard/boardtest`——清单没跟上 ⇒ **字面违规**。但这些 import 全部在**消费** kernel 的判据本体，本仓没有发明第二套判据 ⇒ **精神合规**。 |
-| **决策** | 把「契约面」定义为**封闭集合**并随 kernel 包面扩张修订：生产代码只允许契约面（checkpoint / controlplane / eventbus / invocation / runner / scheduling / sideeffect / taskboard / tenant），测试代码额外允许 kernel 的判据套件面（artifact / backend / delegate / invocation/invocationtest / sidetest / taskboard/boardtest）。清单写进 AGENTS.md，并由 `scripts/check-kernel-import-faces.sh` 与实际 import 面**双向机械对账**（越界红；清单里有而实际没人用也红）。 |
+| **决策** | 把「契约面」定义为**封闭集合**并随 kernel 包面扩张修订：生产代码只允许契约面（checkpoint / controlplane / eventbus / invocation / runner / scheduling / sideeffect / taskboard / tenant），测试代码额外允许 kernel 的判据套件面（artifact / backend / delegate / invocation/invocationtest / runner/runnertest / sidetest / taskboard/boardtest）。清单写进 AGENTS.md，并由 `scripts/check-kernel-import-faces.sh` 与实际 import 面**双向机械对账**（越界红；清单里有而实际没人用也红）。 |
 | **后果** | ① 红线不变：**不发明第二套判据**——纪律管的是「判据从哪来」，不是「不许 import 判据包」；② 清单滞后当场红，不必等人想起来；③ 代价是 kernel 每轮包面扩张都要跟一次清单（这正是要付的代价：纪律文本与现实的对账是机械的，不是自觉的）；④ 「移边」方案不采纳（推导见下）。 |
 | **依据** | ADR-0002（判据归 kernel，本仓只接线；「import 只允许契约面」的原始口径）；ADR-0019（`pgstore.MachineStore.Select` 复用 `runner.Select` / `runner.SelectFair`，`pgstore.BoardStore.TaskLeaseAlive` 实现 `scheduling.TaskLeaseOracle`——已采纳的接线形态）；issue #137 的倾向（「判据消费方向是对的，清单该追上现实」）。 |
 

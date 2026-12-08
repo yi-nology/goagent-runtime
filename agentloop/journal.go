@@ -313,13 +313,9 @@ func (l *Loop) closeBudgetRefused(ctx context.Context, st *runState, call chat.T
 
 // executeCall 执行一次调用，并把结果落成账目 + 回填进历史。
 //
-// 账本推进三步（判据在内核，本包只按判据走）：
-//
-//  1. 执行前 → executing：**崩溃窗口的合法形态**——进程死在这一步时，远端做
-//     没做不知道，但账目本身合法（不是历史损坏）⇒ 恢复时据此对账；
-//  2. 执行后 → applied（结果在账上）/ uncertain（结果未知）/ failed（确定未
-//     施加）；
-//  3. 落 applied 的那条在**结果回填进历史并提交之后** → result_recorded。
+// 本方法是工具施加的**单源**：drive 主循环、恢复路径（resumePending → closeCall
+// 的 reapply 分支）与审批批准分支共享它——账本推进三步（执行前 executing /
+// 执行后 applied-uncertain-failed / 回填提交后 result_recorded）的顺序只写一份。
 //
 // 「能不能重做」不由本函数判：副作用只施加一次由**闸**保证（键不变 ⇒ 重放
 // 取回既有结果，不重复施加）。
@@ -328,27 +324,33 @@ func (l *Loop) executeCall(ctx context.Context, st *runState, call chat.ToolCall
 		return err
 	}
 	out := l.cfg.Tools.Execute(ctx, st.sessionID, call)
+	l.recordToolOutcome(ctx, st, call.ID, call.Name, out)
+	return l.journalOutcome(ctx, st.sessionID, call.ID, out)
+}
+
+// recordToolOutcome 施加后的共用收尾：计量累加 → 回填历史 → done 登记 →
+// 收口事件 → Uncertain 归集。三处工具施加段共享（单源，禁复制漂移）。
+func (l *Loop) recordToolOutcome(ctx context.Context, st *runState, callID, toolName string, out pipeline.Outcome) {
 	st.used.ToolCalls++
-	st.used.Tools[call.Name]++
+	st.used.Tools[toolName]++
 	st.res.ToolCalls = st.used.ToolCalls
-	if err := l.journalOutcome(ctx, st.sessionID, call.ID, out); err != nil {
-		return err
-	}
 	st.messages = append(st.messages, chat.Message{
 		Role:       chat.RoleTool,
 		Content:    out.Content,
-		ToolCallID: call.ID,
+		ToolCallID: callID,
 	})
-	st.done = append(st.done, call.ID)
+	st.done = append(st.done, callID)
 	l.emit(ctx, st, EventToolResult, map[string]any{
-		"call_id": call.ID, "tool": call.Name,
+		"call_id": callID, "tool": toolName,
 		"outcome": string(out.Kind), "content": out.Content,
+		// 结果字节数（审计轨迹面：宿主落 tool 轨迹日志只记长度不记内容；
+		// #16 语义收编进批669 的收口事件形态）——审批拒绝等无结果的
+		// 调用轮不带本键。
 		"bytes": len(out.Content),
 	})
 	if out.Kind == pipeline.KindUncertain {
-		st.res.Uncertain = append(st.res.Uncertain, call.ID)
+		st.res.Uncertain = append(st.res.Uncertain, callID)
 	}
-	return nil
 }
 
 // fillCall 把账上的结果回填进历史（**不重做**）。
@@ -449,29 +451,4 @@ func historyHasCall(messages []chat.Message, callID string) bool {
 		}
 	}
 	return false
-}
-
-// unansweredCalls 历史里**未答复**的工具调用（按出现顺序）。
-//
-// 这是崩溃窗口的产物：assistant 已把调用写进历史，结果还没回填。正常路径下
-// 这个集合恒为空（回填与提交在同一段顺序代码里）。
-func unansweredCalls(messages []chat.Message) []chat.ToolCall {
-	answered := map[string]bool{}
-	for _, m := range messages {
-		if m.Role == chat.RoleTool {
-			answered[m.ToolCallID] = true
-		}
-	}
-	var out []chat.ToolCall
-	for _, m := range messages {
-		if m.Role != chat.RoleAssistant {
-			continue
-		}
-		for _, c := range m.ToolCalls {
-			if !answered[c.ID] {
-				out = append(out, c)
-			}
-		}
-	}
-	return out
 }

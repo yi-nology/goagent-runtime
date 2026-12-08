@@ -255,12 +255,15 @@ func (c *ControlStore) SnapshotEffect(ctx context.Context, key string) (controlp
 	return snap, nil
 }
 
-// appendControlAudit 调宿主留痕面并隔离 panic（与内核 controlplane 的同名
-// 接缝同口径：panic 转 ErrAuditorPanic，状态一字不动）。
+// appendControlAudit 调宿主留痕面并隔离 panic（与内核 controlplane v0.89.0 同口径：
+// errors.Recovered 保留栈与原始值，经 errors.Append 同时携带 ErrAuditorPanic 哨兵与 *errors.PanicError）。
 func appendControlAudit(ctx context.Context, aud controlplane.Auditor, e controlplane.AuditEntry) (err error) {
 	defer func() {
-		if r := recover(); r != nil {
-			err = errors.Wrap(controlplane.ErrAuditorPanic, "留痕实现 panic（pgstore 已隔离，状态未变）")
+		if perr := errors.Recovered(recover()); perr != nil {
+			err = errors.Append(
+				errors.Wrap(controlplane.ErrAuditorPanic, "留痕实现 panic（pgstore 已隔离，状态未变）"),
+				perr,
+			)
 		}
 	}()
 	return aud.Append(ctx, e)

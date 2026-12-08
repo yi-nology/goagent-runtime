@@ -25,8 +25,8 @@ func Attach(ctx context.Context, bus *eventbus.Bus, sink Sink) (detach func()) {
 	}
 	ch, unsubscribe := bus.Subscribe(ctx)
 	done := make(chan struct{})
-	// 走 async.GoSafe：goroutine 内 panic 必须被拦（裸 go func 杀进程）。
-	async.GoSafe(func() {
+	// 走 async.GoSafeLabeled：goroutine 内 panic 必须被拦并带任务归属标签。
+	async.GoSafeLabeled("observe.dispatch", func() {
 		defer close(done)
 		for ev := range ch {
 			sink(ev)

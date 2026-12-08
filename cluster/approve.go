@@ -63,21 +63,22 @@ func (c *Cluster) Approve(ctx context.Context, sessionID, callID string, approve
 	lease, err := kw.NewLeaseSession(ctx, c.board, task, kw.LeaseSessionConfig{
 		TTL:           c.env.leaseTTL,
 		RenewInterval: c.env.leaseTTL / 3,
+		RenewTimeout:  c.env.leaseRenewTimeout,
 	})
 	if err != nil {
-		_ = c.board.Release(context.WithoutCancel(ctx), task.ID, task.Lease.Token)
+		releaseTask(ctx, c.board, c.env.leaseTTL, task.ID, task.Lease.Token)
 		return nil, errors.Wrap(err, "cluster: 审批租约会话装配失败", "session", sessionID)
 	}
-	defer func() { _ = lease.Close(context.WithoutCancel(ctx)) }()
+	defer closeLease(ctx, lease, c.env.leaseTTL)
 
 	pipe, err := pipeline.New(c.store.Effects(), c.cfg.SideEffectTTL, c.cfg.Tools)
 	if err != nil {
-		_ = c.board.Release(context.WithoutCancel(ctx), task.ID, lease.Token())
+		releaseTask(ctx, c.board, c.env.leaseTTL, task.ID, lease.Token())
 		return nil, errors.Wrap(err, "cluster: 审批执行器装配工具管线失败", "session", sessionID)
 	}
 	loop, err := newExecLoop(c.store, pipe, c.loopSpec())
 	if err != nil {
-		_ = c.board.Release(context.WithoutCancel(ctx), task.ID, lease.Token())
+		releaseTask(ctx, c.board, c.env.leaseTTL, task.ID, lease.Token())
 		return nil, errors.Wrap(err, "cluster: 审批执行器装配失败", "session", sessionID)
 	}
 
@@ -89,7 +90,7 @@ func (c *Cluster) Approve(ctx context.Context, sessionID, callID string, approve
 	if runErr != nil {
 		// 决策没有落库（callID 不匹配 / 会话不在挂起态 / 存储失败）：
 		// 归还任务，保持可重试。
-		_ = c.board.Release(context.WithoutCancel(ctx), task.ID, lease.Token())
+		releaseTask(ctx, c.board, c.env.leaseTTL, task.ID, lease.Token())
 		return nil, errors.Wrap(runErr, "cluster: 审批落库/续跑失败", "session", sessionID)
 	}
 
@@ -101,7 +102,7 @@ func (c *Cluster) Approve(ctx context.Context, sessionID, callID string, approve
 
 	payload, err := encodeResult(res)
 	if err != nil {
-		_ = c.board.Release(context.WithoutCancel(ctx), task.ID, lease.Token())
+		releaseTask(ctx, c.board, c.env.leaseTTL, task.ID, lease.Token())
 		return nil, errors.Wrap(err, "cluster: 审批结果编码失败", "session", sessionID)
 	}
 	if err := c.store.Finish(ctx, pgstore.FinishRequest{

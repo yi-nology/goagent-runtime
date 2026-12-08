@@ -1,6 +1,6 @@
 // k8sjobstatus.go —— K8s Job 的状态对账面：轮询、终态判定、退出码与日志收集。
 //
-// 拆分只为满足单文件 400 行阈值（make architecture-check）：语义（自报什么、
+// 按单文件 ~400 行可读性边界拆分：语义（自报什么、
 // 禁网的声明/验证分离）在 k8sjob.go 与 k8sjobegress.go，装配面在 k8sjobconfig.go。
 package containerbackend
 
@@ -53,13 +53,22 @@ func (k *K8sJob) await(ctx context.Context, ns, name string) (backend.Result, er
 		default:
 			pendingSince = time.Time{}
 		}
-		t := time.NewTimer(k.pollInterval)
-		select {
-		case <-ctx.Done():
-			t.Stop()
+		if !pollSleep(ctx, k.pollInterval) {
 			return backend.Result{}, k8sWaitError(ctx)
-		case <-t.C:
 		}
+	}
+}
+
+// pollSleep 等待一次轮询节拍；ctx 先取消时立即停表返回 false（零 timer 泄漏，
+// K8s Job/Pod 与 OpenSandbox 轮询共用单源）。
+func pollSleep(ctx context.Context, interval time.Duration) bool {
+	t := time.NewTimer(interval)
+	select {
+	case <-ctx.Done():
+		t.Stop()
+		return false
+	case <-t.C:
+		return true
 	}
 }
 

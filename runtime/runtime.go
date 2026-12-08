@@ -41,6 +41,7 @@ import (
 	"github.com/yi-nology/goagent-runtime/agentloop"
 	"github.com/yi-nology/goagent-runtime/chat"
 	"github.com/yi-nology/goagent-runtime/control"
+	"github.com/yi-nology/goagent-runtime/internal/ident"
 	"github.com/yi-nology/goagent-runtime/observe"
 	"github.com/yi-nology/goagent-runtime/pipeline"
 	"github.com/yi-nology/goagent-runtime/storage"
@@ -328,20 +329,10 @@ func (r *Runtime) buildLoop(opts SessionOptions) (*agentloop.Loop, error) {
 		Reconcile:       opts.Reconcile,
 		Control:         ctl,
 		OutputValidator: outputValidator(opts.OutputValidator, r.cfg.OutputValidator),
-		Executor:        firstNonEmpty(opts.Executor, r.cfg.Executor),
-		Machine:         firstNonEmpty(opts.Machine, r.cfg.Machine),
-		SelectionReason: firstNonEmpty(opts.SelectionReason, r.cfg.SelectionReason),
+		Executor:        ident.FirstNonEmpty(opts.Executor, r.cfg.Executor),
+		Machine:         ident.FirstNonEmpty(opts.Machine, r.cfg.Machine),
+		SelectionReason: ident.FirstNonEmpty(opts.SelectionReason, r.cfg.SelectionReason),
 	})
-}
-
-// firstNonEmpty 返回第一个非空串（会话级覆盖优先）。
-func firstNonEmpty(values ...string) string {
-	for _, v := range values {
-		if v != "" {
-			return v
-		}
-	}
-	return ""
 }
 
 // outputValidator 会话级覆盖优先；nil = 继承 Runtime 级。

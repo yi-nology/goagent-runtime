@@ -7,6 +7,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/oekit/concurrency/retry"
 	"github.com/oekit/pkg/errors"
 
 	"github.com/oagentkit/guardx/sandbox"
@@ -20,6 +21,14 @@ import (
 // casRetries 跨副本 CAS 竞争的有限重试次数（不是忙等：每次重试都重新读视图，
 // 条件变化会以明确哨兵返回）。
 const casRetries = 4
+
+// casRetryCfg 工作区 CAS 竞争统一重试口径（只对 ErrStale 重试、零退避、ctx 感知）。
+var casRetryCfg = retry.Config{
+	Attempts: casRetries,
+	Retryable: func(err error) bool {
+		return errors.Is(err, ErrStale)
+	},
+}
 
 // Backend 工作区需要的驻留执行面（`containerbackend.SessionBackend` 自动满足）。
 //
@@ -195,7 +204,7 @@ func (m *Manager) Prepare(ctx context.Context, spec Spec) (*Handle, error) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 
-	for attempt := 0; attempt < casRetries; attempt++ {
+	handle, err := retry.DoValue(ctx, casRetryCfg, func(_ int) (*Handle, error) {
 		view, err := m.store.View(ctx)
 		if err != nil {
 			return nil, errors.Wrap(err, "workspace: 读取工作区视图失败")
@@ -233,9 +242,6 @@ func (m *Manager) Prepare(ctx context.Context, spec Spec) (*Handle, error) {
 			}
 			next := newRecord(spec, fingerprint, seq, expected+1, sess.ID(), now, m.leaseWindow(spec.Lifecycle.effectiveTTL()))
 			if _, err := m.store.CAS(ctx, view.Version, expected, next); err != nil {
-				if errors.Is(err, ErrStale) {
-					continue
-				}
 				return nil, err
 			}
 			return newHandle(m, next, sess), nil
@@ -263,14 +269,14 @@ func (m *Manager) Prepare(ctx context.Context, spec Spec) (*Handle, error) {
 		next.UpdatedAt = now
 		next.ExpiresAt = now.Add(spec.Lifecycle.effectiveTTL())
 		if _, err := m.store.CAS(ctx, view.Version, rec.Generation, next); err != nil {
-			if errors.Is(err, ErrStale) {
-				continue
-			}
 			return nil, err
 		}
 		return newHandle(m, next, sess), nil
+	})
+	if errors.Is(err, ErrStale) {
+		return nil, errors.Wrap(ErrStale, "workspace: 工作区准备竞争重试耗尽")
 	}
-	return nil, errors.Wrap(ErrStale, "workspace: 工作区准备竞争重试耗尽")
+	return handle, err
 }
 
 // Attach 把既有工作区接给执行体：必须给出归属与代次，代次 0 一律拒绝。
@@ -369,22 +375,23 @@ func (m *Manager) Destroy(ctx context.Context, id, owner, executor string, gener
 	defer m.mu.Unlock()
 
 	pin := generation
-	for attempt := 0; attempt < casRetries; attempt++ {
-		done, retry, err := m.destroyAttempt(ctx, id, owner, executor, pin, true, m.now())
+	err := retry.Do(ctx, casRetryCfg, func(_ int) error {
+		done, needRetry, err := m.destroyAttempt(ctx, id, owner, executor, pin, true, m.now())
 		if err != nil {
 			return err
 		}
-		if done {
-			return nil
-		}
-		if !retry {
+		if done || !needRetry {
 			return nil
 		}
 		// 本次尝试已经销毁了后端会话（或拍过快照），代次钉住已完成使命；
 		// 后续重试只补齐墓碑，不再用旧代次拒绝自己。
 		pin = 0
+		return ErrStale
+	})
+	if errors.Is(err, ErrStale) {
+		return errors.Wrap(ErrStale, fmt.Sprintf("workspace: %q 的销毁竞争重试耗尽", id))
 	}
-	return errors.Wrap(ErrStale, fmt.Sprintf("workspace: %q 的销毁竞争重试耗尽", id))
+	return err
 }
 
 // Snapshot 对工作区拍快照并冻结成递增修订。
@@ -408,7 +415,7 @@ func (m *Manager) Snapshot(ctx context.Context, id, owner, executor string) (Sna
 	m.mu.Lock()
 	defer m.mu.Unlock()
 
-	for attempt := 0; attempt < casRetries; attempt++ {
+	res, err := retry.DoValue(ctx, casRetryCfg, func(_ int) (SnapshotResult, error) {
 		rec, version, err := m.store.Load(ctx, id)
 		if err != nil {
 			return SnapshotResult{}, err
@@ -431,9 +438,6 @@ func (m *Manager) Snapshot(ctx context.Context, id, owner, executor string) (Sna
 		}
 		next, _, err := m.snapshotRecord(ctx, rec, version, now)
 		if err != nil {
-			if errors.Is(err, ErrStale) {
-				continue
-			}
 			return SnapshotResult{}, err
 		}
 		return SnapshotResult{
@@ -442,8 +446,11 @@ func (m *Manager) Snapshot(ctx context.Context, id, owner, executor string) (Sna
 			Generation: next.Generation,
 			Record:     cloneRecord(next),
 		}, nil
+	})
+	if errors.Is(err, ErrStale) {
+		return SnapshotResult{}, errors.Wrap(ErrStale, fmt.Sprintf("workspace: %q 的快照竞争重试耗尽", id))
 	}
-	return SnapshotResult{}, errors.Wrap(ErrStale, fmt.Sprintf("workspace: %q 的快照竞争重试耗尽", id))
+	return res, err
 }
 
 // GC 回收记录侧到期的工作区：TTL 到点的工作区先按声明快照（如需），再销毁
@@ -466,20 +473,23 @@ func (m *Manager) GC(ctx context.Context) (GCReport, error) {
 			continue
 		}
 		done := false
-		var failure error
-		for attempt := 0; attempt < casRetries; attempt++ {
-			ok, retry, err := m.destroyAttempt(ctx, rec.Spec.ID, "", "", 0, false, now)
+		err := retry.Do(ctx, casRetryCfg, func(_ int) error {
+			ok, needRetry, err := m.destroyAttempt(ctx, rec.Spec.ID, "", "", 0, false, now)
 			if err != nil {
-				failure = err
-				break
+				return err
 			}
 			if ok {
 				done = true
-				break
+				return nil
 			}
-			if !retry {
-				break
+			if needRetry {
+				return ErrStale
 			}
+			return nil
+		})
+		var failure error
+		if err != nil && !errors.Is(err, ErrStale) {
+			failure = err
 		}
 		switch {
 		case failure != nil:

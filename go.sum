@@ -25,12 +25,12 @@ github.com/oagentkit/agent v0.17.1 h1:q1eYE+SIETEFQBlgUNbyzxqnxJCaOGQZliDbbIlaXx
 github.com/oagentkit/agent v0.17.1/go.mod h1:Oc8B618hq0SJfrz6NJbKqCMY5rbAD2aIA/26e09jZWs=
 github.com/oagentkit/guardx v0.30.1 h1:w1k/L3Z6sSfoOMDk6eRn8+HVof1oZEMUxiEAt/DeCBg=
 github.com/oagentkit/guardx v0.30.1/go.mod h1:iM4UEDE7q1IO47lTWh937wuJUaXiPQb78nJrORWEkiU=
-github.com/oekit/concurrency v0.44.0 h1:4BrXr6L5YpQa+PNhyJL98OlEK5hgrMYLd/oXFHjPYSY=
-github.com/oekit/concurrency v0.44.0/go.mod h1:C8Z8uIsZGS1uUaxe/ks7pnJtqdt+L9o3OtZofaaWXC8=
+github.com/oekit/concurrency v0.44.1 h1:fdyQGvqiU4kEKEZ0hUhQVsHkWhtDttVdENQoOe20Gy4=
+github.com/oekit/concurrency v0.44.1/go.mod h1:9rsGVWHEiFJj9eODxMIc2yohnJZbrtrLg0M3x302408=
 github.com/oekit/logx v0.15.0 h1:JHlx2nsGFKoot5Lf54SEMnQ3jKbVBNSY6aGJwu99n64=
 github.com/oekit/logx v0.15.0/go.mod h1:aIxiaegg9jzyvXhGXNcjq7ljAdVC2ERUCHqGN+thui0=
-github.com/oekit/pkg v0.73.0 h1:MUh6MQQJznvSvEzweamiuXUCN6N0URJMGqnWhMG0Jrg=
-github.com/oekit/pkg v0.73.0/go.mod h1:Cr6sJpBX2a0gAIgLa32+NY69h/UZtuN6L1ZdXtP9upo=
+github.com/oekit/pkg v0.74.1 h1:1sFBpPzY7mgigEpIATw/G1a7qVhdPT70ood+d/coTDU=
+github.com/oekit/pkg v0.74.1/go.mod h1:Cr6sJpBX2a0gAIgLa32+NY69h/UZtuN6L1ZdXtP9upo=
 github.com/oekit/workflow v0.11.6 h1:2xbcMGbjF+PDgs+T3yKhOV+OOuKoLPcnMpNvJB8InHk=
 github.com/oekit/workflow v0.11.6/go.mod h1:pNzTukcc6B+cyjUubkWJGmhVxiyAlDtmarJoo5E9eqU=
 github.com/pmezard/go-difflib v1.0.0 h1:4DBwDE0NGyQoBHbLQYPwSUPoCMWR5BEzIk/f1lZbAQM=
@@ -42,8 +42,8 @@ github.com/stretchr/testify v1.3.0/go.mod h1:M5WIy9Dh21IEIfnGCwXGc5bZfKNJtfHm1UV
 github.com/stretchr/testify v1.7.0/go.mod h1:6Fq8oRcR53rry900zMqJjRRixrwX3KX962/h/Wwjteg=
 github.com/stretchr/testify v1.11.1 h1:7s2iGBzp5EwR7/aIZr8ao5+dra3wiQyKjjFuvgVKu7U=
 github.com/stretchr/testify v1.11.1/go.mod h1:wZwfW3scLgRK+23gO65QZefKpKQRnfz6sD981Nm4B6U=
-github.com/yi-nology/goagent-kernel v0.86.0 h1:1z6Seaajkb3nB6oVzHLdKaGjYYe9KF8sXRzXzydoWo8=
-github.com/yi-nology/goagent-kernel v0.86.0/go.mod h1:UOgMdC/48qR1PUFofCjllXfj7CEDhFx+2hKUdcv4tOw=
+github.com/yi-nology/goagent-kernel v0.89.0 h1:YZ8mf7aDzbgJi+FemS6/PWhPwHzP5jMDcOEBTSmU6L0=
+github.com/yi-nology/goagent-kernel v0.89.0/go.mod h1:wfmzb50nghYaJ3YpRvk37B3RptPQILskGmOAOiUVaj4=
 golang.org/x/mod v0.42.0 h1:ICeL3t2L30ljSPHHxDnR4fqVcBt/zR2zJAb9juavmQg=
 golang.org/x/mod v0.42.0/go.mod h1:u5fzIrRInkL8MaO1cbRkUHT64v303YIT5KEqpNr7jRs=
 golang.org/x/sync v0.25.0 h1:dJnifr0nMV8/SBnBvdo4eSGGnrc3O4FFx6IqvtLcmRs=

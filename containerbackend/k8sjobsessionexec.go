@@ -97,8 +97,8 @@ func (k *K8sJob) execInSessionPod(ctx context.Context, ns, pod, container string
 	defer cancel(nil)
 	watcherDone := make(chan struct{})
 	deadline := call.Budget.WallClock
-	// 收流收场（走 GoSafe：本仓禁止裸 goroutine）。
-	async.GoSafe(func() {
+	// 收流收场（走 GoSafeLabeled：带任务归属标签）。
+	async.GoSafeLabeled("containerbackend.k8sjobsession_wallclock", func() {
 		defer close(watcherDone)
 		var timer *time.Timer
 		var tick <-chan time.Time

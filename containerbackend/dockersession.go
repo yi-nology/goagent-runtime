@@ -301,8 +301,8 @@ func (s *dockerSession) Exec(ctx context.Context, call SessionCall) (backend.Res
 	defer cancel(nil)
 	watcherDone := make(chan struct{})
 	deadline := call.Budget.WallClock
-	// 收流收场（走 GoSafe：本仓禁止裸 goroutine）。
-	async.GoSafe(func() {
+	// 收流收场（走 GoSafeLabeled：带任务归属标签）。
+	async.GoSafeLabeled("containerbackend.dockersession_wallclock", func() {
 		defer close(watcherDone)
 		var timer *time.Timer
 		var tick <-chan time.Time
@@ -402,7 +402,7 @@ func (s *dockerSession) armTTLReaper() {
 	s.stop = stop
 	s.mu.Unlock()
 	d, id, ttl := s.d, s.containerID, s.ttl
-	async.GoSafe(func() {
+	async.GoSafeLabeled("containerbackend.dockersession_reaper", func() {
 		t := time.NewTimer(ttl)
 		defer t.Stop()
 		select {

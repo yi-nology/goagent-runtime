@@ -52,7 +52,7 @@ AI 编码代理在本仓工作时执行本节纪律。病灶=长会话中模型�
 - `go test ./... -count=1` 提交前必须全绿；PG 判据用例（`pgstore/`）在无 `GAK_PGREF_DSN` 时显式 skip，不伪造结果。
 - `pgstore/` 与 `sqliteadapter/` 是 kernel 迁移来的参考实现：对 kernel 的 import 只允许下面两个**封闭集合**（判据本体归 kernel，本仓不另写；口径与取舍见 [ADR-0020](docs/adr/ADR-0020-kernel契约面清单随包面扩张修订.md)）：
   - 契约面（生产代码）：`checkpoint` `controlplane` `eventbus` `invocation` `runner` `scheduling` `sideeffect` `taskboard` `tenant`
-  - 判据套件面（测试代码额外允许）：`artifact` `backend` `delegate` `invocation/invocationtest` `sidetest` `taskboard/boardtest`
+  - 判据套件面（测试代码额外允许）：`artifact` `backend` `delegate` `invocation/invocationtest` `runner/runnertest` `sidetest` `taskboard/boardtest`
   清单与实际 import 面的**机械对账**（越界红、清单里有而没人用也红）：`scripts/check-kernel-import-faces.sh`。
 - 站点部署在**子路径**（base=`/goagent-runtime/`）：**正文 markdown 链接必须自带 base 前缀**。
   markdown 链接被 markdown-it 输出成原生 `<a href>`，框架不加工它 ⇒ 写成 `/guide/x.html`

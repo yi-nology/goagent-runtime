@@ -25,13 +25,9 @@ package agentloop
 
 import (
 	"context"
-	"crypto/rand"
-	"encoding/hex"
-	"encoding/json"
 	"slices"
 	"strings"
 	"sync/atomic"
-	"time"
 
 	"github.com/oekit/pkg/errors"
 
@@ -42,6 +38,7 @@ import (
 	"github.com/yi-nology/goagent-kernel/invocation"
 
 	"github.com/yi-nology/goagent-runtime/chat"
+	"github.com/yi-nology/goagent-runtime/internal/eventutil"
 	"github.com/yi-nology/goagent-runtime/pipeline"
 )
 
@@ -86,12 +83,6 @@ const (
 // 复用 pipeline.Kind 词表（applied/replayed/uncertain/refused/failed），
 // 审批闸拒绝为 "approval_denied"、额度闸拒绝为 "budget_denied"
 // （副作用未施加的专用收口值）。
-
-// Emitter 事件发射面。eventbus.DurablePublisher 与本包的 busEmitter
-// 都满足它；nil = 不出事件。
-type Emitter interface {
-	Publish(ctx context.Context, sessionID, caseID string, stepID *uint64, typ, level string, payload map[string]any) error
-}
 
 // Config 装配一个循环。Model/Store/Tools 缺一即装配期编程错误。
 type Config struct {
@@ -278,7 +269,7 @@ func New(cfg Config) (*Loop, error) {
 			strings.Join(req, ","))
 	}
 	if cfg.Emitter == nil && cfg.Bus != nil {
-		cfg.Emitter = busEmitter{bus: cfg.Bus}
+		cfg.Emitter = eventutil.BusEmitter{Bus: cfg.Bus}
 	}
 	l := &Loop{cfg: cfg, gate: checkpoint.NewSeqGate()}
 	l.committer = checkpoint.NewCommitter(l.gate, cfg.Store)
@@ -383,144 +374,6 @@ func newRunState(sessionID, runID string, messages []chat.Message, done, consume
 		st.seq = snap.Seq
 	}
 	return st
-}
-
-// controlCancelled 在挂起等审批的会话上只看取消信号（暂停不打断等待审批）。
-func (l *Loop) controlCancelled(ctx context.Context, st *runState) (bool, error) {
-	if l.cfg.Control == nil {
-		return false, nil
-	}
-	signals, err := l.cfg.Control.Poll(ctx, st.sessionID)
-	if err != nil {
-		return false, errors.Wrap(err, "控制面读取失败", "session", st.sessionID)
-	}
-	for _, sig := range signals {
-		if sig.Type != SignalCancel {
-			continue
-		}
-		st.res.Status = contract.StatusCancelled
-		st.res.ControlCommandID = sig.ID
-		l.ackControl(ctx, st, []string{sig.ID})
-		return true, nil
-	}
-	return false, nil
-}
-
-// controlPreflight 在 Run/Resume 开始前看一次控制面：已取消/已暂停的会话
-// 不应先追加用户消息或补施加账本里的工具副作用。
-func (l *Loop) controlPreflight(ctx context.Context, st *runState, allowPause bool) (stop bool, err error) {
-	if l.cfg.Control == nil {
-		return false, nil
-	}
-	signals, err := l.cfg.Control.Poll(ctx, st.sessionID)
-	if err != nil {
-		return true, errors.Wrap(err, "控制面读取失败", "session", st.sessionID)
-	}
-	for _, sig := range signals {
-		switch sig.Type {
-		case SignalCancel:
-			st.res.Status = contract.StatusCancelled
-			st.res.ControlCommandID = sig.ID
-			l.ackControl(ctx, st, []string{sig.ID})
-			return true, nil
-		case SignalPause:
-			if !allowPause {
-				continue
-			}
-			st.res.Paused = true
-			st.res.ControlCommandID = sig.ID
-			if err := l.cfg.Control.Ack(ctx, st.sessionID, []string{sig.ID}); err != nil {
-				return true, errors.Wrap(err, "控制面暂停确认失败", "session", st.sessionID)
-			}
-			return true, nil
-		}
-	}
-	return false, nil
-}
-
-// controlAtSafePoint 在回合边界消费控制信号。
-//
-// 调用点必须是**已提交快照的步骤边界**（外层循环顶部）：此刻历史里没有
-// 悬而未决的工具调用，提交 running/cancelled 快照都能通过历史完整性检查。
-func (l *Loop) controlAtSafePoint(ctx context.Context, st *runState) (stop bool, err error) {
-	if l.cfg.Control == nil {
-		return false, nil
-	}
-	signals, err := l.cfg.Control.Poll(ctx, st.sessionID)
-	if err != nil {
-		return true, errors.Wrap(err, "控制面读取失败", "session", st.sessionID)
-	}
-	if len(signals) == 0 {
-		return false, nil
-	}
-	//  Cancel 优先：取消封口后不再注入队列/暂停。
-	for _, sig := range signals {
-		if sig.Type != SignalCancel {
-			continue
-		}
-		st.res.Status = contract.StatusCancelled
-		st.res.ControlCommandID = sig.ID
-		l.emit(ctx, st, EventSessionState, map[string]any{
-			"status": contract.StatusCancelled, "control_command_id": sig.ID,
-		})
-		if err := l.commit(ctx, st, contract.StatusCancelled); err != nil {
-			return true, err
-		}
-		l.ackControl(ctx, st, []string{sig.ID})
-		return true, nil
-	}
-	// Pause 次之：安全点提交 running 快照后返回，队列等 Resume 后再注入。
-	for _, sig := range signals {
-		if sig.Type != SignalPause {
-			continue
-		}
-		st.res.Paused = true
-		st.res.ControlCommandID = sig.ID
-		l.emit(ctx, st, EventSessionState, map[string]any{
-			"status": contract.StatusRunning, "paused": true, "control_command_id": sig.ID,
-		})
-		if err := l.commit(ctx, st, contract.StatusRunning); err != nil {
-			return true, err
-		}
-		l.ackControl(ctx, st, []string{sig.ID})
-		return true, nil
-	}
-	// Steer/Queue：注入用户消息；先提交带 control_consumed 的快照，再 Ack。
-	var ids []string
-	injected := false
-	for _, sig := range signals {
-		if sig.Type != SignalSteer && sig.Type != SignalQueue {
-			continue
-		}
-		ids = append(ids, sig.ID)
-		if st.controlConsumed[sig.ID] {
-			continue // 崩溃后重投：已进历史，不再注入
-		}
-		st.messages = append(st.messages, chat.Message{Role: chat.RoleUser, Content: sig.Content})
-		st.controlConsumed[sig.ID] = true
-		injected = true
-	}
-	if len(ids) == 0 {
-		return false, nil
-	}
-	if injected {
-		if err := l.commit(ctx, st, contract.StatusRunning); err != nil {
-			return true, err
-		}
-	}
-	l.ackControl(ctx, st, ids)
-	return false, nil
-}
-
-// ackControl 尽力收口控制信号；失败只计数（快照里的 control_consumed 已
-// 保证不重复注入，下一次 Poll 会重发同一 ID 并补 Ack）。
-func (l *Loop) ackControl(ctx context.Context, st *runState, ids []string) {
-	if l.cfg.Control == nil || len(ids) == 0 {
-		return
-	}
-	if err := l.cfg.Control.Ack(ctx, st.sessionID, ids); err != nil {
-		st.res.ControlAckFailed++
-	}
 }
 
 // drive 主回合驱动循环：预算闸 → 模型调用 → 审批闸 → 工具施加 → 快照提交。
@@ -756,36 +609,9 @@ func (l *Loop) drive(ctx context.Context, st *runState) (*Result, error) {
 			l.emit(ctx, st, EventToolCall, map[string]any{
 				"call_id": call.ID, "tool": call.Name, "args": call.Arguments,
 			})
-			// 执行（账本：执行前 → executing，执行后 → applied / uncertain /
-			// failed）。执行前那一步是**崩溃窗口的合法形态**：进程死在这一
-			// 段时远端做没做不知道，但账目本身合法 ⇒ 恢复时据此对账。
-			if err := l.journalAdvance(ctx, st.sessionID, call.ID,
-				invocation.StateExecuting, invocation.Update{}); err != nil {
+			// 执行（账本推进三步 + 工具施加 + 回填/事件单源见 journal.go executeCall）。
+			if err := l.executeCall(ctx, st, call); err != nil {
 				return st.res, err
-			}
-			out := l.cfg.Tools.Execute(ctx, st.sessionID, call)
-			st.used.ToolCalls++
-			st.used.Tools[call.Name]++
-			st.res.ToolCalls = st.used.ToolCalls
-			if err := l.journalOutcome(ctx, st.sessionID, call.ID, out); err != nil {
-				return st.res, err
-			}
-			st.messages = append(st.messages, chat.Message{
-				Role:       chat.RoleTool,
-				Content:    out.Content,
-				ToolCallID: call.ID,
-			})
-			st.done = append(st.done, call.ID)
-			l.emit(ctx, st, EventToolResult, map[string]any{
-				"call_id": call.ID, "tool": call.Name,
-				"outcome": string(out.Kind), "content": out.Content,
-				// 结果字节数（审计轨迹面：宿主落 tool 轨迹日志只记长度不记内容；
-				// #16 语义收编进批669 的收口事件形态）——审批拒绝等无结果的
-				// 调用轮不带本键。
-				"bytes": len(out.Content),
-			})
-			if out.Kind == pipeline.KindUncertain {
-				st.res.Uncertain = append(st.res.Uncertain, call.ID)
 			}
 			// 回填与提交在同一段顺序代码里：崩溃窗口的两端各自自洽。
 			if err := l.commit(ctx, st, contract.StatusRunning); err != nil {
@@ -854,308 +680,5 @@ func (l *Loop) closeBudgetDenied(ctx context.Context, st *runState, calls []chat
 			"bytes": len(budgetDeniedObservation),
 		})
 	}
-	return nil
-}
-
-// loadHistory 读恢复点：历史 + 已完成工具调用。首次运行（ErrNotFound）
-// 返回初始历史（仅系统提示）。awaiting 状态的快照放行「最后一条 assistant
-// 消息存在未答复调用」（挂起形态），更早消息的未答复仍是篡改。
-func (l *Loop) loadHistory(ctx context.Context, sessionID string) (*checkpoint.Snapshot, []chat.Message, []string, []string, error) {
-	snap, err := l.cfg.Store.Load(ctx, sessionID)
-	if err != nil {
-		if errors.Is(err, checkpoint.ErrNotFound) {
-			msgs := []chat.Message{}
-			if l.cfg.System != "" {
-				msgs = append(msgs, chat.Message{Role: chat.RoleSystem, Content: l.cfg.System})
-			}
-			return nil, msgs, nil, nil, nil
-		}
-		return nil, nil, nil, nil, errors.Wrap(err, "读取会话快照失败", "session", sessionID)
-	}
-	allowPending := snap.Status == StatusAwaitingApproval
-	// 账本放行面：**合法未完成调用**（崩溃窗口的产物）由账本背书——账本里
-	// 那条调用还没收口 ⇒ 允许历史里留着未答复的调用；账本里没有 ⇒ 仍是篡改，
-	// fail-closed 不变。
-	legitimate, err := l.journalLegitimate(ctx, sessionID)
-	if err != nil {
-		return nil, nil, nil, nil, err
-	}
-	if err := verifyHistory(snap.Fields[fieldHistory], allowPending, legitimate); err != nil {
-		return nil, nil, nil, nil, errors.Wrap(err, "会话快照历史不完整", "session", sessionID)
-	}
-	var messages []chat.Message
-	if raw := snap.Fields[fieldHistory]; raw != "" {
-		if err := json.Unmarshal([]byte(raw), &messages); err != nil {
-			return nil, nil, nil, nil, errors.Wrap(err, "会话快照历史反序列化失败", "session", sessionID)
-		}
-	}
-	var consumed []string
-	if raw := snap.Fields[fieldControlConsumed]; raw != "" {
-		if err := json.Unmarshal([]byte(raw), &consumed); err != nil {
-			return nil, nil, nil, nil, errors.Wrap(err, "控制面消费记录反序列化失败", "session", sessionID)
-		}
-	}
-	return &snap, messages, append([]string(nil), snap.Done...), consumed, nil
-}
-
-// commit 落一次进度快照（序号严格递增），历史整体序列化进 Fields。
-// 序号由调用侧单调游标管理（SeqGate 只判不分配），恢复时经 loadHistory
-// 回灌——不回灌则本次 Seq=1 会被「已持久化序号 >= 本次」拒收。
-//
-// Joint 模式分派（issue #2 主体）：事件行随快照单事务落库（同生共死——
-// 联合提交失败整批回滚）；提交成功后统一广播（进程内广播 fire-and-forget
-// 无失败语义，数据已原子）。旧路径=先落快照，事件由 emit 即时发（向后兼容）。
-//
-// ★ **联合提交失败时本批事件作废，不保留待下轮重试**：重试的形态是
-// 「重跑该回合」，新一轮会重新产生事件；把上一批挂在 pendings 里等下一轮
-// 提交，等于把两轮的事件混进同一笔快照。失败即整批作废（数据面已回滚，
-// 事件面随之为空——同生共死）。
-func (l *Loop) commit(ctx context.Context, st *runState, status string) error {
-	raw, err := json.Marshal(st.messages)
-	if err != nil {
-		return errors.Wrap(err, "会话历史序列化失败", "session", st.sessionID)
-	}
-	st.seq++
-	fields := map[string]string{fieldHistory: string(raw)}
-	if st.res.Paused {
-		fields[ControlPausedField] = "true"
-	}
-	if len(st.controlConsumed) > 0 {
-		ids := make([]string, 0, len(st.controlConsumed))
-		for id := range st.controlConsumed {
-			ids = append(ids, id)
-		}
-		slices.Sort(ids)
-		consumed, err := json.Marshal(ids)
-		if err != nil {
-			return errors.Wrap(err, "控制面消费记录序列化失败", "session", st.sessionID)
-		}
-		fields[fieldControlConsumed] = string(consumed)
-	}
-	snap := checkpoint.Snapshot{
-		RunID:  st.sessionID,
-		Seq:    st.seq,
-		Status: status,
-		Done:   append([]string(nil), st.done...),
-		Fields: fields,
-	}
-	if l.cfg.Joint != nil {
-		events := st.pendings
-		st.pendings = nil
-		if err := l.cfg.Joint.CommitWithEvents(ctx, snap, events); err != nil {
-			return errors.Wrap(err, "联合提交失败", "session", st.sessionID)
-		}
-		if l.cfg.Bus != nil {
-			for _, ev := range events {
-				l.cfg.Bus.Broadcast(ev)
-			}
-		}
-		return nil
-	}
-	if err := l.committer.Commit(ctx, snap); err != nil {
-		return errors.Wrap(err, "进度快照落库失败", "session", st.sessionID)
-	}
-	return nil
-} // verifyHistory 历史完整性校验：assistant 的每个工具调用必须都有对应的
-// tool 结果回填。不满足 = 存储里的历史不完整（崩溃窗口不会产出这种形态，
-// 出现即外部篡改/实现漂移），fail-closed。
-//
-// allowPending（挂起形态放行面）：仅允许**最后一条** assistant 消息存在
-// 未答复调用——这正是挂起提交的形态；更早消息的未答复调用仍是篡改。
-func verifyHistory(raw string, allowPending bool, legitimate map[string]bool) error {
-	if raw == "" {
-		return nil
-	}
-	var messages []chat.Message
-	if err := json.Unmarshal([]byte(raw), &messages); err != nil {
-		return err
-	}
-	answered := map[string]bool{}
-	for _, m := range messages {
-		if m.Role == chat.RoleTool {
-			answered[m.ToolCallID] = true
-		}
-	}
-	lastAssistant := -1
-	for i, m := range messages {
-		if m.Role == chat.RoleAssistant {
-			lastAssistant = i
-		}
-	}
-	for i, m := range messages {
-		if m.Role != chat.RoleAssistant {
-			continue
-		}
-		for _, c := range m.ToolCalls {
-			if answered[c.ID] {
-				continue
-			}
-			// 放行面只有两种：挂起形态（最后一条 assistant 消息，等人工决策）
-			// 与**合法未完成调用**（账本背书：账本里这条还没收口 ⇒ 崩溃窗口的
-			// 产物，不是篡改）。两者都只认**最后一条** assistant 消息——更早
-			// 消息的未答复仍是篡改。
-			if i != lastAssistant {
-				return errors.Newf("assistant 的工具调用缺少结果回填: call_id=%s tool=%s", c.ID, c.Name)
-			}
-			if allowPending || legitimate[c.ID] {
-				continue
-			}
-			return errors.Newf("assistant 的工具调用缺少结果回填: call_id=%s tool=%s", c.ID, c.Name)
-		}
-	}
-	return nil
-}
-
-// newID 铸造工具调用 ID。默认 crypto/rand；极端失败回退计数器+纳秒时间。
-func (l *Loop) newID() string {
-	if l.cfg.NewID != nil {
-		return l.cfg.NewID()
-	}
-	return "call-" + l.randHex()
-}
-
-// newRunID 铸本次执行的身份（run- 前缀与工具调用 ID 区分；同一入口的
-// NewID 覆盖面同时服务两者——测试脚本化时一处定序）。
-func (l *Loop) newRunID() string {
-	if l.cfg.NewID != nil {
-		return "run-" + l.cfg.NewID()
-	}
-	return "run-" + l.randHex()
-}
-
-// randHex 12 字节随机 hex（crypto/rand，失败退进程内计数+时间戳）。
-func (l *Loop) randHex() string {
-	var b [12]byte
-	if _, err := rand.Read(b[:]); err == nil {
-		return hex.EncodeToString(b[:])
-	}
-	return time.Now().Format("20060102150405.000000000") + "-" +
-		hex.EncodeToString([]byte{byte(l.fallback.Add(1))})
-}
-
-// forceFinalPrompt 强制收尾提示词：宿主注入优先，空值回落缺省文案。
-func (l *Loop) forceFinalPrompt() string {
-	if l.cfg.ForceFinalPrompt != "" {
-		return l.cfg.ForceFinalPrompt
-	}
-	return defaultForceFinalPrompt
-}
-
-// emit 出事件。Joint 模式（Config.Joint 非 nil）= 只累计不发送——事件行
-// 与快照行同生共死（issue #2 主体），随下一次 commit 单事务落库后统一广播。
-// 非 Joint：即时发（Emitter nil+Bus=内置纯广播；Emitter=持久化+广播）。
-// 发射失败不再静默吞（issue #2 可观测面）：计数 Result.EmitFailed +
-// OnEmitError 回调。
-//
-// ★ **流式增量不走这条路径**（见 emitDelta）：增量是观测面不是状态面。
-func (l *Loop) emit(ctx context.Context, st *runState, typ string, payload map[string]any) {
-	if l.cfg.Emitter == nil && l.cfg.Joint == nil {
-		return
-	}
-	// run_id 贯通：每个事件带本次执行的身份（Trace 层级的锚点，issue #42）。
-	if payload == nil {
-		payload = map[string]any{}
-	}
-	payload["run_id"] = st.runID
-	if l.cfg.Executor != "" {
-		payload["executor"] = l.cfg.Executor
-	}
-	if l.cfg.Machine != "" {
-		payload["machine"] = l.cfg.Machine
-	}
-	if l.cfg.SelectionReason != "" {
-		payload["selection_reason"] = l.cfg.SelectionReason
-	}
-	if l.cfg.Joint != nil {
-		st.pendings = append(st.pendings, eventbus.Event{
-			SessionID: st.sessionID, Type: typ, Level: "info",
-			Payload: payload, OccurredAt: time.Now(),
-		})
-		return
-	}
-	if err := l.cfg.Emitter.Publish(ctx, st.sessionID, "", nil, typ, "info", payload); err != nil {
-		st.res.EmitFailed++
-		if l.cfg.OnEmitError != nil {
-			l.cfg.OnEmitError(err)
-		}
-	}
-} // deltaPayload 把一片流式增量摊成事件载荷：kind/text 原样，带工具调用
-// 片段或计量片段时一并带上结构化字段。
-func deltaPayload(d chat.Delta) map[string]any {
-	payload := map[string]any{"kind": d.Kind, "text": d.Text}
-	if d.ToolCall != nil {
-		payload["tool_call"] = map[string]any{
-			"index":     d.ToolCall.Index,
-			"id":        d.ToolCall.ID,
-			"name":      d.ToolCall.Name,
-			"arguments": d.ToolCall.Arguments,
-		}
-	}
-	if d.Usage != nil {
-		payload["usage"] = map[string]any{
-			"prompt_tokens":     d.Usage.PromptTokens,
-			"completion_tokens": d.Usage.CompletionTokens,
-			"total_tokens":      d.Usage.TotalTokens,
-		}
-	}
-	return payload
-}
-
-// emitDelta 流式增量：**只广播，不落事件行**。
-//
-// 为什么与其它事件分路：流式增量是**观测面**（瞬时碎片），不是状态面。
-// Joint 形态下事件面就是落库面（事件行 = 状态面的一行）——把碎片塞进去
-// 会污染状态面，也会打破「一轮四事件」那条判据（issue #9 的口径）。
-// 故 Joint 形态走总线**即时广播**（逐片体验），不进 pendings。
-//
-// 非 Joint 形态：与其它事件同路径（Emitter），宿主既有采集方式不变。
-//
-// 背压：总线广播是**非阻塞**的（订阅方缓冲满则丢弃并计数）⇒ 宿主 SSE 写慢
-// 不会反压模型流；片段因此可能丢——观测面允许丢，状态面不允许。
-func (l *Loop) emitDelta(ctx context.Context, st *runState, payload map[string]any) {
-	if payload == nil {
-		payload = map[string]any{}
-	}
-	payload["run_id"] = st.runID
-	if l.cfg.Executor != "" {
-		payload["executor"] = l.cfg.Executor
-	}
-	if l.cfg.Machine != "" {
-		payload["machine"] = l.cfg.Machine
-	}
-	if l.cfg.SelectionReason != "" {
-		payload["selection_reason"] = l.cfg.SelectionReason
-	}
-	// 宿主通道优先（#61）：单出口交给宿主，不再叠加 Bus 广播（防双发）。
-	if l.cfg.DeltaSink != nil {
-		l.cfg.DeltaSink(ctx, st.sessionID, payload)
-		return
-	}
-	if l.cfg.Joint != nil {
-		if l.cfg.Bus != nil {
-			l.cfg.Bus.Broadcast(eventbus.Event{
-				SessionID: st.sessionID, Type: EventContentDelta,
-				Level: "info", Payload: payload, OccurredAt: time.Now(),
-			})
-		}
-		return
-	}
-	if l.cfg.Emitter == nil {
-		return
-	}
-	if err := l.cfg.Emitter.Publish(ctx, st.sessionID, "", nil, EventContentDelta, "info", payload); err != nil {
-		st.res.EmitFailed++
-		if l.cfg.OnEmitError != nil {
-			l.cfg.OnEmitError(err)
-		}
-	}
-} // busEmitter 把 eventbus.Broadcast 包成 Emitter（embedded 形态默认）。
-type busEmitter struct{ bus *eventbus.Bus }
-
-func (e busEmitter) Publish(_ context.Context, sessionID, caseID string, stepID *uint64, typ, level string, payload map[string]any) error {
-	e.bus.Broadcast(eventbus.Event{
-		SessionID: sessionID, CaseID: caseID, StepID: stepID,
-		Type: typ, Level: level, Payload: payload, OccurredAt: time.Now(),
-	})
 	return nil
 }

@@ -3,6 +3,7 @@ package cluster
 import (
 	"context"
 	"testing"
+	"time"
 
 	"github.com/oekit/pkg/errors"
 
@@ -10,14 +11,47 @@ import (
 	"github.com/yi-nology/goagent-runtime/chat"
 )
 
-// TestNewRejectsIncompleteConfig 装配期 fail fast：缺模型面 / 缺 DSN 都是
-// 编程错误，不许等到第一次投递才炸。
+// TestNewRejectsIncompleteConfig 装配期 fail fast：缺模型面 / 缺 DSN / 负续期超时
+// 都是编程错误，不许等到第一次投递才炸。
 func TestNewRejectsIncompleteConfig(t *testing.T) {
 	if _, err := New(context.Background(), Config{}, "postgres://x/y"); err == nil {
 		t.Fatal("缺模型面却装配成功（应在装配期拒绝）")
 	}
 	if _, err := New(context.Background(), Config{Model: stubModel{}}, ""); err == nil {
 		t.Fatal("缺 DSN 却装配成功（应在装配期拒绝）")
+	}
+	if _, err := New(context.Background(), Config{Model: stubModel{}, LeaseRenewTimeout: -time.Second}, "postgres://x/y"); err == nil {
+		t.Fatal("负 LeaseRenewTimeout 却装配成功（应在装配期拒绝）")
+	}
+}
+
+// TestCleanupContextDetachedAndBounded 收场上下文必须脱离父 ctx 取消，同时有明确
+// 截止上界（对齐 kernel v0.87.0 LeaseSession.Close(ctx) 收场上界契约）。
+func TestCleanupContextDetachedAndBounded(t *testing.T) {
+	parent, cancel := context.WithCancel(context.Background())
+	cancel()
+
+	cctx, ccancel := cleanupContext(parent, 200*time.Millisecond)
+	defer ccancel()
+	if cctx.Err() != nil {
+		t.Fatalf("收场上下文不应随父 ctx 立即取消：%v", cctx.Err())
+	}
+	dl, ok := cctx.Deadline()
+	if !ok {
+		t.Fatal("收场上下文必须携带截止上界")
+	}
+	if rem := time.Until(dl); rem <= 0 || rem > 300*time.Millisecond {
+		t.Fatalf("收场上界超出短 TTL 窗口：rem=%s", rem)
+	}
+
+	cctx2, ccancel2 := cleanupContext(parent, time.Minute)
+	defer ccancel2()
+	dl2, ok := cctx2.Deadline()
+	if !ok {
+		t.Fatal("长 TTL 下收场上下文也必须携带截止上界")
+	}
+	if rem := time.Until(dl2); rem <= 0 || rem > maxLeaseCleanupTimeout+100*time.Millisecond {
+		t.Fatalf("长 TTL 收场上界应封顶于 %s：rem=%s", maxLeaseCleanupTimeout, rem)
 	}
 }
 

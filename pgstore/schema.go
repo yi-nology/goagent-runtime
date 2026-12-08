@@ -21,12 +21,11 @@ package pgstore
 
 import (
 	"context"
-	"crypto/rand"
-	"encoding/hex"
 
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
 	"github.com/oekit/pkg/errors"
+	"github.com/oekit/pkg/stringx"
 )
 
 // schemaDDL 一套参考表（幂等：全部 CREATE TABLE IF NOT EXISTS）。
@@ -405,11 +404,11 @@ func validSchemaName(s string) bool {
 // 契约套件的 factory 每个子测试调一次，构造一份**全新**实现——在共享的
 // 数据库里，「全新」的落法是独立 schema：表状态互不可见，t.Cleanup 时整块删除。
 func NewSchema(ctx context.Context, pool *pgxpool.Pool) (string, error) {
-	var b [8]byte
-	if _, err := rand.Read(b[:]); err != nil {
+	tok, err := stringx.RandomToken(8, stringx.TokenHex)
+	if err != nil {
 		return "", errors.Wrapf(err, "pgstore: 生成 schema 名失败")
 	}
-	name := "pgref_t_" + hex.EncodeToString(b[:])
+	name := "pgref_t_" + tok
 	if _, err := pool.Exec(ctx, "CREATE SCHEMA "+name); err != nil {
 		return "", errors.Wrapf(err, "pgstore: 建 schema 失败")
 	}

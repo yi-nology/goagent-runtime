@@ -88,6 +88,18 @@ Refs #129
 - 未做真机/真凭据实测：判据面是内存存储 + 脚本化模型；PG 形态由 CI 的 integration 作业覆盖。
 Refs #130
 
+- 文档(changelog)：预写 v0.14.2 待发版段（等待归属/流式归并/失败口径/输出收集面）
+
+v0.14.1 之后的 4 个巡检修复提交，按家族工具 gen_changelogs.py 生成 v0.14.2 段：
+- #126 cluster: 等待起点按投递顺序排队——同会话并发投递不再拿到别人的结果；
+- #129 bridge/llmchat: 流式工具片段的 index 按调用身份分配——指针 map 是死逻辑；
+- #130 agentloop: 模型失败路径 res.Status 落 failed——与输出契约失败路径同一口径；
+- #131 containerbackend: 输出收集面三缺陷——k8s 帧长闸 / 超时输出回收 / 会话面无界声明。
+CHANGELOG.md 按仓内既有做法只做**插入**（生成器产出的新段落在最前，既有段落与
+手写补充一字未动）；site 的 releases 页与 llms.txt 按生成器同步。
+CHANGELOG 覆盖检查（gen_changelogs.py --check）与 site 生成页检查、链接门禁、
+站点构建均本地跑通。
+
 ## [v0.14.1] — 2026-12-08
 
 ### 修复(agentloop)：恢复路径接上预算闸——被额度拒绝的调用不得在恢复时施加（#119）

@@ -123,11 +123,30 @@ func (k *K8sJob) Create(ctx context.Context, spec SessionSpec) (Session, error) 
 		podUID = uid
 	case outcome == k8sCreateConflict && spec.ExecutionID != "":
 		// 对账（404）与创建之间的竞态窗口：同标识的并发创建者先到了。
-		// 补读对象 UID 供 Destroy 用；读不到不阻塞（Pod 已在跑），
-		// 显式清理退化到 TTL（不按名字误删后来者，与一步式同一纪律）。
-		if p, found, gerr := k.getPod(ctx, ns, name); gerr == nil && found {
-			podUID = p.Metadata.UID
+		//
+		// **归属必须复核**（issue #132）：409 只说明「同名 Pod 已存在」，没说
+		// 「它是本执行标识的」。同名的非本 executions 家族对象（别的控制器
+		// 建的、标签缺失的历史对象）落在这条路径上时，绝不能对着它建会话、
+		// 更不能删它——判据与对账闸（reconcileSessionPod）同一口径：标签
+		// 不符 ⇒ 拒绝（fail-closed）；复核读不到 ⇒ 拒绝（无法确认归属）。
+		p, found, gerr := k.getPod(ctx, ns, name)
+		if gerr != nil {
+			cleanupLocal(context.WithoutCancel(ctx))
+			return nil, errors.Wrap(ErrAPICall,
+				"containerbackend: 409 后复核同名 Pod 失败，拒绝复用（无法确认归属，fail-closed）: "+gerr.Error())
 		}
+		if !found {
+			cleanupLocal(context.WithoutCancel(ctx))
+			return nil, errors.Wrap(ErrAPICall, fmt.Sprintf(
+				"containerbackend: 409 后同名 Pod %s/%s 已不存在，拒绝复用（无法确认归属，fail-closed）", ns, name))
+		}
+		if got := p.Metadata.Labels[executionIDLabel]; got != spec.ExecutionID {
+			cleanupLocal(context.WithoutCancel(ctx))
+			return nil, errors.Wrap(ErrAPICall, fmt.Sprintf(
+				"containerbackend: 409 命中同名 Pod %s/%s 但执行标识不符（got=%q want=%q）——拒绝复用，绝不对别人的 Pod 建会话",
+				ns, name, got, spec.ExecutionID))
+		}
+		podUID = p.Metadata.UID
 	default:
 		if outcome != k8sCreateUncertain {
 			// 一定没建成：回收本次策略（创建结果不明的不动——孤儿由 TTL 兜底）。

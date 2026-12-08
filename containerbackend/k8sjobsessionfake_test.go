@@ -37,8 +37,19 @@ func (f *fakeKube) sessionRoutes(mux *http.ServeMux) {
 		}
 		uid := "uid-sess-" + strconv.Itoa(len(f.sessPodRaw)+1)
 		f.sessPodRaw = append(f.sessPodRaw, raw)
-		f.sessionPods[pod.Metadata.Name] = &fakeSessionPod{uid: uid, labels: pod.Metadata.Labels, phase: phase}
+		st := f.podCreateStatus
+		labels := pod.Metadata.Labels
+		if st == http.StatusConflict && f.podConflictLabels != nil {
+			// 409 = 同名 Pod 已存在：它是谁的由 podConflictLabels 决定
+			//（issue #132：同名但不是本 executions 家族对象）。
+			labels = f.podConflictLabels
+		}
+		f.sessionPods[pod.Metadata.Name] = &fakeSessionPod{uid: uid, labels: labels, phase: phase}
 		f.mu.Unlock()
+		if st != 0 {
+			writeStatus(w, st, "pods rejected")
+			return
+		}
 		writeJSON(w, http.StatusCreated, map[string]any{"metadata": map[string]any{"name": pod.Metadata.Name, "uid": uid}})
 	})
 	mux.HandleFunc("GET /api/v1/namespaces/{ns}/pods/{pod}", func(w http.ResponseWriter, r *http.Request) {

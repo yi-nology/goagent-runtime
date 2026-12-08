@@ -48,6 +48,7 @@ package containerbackend
 
 import (
 	"context"
+	"fmt"
 	"net/http"
 	"sync"
 	"time"
@@ -247,12 +248,29 @@ func (k *K8sJob) Exec(ctx context.Context, j backend.Job) (backend.Result, error
 			jobCreated, jobUID = true, uid
 		case outcome == k8sCreateConflict && j.ExecutionID != "":
 			// 对账（404）与创建之间的竞态窗口：同标识的并发创建者先到了。
-			// 补读一次对象 UID 供清理用；读不到不阻塞等待（作业已在跑），
-			// 只是显式清理退化到 TTL（不按名字误删后来者，issue #276）。
-			reconciled = true
-			if existing, found, gerr := k.getJob(ctx, ns, name); gerr == nil && found {
-				jobUID = existing.Metadata.UID
+			//
+			// **归属必须复核**（issue #132）：409 只说明「同名对象已存在」，
+			// 没说「它是本执行标识的」。同名的非本 executions 家族对象（别的
+			// 控制器建的、标签缺失的历史对象）落在这条路径上时，绝不能对着
+			// 它等终态，更不能按 UID 前置条件删它——UID 就是它的 ⇒ 前置条件
+			// 拦不住。判据与对账闸（k8sReconcileJob）同一口径：标签不符 ⇒
+			// 拒绝（fail-closed）；复核读不到 ⇒ 拒绝（无法确认归属）。
+			existing, found, gerr := k.getJob(ctx, ns, name)
+			if gerr != nil {
+				return backend.Result{}, errors.Wrap(ErrAPICall,
+					"containerbackend: 409 后复核同名作业失败，拒绝等待（无法确认归属，fail-closed）: "+gerr.Error())
 			}
+			if !found {
+				return backend.Result{}, errors.Wrap(ErrAPICall, fmt.Sprintf(
+					"containerbackend: 409 后同名作业 %s/%s 已不存在，拒绝等待（无法确认归属，fail-closed）", ns, name))
+			}
+			if got := existing.Metadata.Labels[executionIDLabel]; got != j.ExecutionID {
+				return backend.Result{}, errors.Wrap(ErrAPICall, fmt.Sprintf(
+					"containerbackend: 409 命中同名作业 %s/%s 但执行标识不符（got=%q want=%q）——拒绝等待，不对别人的对象等终态",
+					ns, name, got, j.ExecutionID))
+			}
+			reconciled = true
+			jobUID = existing.Metadata.UID
 		default:
 			uncertain = outcome == k8sCreateUncertain
 			return backend.Result{}, err

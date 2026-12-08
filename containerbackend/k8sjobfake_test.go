@@ -65,6 +65,15 @@ type fakeKube struct {
 	getNames  []string                     // GET /jobs/{name} 的名字轨迹（稳定名断言）
 	jobGets   int
 	npCreated map[string]json.RawMessage // 已存在的 NetworkPolicy（同名重建回 409）
+
+	// jobConflictLabels 409 冲突时同名对象带的标签（nil = 沿用创建请求体的
+	// 标签，即「同标识的并发创建者」）。用来造「同名但不是本 executions
+	// 家族对象」——409 落点必须复核 execution-id 标签（issue #132）。
+	jobConflictLabels map[string]string
+	// podCreateStatus Pod 创建的状态码（0 = 正常；409 = 同名 Pod 已存在）。
+	podCreateStatus int
+	// podConflictLabels 409 冲突时同名 Pod 带的标签（同 jobConflictLabels）。
+	podConflictLabels map[string]string
 	// npStoreMutate 模拟 mutating admission webhook / 控制器对策略的改写：
 	// POST 成功后、GET 读回前改写落库形态（读回校验用例）。
 	npStoreMutate func(json.RawMessage) json.RawMessage
@@ -194,8 +203,14 @@ func (f *fakeKube) handler() http.Handler {
 		if st != 0 {
 			if st == http.StatusConflict {
 				// 409 = 同名对象已存在：对账视图里它存在（对账→创建的竞态窗口）。
+				// jobConflictLabels 非 nil 时用它当同名对象的标签——用来造
+				// 「同名但不是本 executions 家族对象」（issue #132 的判据面）。
 				f.mu.Lock()
-				f.created[bodyName(raw)] = bodyLabels(raw)
+				if f.jobConflictLabels != nil {
+					f.created[bodyName(raw)] = f.jobConflictLabels
+				} else {
+					f.created[bodyName(raw)] = bodyLabels(raw)
+				}
 				f.mu.Unlock()
 			}
 			writeStatus(w, st, "job rejected")

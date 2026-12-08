@@ -41,9 +41,10 @@ type execEnv struct {
 	// 具体类型没法在仓内注入 fake 证明观测出口真的被调。
 	board taskboard.RenewingBoard
 	// finisher 结果收场面（写结果事件 + 完成任务，同一事务）。
-	finisher     resultFinisher
-	leaseTTL     time.Duration
-	gateIdentity func(ctx context.Context, t taskboard.Task) context.Context
+	finisher          resultFinisher
+	leaseTTL          time.Duration
+	leaseRenewTimeout time.Duration
+	gateIdentity      func(ctx context.Context, t taskboard.Task) context.Context
 	// control 会话控制面（可选；nil = 不接控制面，暂停/取消不可用）。
 	control agentloop.Control
 	// matchTask 拉取式能力匹配（可选；nil = 全部接单）。返回 false 的任务
@@ -409,26 +410,52 @@ func (env *execEnv) reserveQuota(ctx context.Context, task taskboard.Task) (func
 	}, nil
 }
 
+const maxLeaseCleanupTimeout = 5 * time.Second
+
+// cleanupContext 构造收场阶段的有界上下文：脱离父 ctx 的取消信号（停机/租约
+// 失格后仍须完成收场），同时绑定明确截止时间——对齐 kernel v0.87.0 #614 对
+// LeaseSession.Close(ctx) 的收场上界契约，避免无 deadline 永久阻塞。
+func cleanupContext(ctx context.Context, ttl time.Duration) (context.Context, context.CancelFunc) {
+	timeout := maxLeaseCleanupTimeout
+	if ttl > 0 && ttl < timeout {
+		timeout = ttl
+	}
+	return context.WithTimeout(context.WithoutCancel(ctx), timeout)
+}
+
+func closeLease(ctx context.Context, lease kw.LeaseSession, ttl time.Duration) {
+	cctx, cancel := cleanupContext(ctx, ttl)
+	defer cancel()
+	_ = lease.Close(cctx)
+}
+
+func releaseTask(ctx context.Context, board taskboard.RenewingBoard, ttl time.Duration, id taskboard.TaskID, token string) {
+	cctx, cancel := cleanupContext(ctx, ttl)
+	defer cancel()
+	_ = board.Release(cctx, id, token)
+}
+
 // runClaimedTask 执行一次已认领的任务，并回传结果（进程内 worker 与远程
 // 执行机共用：租约会话、身份注入、收场同事务——纪律只此一份）。
 func runClaimedTask(ctx context.Context, env *execEnv, loop *agentloop.Loop, task taskboard.Task) {
 	lease, err := kw.NewLeaseSession(ctx, env.board, task, kw.LeaseSessionConfig{
 		TTL:           env.leaseTTL,
 		RenewInterval: env.leaseTTL / 3,
+		RenewTimeout:  env.leaseRenewTimeout,
 	})
 	if err != nil {
 		// 租约会话开不起来（凭据缺失等）⇒ 归还任务，让别的副本接手。
-		_ = env.board.Release(ctx, task.ID, task.Lease.Token)
+		releaseTask(ctx, env.board, env.leaseTTL, task.ID, task.Lease.Token)
 		return
 	}
-	defer func() { _ = lease.Close(context.WithoutCancel(ctx)) }()
+	defer closeLease(ctx, lease, env.leaseTTL)
 
 	// 配额预占：先占额度再执行；余额不足就归还任务、不跑（不超卖）。
 	// 预占与 Release 都凭存储铸造的 Token；正常收场显式归还，崩溃/失联由
 	// TTL + 宿主 SweepExpired 回收。
 	releaseQuota, qerr := env.reserveQuota(ctx, task)
 	if qerr != nil {
-		_ = env.board.Release(context.WithoutCancel(ctx), task.ID, lease.Token())
+		releaseTask(ctx, env.board, env.leaseTTL, task.ID, lease.Token())
 		return
 	}
 	if releaseQuota != nil {
@@ -449,7 +476,7 @@ func runClaimedTask(ctx context.Context, env *execEnv, loop *agentloop.Loop, tas
 		resume = agentloop.IsPausedSnapshot(&snap)
 	} else if !errors.Is(serr, checkpoint.ErrNotFound) {
 		// 读不到快照就无法判定该 Run 还是 Resume；先归还任务，别猜着重跑。
-		_ = env.board.Release(ctx, task.ID, lease.Token())
+		releaseTask(ctx, env.board, env.leaseTTL, task.ID, lease.Token())
 		return
 	}
 	var res *agentloop.Result
@@ -463,7 +490,7 @@ func runClaimedTask(ctx context.Context, env *execEnv, loop *agentloop.Loop, tas
 		// 执行失败或租约失格（lease.Context 被取消）：归还任务。
 		// 归还用认领时的令牌——租约已易主时它会被判 ErrLeaseLost，忽略即可
 		// （新持有者已经接手，迟到者放不掉别人的闸正是判据要的）。
-		_ = env.board.Release(ctx, task.ID, lease.Token())
+		releaseTask(ctx, env.board, env.leaseTTL, task.ID, lease.Token())
 		return
 	}
 
@@ -487,7 +514,7 @@ func runClaimedTask(ctx context.Context, env *execEnv, loop *agentloop.Loop, tas
 	payload, err := encodeResult(res)
 	if err != nil {
 		// 结果编码失败（不该发生）：归还任务，让别的副本接手。
-		_ = env.board.Release(ctx, task.ID, lease.Token())
+		releaseTask(ctx, env.board, env.leaseTTL, task.ID, lease.Token())
 		return
 	}
 	if err := finishResult(ctx, env, pgstore.FinishRequest{

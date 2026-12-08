@@ -192,6 +192,9 @@ type Config struct {
 	Workers int
 	// LeaseTTL 认领租约有效期；零值 = DefaultLeaseTTL。
 	LeaseTTL time.Duration
+	// LeaseRenewTimeout 单拍续期超时（透传给 kernel worker.LeaseSessionConfig.RenewTimeout，
+	// 零值 = kernel 缺省 LeaseTTL/4；负值装配期 fail-fast 拒绝）。
+	LeaseRenewTimeout time.Duration
 	// PollInterval worker 空闲轮询间隔；零值 = DefaultPollInterval。
 	PollInterval time.Duration
 	// WaitTimeout Wait 的默认超时；零值 = DefaultWaitTimeout。
@@ -333,6 +336,9 @@ func New(ctx context.Context, cfg Config, dsn string) (*Cluster, error) {
 	if dsn == "" {
 		return nil, errors.New("cluster 必须给 PG 连接串（空 DSN = 无处安放会话与租约）")
 	}
+	if cfg.LeaseRenewTimeout < 0 {
+		return nil, errors.New("cluster: LeaseRenewTimeout 不能为负")
+	}
 	cfg = withDefaults(cfg)
 	if cfg.Quota != nil && cfg.QuotaResource == "" {
 		return nil, errors.New("cluster: 配置了配额但没给 QuotaResource（空资源键无法记账）")
@@ -368,19 +374,20 @@ func New(ctx context.Context, cfg Config, dsn string) (*Cluster, error) {
 		bus:     eventbus.New(),
 		agentID: agentID,
 		env: &execEnv{
-			store:         store,
-			board:         board,
-			leaseTTL:      cfg.LeaseTTL,
-			gateIdentity:  cfg.GateIdentity,
-			control:       cfg.Control,
-			takeoverGate:  takeoverGate(cfg.ReconcileTakeover),
-			quota:         cfg.Quota,
-			quotaResource: cfg.QuotaResource,
-			quotaAmount:   cfg.QuotaAmount,
-			quotaTTL:      cfg.QuotaTTL,
-			quotaOwner:    string(agentID),
-			finisher:      store,
-			workerErrors:  newWorkerErrorSink(cfg.OnWorkerError, workerErrorBackoff),
+			store:             store,
+			board:             board,
+			leaseTTL:          cfg.LeaseTTL,
+			leaseRenewTimeout: cfg.LeaseRenewTimeout,
+			gateIdentity:      cfg.GateIdentity,
+			control:           cfg.Control,
+			takeoverGate:      takeoverGate(cfg.ReconcileTakeover),
+			quota:             cfg.Quota,
+			quotaResource:     cfg.QuotaResource,
+			quotaAmount:       cfg.QuotaAmount,
+			quotaTTL:          cfg.QuotaTTL,
+			quotaOwner:        string(agentID),
+			finisher:          store,
+			workerErrors:      newWorkerErrorSink(cfg.OnWorkerError, workerErrorBackoff),
 		},
 		baselines: map[string][]uint64{},
 		drainCh:   make(chan struct{}),

@@ -109,6 +109,9 @@ type RemoteConfig struct {
 	// LeaseTTL 任务认领租约有效期；零值 = DefaultLeaseTTL（与 Cluster
 	// 同一口径）。
 	LeaseTTL time.Duration
+	// LeaseRenewTimeout 单拍续期超时（与 Cluster.Config 同名同义：零值走
+	// kernel 缺省 LeaseTTL/4；负值装配期 fail-fast 拒绝）。
+	LeaseRenewTimeout time.Duration
 	// PollInterval 认领轮询间隔（执行槽空闲时的等待步长）；零值 =
 	// DefaultPollInterval。
 	PollInterval time.Duration
@@ -242,6 +245,9 @@ func NewRemoteExecutor(ctx context.Context, cfg RemoteConfig, dsn string) (*Remo
 	if dsn == "" {
 		return nil, errors.New("cluster: 执行机必须给 PG 连接串（出站拉取的唯一通道）")
 	}
+	if cfg.LeaseRenewTimeout < 0 {
+		return nil, errors.New("cluster: LeaseRenewTimeout 不能为负")
+	}
 	cfg = remoteWithDefaults(cfg)
 	if cfg.Quota != nil && cfg.QuotaResource == "" {
 		return nil, errors.New("cluster: 配置了配额但没给 QuotaResource（空资源键无法记账）")
@@ -287,19 +293,20 @@ func NewRemoteExecutor(ctx context.Context, cfg RemoteConfig, dsn string) (*Remo
 		board:    board,
 		machines: store.Machines(),
 		env: &execEnv{
-			store:         store,
-			board:         board,
-			leaseTTL:      cfg.LeaseTTL,
-			gateIdentity:  cfg.GateIdentity,
-			control:       cfg.Control,
-			takeoverGate:  takeoverGate(cfg.ReconcileTakeover),
-			quota:         cfg.Quota,
-			quotaResource: cfg.QuotaResource,
-			quotaAmount:   cfg.QuotaAmount,
-			quotaTTL:      cfg.QuotaTTL,
-			quotaOwner:    cfg.ID,
-			finisher:      store,
-			workerErrors:  newWorkerErrorSink(cfg.OnWorkerError, workerErrorBackoff),
+			store:             store,
+			board:             board,
+			leaseTTL:          cfg.LeaseTTL,
+			leaseRenewTimeout: cfg.LeaseRenewTimeout,
+			gateIdentity:      cfg.GateIdentity,
+			control:           cfg.Control,
+			takeoverGate:      takeoverGate(cfg.ReconcileTakeover),
+			quota:             cfg.Quota,
+			quotaResource:     cfg.QuotaResource,
+			quotaAmount:       cfg.QuotaAmount,
+			quotaTTL:          cfg.QuotaTTL,
+			quotaOwner:        cfg.ID,
+			finisher:          store,
+			workerErrors:      newWorkerErrorSink(cfg.OnWorkerError, workerErrorBackoff),
 		},
 		agent:   taskboard.AgentID(cfg.ID),
 		drainCh: make(chan struct{}),

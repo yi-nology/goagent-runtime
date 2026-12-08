@@ -11,6 +11,7 @@ import (
 	"github.com/oekit/pkg/errors"
 
 	"github.com/yi-nology/goagent-kernel/backend"
+	"github.com/yi-nology/goagent-kernel/delegate"
 
 	"github.com/yi-nology/goagent-runtime/containerbackend"
 	"github.com/yi-nology/goagent-runtime/externalharness"
@@ -314,6 +315,115 @@ func TestRunnerCompletionWinsOverLateDeadline(t *testing.T) {
 	}
 	if out.ExitCode != 0 || out.Stdout != "done" {
 		t.Fatalf("已完成的结果被改动: %+v", out)
+	}
+}
+
+// e2eAdapter 端到端用例用的最小 Adapter：只拼 argv，Parse 把 stdout 当结论。
+type e2eAdapter struct{}
+
+func (*e2eAdapter) ID() string { return "e2e" }
+
+func (*e2eAdapter) Version(context.Context) (string, error) { return "1", nil }
+
+func (*e2eAdapter) Health(context.Context) error { return nil }
+
+func (*e2eAdapter) Offer() delegate.Offer {
+	return delegate.Offer{Name: "e2e", Provides: []delegate.Capability{"e2e"}}
+}
+
+func (*e2eAdapter) ResumePolicy() delegate.ResumePolicy { return delegate.ResumeUnsupported }
+
+func (*e2eAdapter) Invocation(_ context.Context, _ delegate.Request) (externalharness.Invocation, error) {
+	return externalharness.Invocation{Argv: []string{"run"}}, nil
+}
+
+func (*e2eAdapter) Parse(_ externalharness.Invocation, out externalharness.RunOutput) (delegate.Receipt, delegate.Result, error) {
+	return delegate.Receipt{Status: delegate.StatusCompleted, Summary: out.Stdout},
+		delegate.Result{
+			Lifecycle:    delegate.LifecycleCompleted,
+			Completeness: delegate.CompletenessFull,
+			Certainty:    delegate.CertaintyKnown,
+		}, nil
+}
+
+// TestExecutorExecutionIDReachesContainerSpec 是 **Executor → 容器 Runner** 的
+// 端到端用例（issue #120）：执行身份必须从 kernel 的 delegate.ExecutionRef
+// 一路透传到 Invocation 与 SessionSpec.ExecutionID——那才是容器 Runner 派生
+// 稳定资源名/幂等键的输入（不接 ⇒ 幂等链路断路，每次执行都落在
+// SessionSpec.ExecutionID="" 的非幂等路径上）。
+func TestExecutorExecutionIDReachesContainerSpec(t *testing.T) {
+	be := &fakeBackend{}
+	be.session = &fakeSession{id: "sess-1", result: backend.Result{OK: true, Stdout: "done"}}
+	var invExecID string
+	runner, err := container.New(container.Config{
+		Backend: be,
+		Spec: func(_ context.Context, inv externalharness.Invocation) (containerbackend.SessionSpec, error) {
+			invExecID = inv.ExecutionID
+			return containerbackend.SessionSpec{Image: "img"}, nil
+		},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	ex, err := externalharness.New(&e2eAdapter{}, externalharness.WithRunner(runner))
+	if err != nil {
+		t.Fatal(err)
+	}
+	ref := delegate.ExecutionRef{Execution: "exec-1", Attempt: 1, Token: "tok-1"}
+	req := delegate.Request{Goal: "跑一下"}
+
+	receipt, result, err := ex.Start(context.Background(), ref, req)
+	if err != nil {
+		t.Fatalf("Start: %v", err)
+	}
+	if receipt.Status != delegate.StatusCompleted || result.Lifecycle != delegate.LifecycleCompleted {
+		t.Fatalf("执行结果不对: %+v / %+v", receipt, result)
+	}
+	if invExecID != "exec-1" {
+		t.Fatalf("Invocation.ExecutionID = %q，want %q（身份没从 ExecutionRef 透传）", invExecID, "exec-1")
+	}
+	be.mu.Lock()
+	spec := be.created
+	be.mu.Unlock()
+	if spec.ExecutionID == "" {
+		t.Fatalf("SessionSpec.ExecutionID 为空（容器幂等链路断路）: %+v", spec)
+	}
+	if !strings.HasPrefix(spec.ExecutionID, "harness-") {
+		t.Fatalf("SessionSpec.ExecutionID 不是派生的稳定标签: %q", spec.ExecutionID)
+	}
+	if err := spec.Validate(); err != nil {
+		t.Fatalf("派生的 ExecutionID 不是合法标签: %v", err)
+	}
+	first := spec.ExecutionID
+	call, ok := be.session.call()
+	if !ok {
+		t.Fatal("没有调用 Exec")
+	}
+	if call.CallID != "exec-1" {
+		t.Fatalf("SessionCall.CallID = %q，want %q（对账锚恒空）", call.CallID, "exec-1")
+	}
+
+	// 同一执行身份重跑 ⇒ 幂等键必须稳定（对账先于创建的前提）
+	if _, _, err := ex.Start(context.Background(), ref, req); err != nil {
+		t.Fatalf("第二次 Start: %v", err)
+	}
+	be.mu.Lock()
+	again := be.created.ExecutionID
+	be.mu.Unlock()
+	if again != first {
+		t.Fatalf("同一执行身份派生了不同的幂等键: %q != %q", again, first)
+	}
+
+	// 不同执行身份 ⇒ 不同幂等键（否则两件事会归并成一件）
+	other := delegate.ExecutionRef{Execution: "exec-2", Attempt: 1, Token: "tok-1"}
+	if _, _, err := ex.Start(context.Background(), other, req); err != nil {
+		t.Fatalf("第三次 Start: %v", err)
+	}
+	be.mu.Lock()
+	diff := be.created.ExecutionID
+	be.mu.Unlock()
+	if diff == first {
+		t.Fatalf("不同执行身份派生了相同的幂等键: %q", diff)
 	}
 }
 

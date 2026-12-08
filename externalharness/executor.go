@@ -83,6 +83,22 @@ func (e *Executor) Start(
 	if err != nil {
 		return delegate.Receipt{}, delegate.Result{}, errors.Wrap(err, "externalharness: 构造执行规格失败")
 	}
+	// 执行身份由 kernel 铸造（delegate.ExecutionRef），本仓只做**透传接线**：
+	// 容器 Runner 据此派生稳定资源名/幂等键（externalharness/container 的
+	// stableExecutionID），并把同一个值当作调用对账锚（CallID）。
+	//
+	// 不接的后果（issue #120）：Invocation.ExecutionID 恒空 ⇒ 每次经容器
+	// Runner 的执行都落在 SessionSpec.ExecutionID="" 的**非幂等路径**上
+	// （创建响应丢失后重试会产出第二份驻留环境，只靠 TTL 兜底回收），
+	// Detail["call_id"] 对账锚也恒空，宿主无法按 execution 归并。
+	//
+	// 身份只有一处来源：kernel 的 ref.Execution。Adapter 自填的同名字段一律
+	// 被覆盖——两个身份源就是两套口径。
+	//
+	// 注：inv.Session 是**外部执行体侧**的会话标识（Harness 自己的会话，
+	// 由宿主经 Request.Constraints 带入），不是委派身份，也不在 kernel 的
+	// ExecutionRef / Request 里 ⇒ 仍归 Adapter 自填，与本字段不是一回事。
+	inv.ExecutionID = string(ref.Execution)
 	if len(inv.Argv) == 0 || strings.TrimSpace(inv.Argv[0]) == "" {
 		return delegate.Receipt{}, delegate.Result{}, errors.New("externalharness: 执行规格没有 argv")
 	}

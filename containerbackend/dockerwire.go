@@ -1,6 +1,6 @@
 // dockerwire.go —— Docker 实现的**传输管道**：端点、请求骨架与日志流 demux。
 //
-// 拆分只为满足单文件 400 行阈值（make architecture-check）：语义（自报什么、
+// 按单文件 ~400 行可读性边界拆分：语义（自报什么、
 // 执行步骤契约）在 docker.go，管道在这里。宿主改造接法时先读 docker.go。
 package containerbackend
 

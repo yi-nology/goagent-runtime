@@ -13,8 +13,9 @@ import (
 
 // sweepQuota 只关心 SweepExpired 的配额替身（其余方法不参与本用例）。
 type sweepQuota struct {
-	sweeps atomic.Int64
-	fail   atomic.Bool
+	sweeps    atomic.Int64
+	fail      atomic.Bool
+	panicOnce atomic.Bool
 }
 
 func (q *sweepQuota) Reserve(context.Context, string, int64) (scheduling.QuotaLease, error) {
@@ -29,7 +30,10 @@ func (q *sweepQuota) Release(context.Context, scheduling.QuotaLease) error { ret
 func (q *sweepQuota) Reclaim(context.Context, scheduling.QuotaLease) error { return nil }
 
 func (q *sweepQuota) SweepExpired(context.Context) (int, error) {
-	q.sweeps.Add(1)
+	n := q.sweeps.Add(1)
+	if n == 1 && q.panicOnce.Load() {
+		panic("boom: transient quota store panic")
+	}
 	if q.fail.Load() {
 		return 0, scheduling.ErrNoLeaseOracle
 	}
@@ -82,4 +86,24 @@ func TestRunQuotaSweeperReportsErrorsAndContinues(t *testing.T) {
 
 func TestRunQuotaSweeperNilIsNoop(t *testing.T) {
 	cluster.RunQuotaSweeper(context.Background(), nil, time.Millisecond, nil)
+}
+
+func TestRunQuotaSweeperSurvivesPanic(t *testing.T) {
+	q := &sweepQuota{}
+	q.panicOnce.Store(true)
+	ctx, cancel := context.WithCancel(context.Background())
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		cluster.RunQuotaSweeper(ctx, q, 10*time.Millisecond, func(error) {})
+	}()
+	deadline := time.Now().Add(time.Second)
+	for q.sweeps.Load() < 2 && time.Now().Before(deadline) {
+		time.Sleep(5 * time.Millisecond)
+	}
+	cancel()
+	<-done
+	if q.sweeps.Load() < 2 {
+		t.Fatalf("单轮 panic 不应打死清扫循环: sweeps=%d，want >=2", q.sweeps.Load())
+	}
 }

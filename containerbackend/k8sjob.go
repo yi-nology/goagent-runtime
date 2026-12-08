@@ -297,8 +297,8 @@ func (k *K8sJob) Exec(ctx context.Context, j backend.Job) (backend.Result, error
 		watcherDone := make(chan struct{})
 		wall := j.Budget.WallClock
 		// Job 状态轮询是同步循环，墙钟到点由 watcher 删 Job 并收场
-		// （走 GoSafe：本仓禁止裸 goroutine）。
-		async.GoSafe(func() {
+		// （走 GoSafeLabeled：带任务归属标签）。
+		async.GoSafeLabeled("containerbackend.k8sjob_wallclock", func() {
 			defer close(watcherDone)
 			t := time.NewTimer(wall)
 			defer t.Stop()

@@ -18,7 +18,6 @@ import (
 	"github.com/yi-nology/goagent-kernel/invocation"
 
 	"github.com/yi-nology/goagent-runtime/chat"
-	"github.com/yi-nology/goagent-runtime/pipeline"
 )
 
 // StatusAwaitingApproval 会话挂起等审批的快照/结果状态。对齐 kernel
@@ -168,23 +167,10 @@ func (l *Loop) Approve(ctx context.Context, sessionID string, callID string, app
 			}
 		}
 		out := l.cfg.Tools.Execute(ctx, sessionID, call)
+		// 施加后的共用收尾走单源 recordToolOutcome（journal.go）。
+		l.recordToolOutcome(ctx, st, pending, name, out)
 		if err := l.journalOutcome(ctx, sessionID, call.ID, out); err != nil {
 			return nil, err
-		}
-		st.used.ToolCalls++
-		st.used.Tools[name]++
-		res.ToolCalls = st.used.ToolCalls
-		st.messages = append(st.messages, chat.Message{
-			Role:       chat.RoleTool,
-			Content:    out.Content,
-			ToolCallID: pending,
-		})
-		st.done = append(st.done, pending)
-		l.emit(ctx, st, EventToolCall, map[string]any{
-			"call_id": pending, "tool": name, "outcome": string(out.Kind),
-		})
-		if out.Kind == pipeline.KindUncertain {
-			res.Uncertain = append(res.Uncertain, pending)
 		}
 	} else {
 		// 账目收口：rejected = **审批闸**判的「确定未施加」（终态）。

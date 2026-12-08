@@ -210,10 +210,8 @@ func (k *K8sJob) waitSessionPodReady(ctx context.Context, ns, name string) error
 			return errors.Wrap(ErrAPICall,
 				"containerbackend: 会话 Pod 就绪等待超时（Pod 未在期限内进入 Running）")
 		}
-		select {
-		case <-ctx.Done():
+		if !pollSleep(ctx, k.pollInterval) {
 			return errors.Wrap(ErrAPICall, "containerbackend: 等待会话 Pod 就绪被取消: "+ctx.Err().Error())
-		case <-time.After(k.pollInterval):
 		}
 	}
 }

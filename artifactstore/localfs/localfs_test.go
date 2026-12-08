@@ -6,7 +6,9 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
+	"github.com/oekit/pkg/errors"
 	"github.com/yi-nology/goagent-kernel/artifact"
 
 	"github.com/yi-nology/goagent-runtime/artifactstore"
@@ -67,5 +69,26 @@ func TestContentPathIsStable(t *testing.T) {
 	}
 	if store.ContentPath("a/b") == store.ContentPath("a/c") {
 		t.Fatal("不同 ID 的内容路径撞车")
+	}
+}
+
+func TestResolveExistingWriteRespectsCanceledContext(t *testing.T) {
+	store, err := Open(t.TempDir())
+	if err != nil {
+		t.Fatalf("Open 失败：%v", err)
+	}
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel()
+
+	start := time.Now()
+	_, err = store.resolveExistingWrite(ctx, artifactstore.PutRequest{
+		ID:       "missing-meta",
+		Producer: artifact.Producer{ExecutionID: "run", AttemptID: 1},
+	}, artifact.NewRef("missing-meta", []byte("x")), errors.New("rename failed"))
+	if !errors.Is(err, context.Canceled) {
+		t.Fatalf("已取消 ctx 应立即返回 context.Canceled，实得：%v", err)
+	}
+	if elapsed := time.Since(start); elapsed > 50*time.Millisecond {
+		t.Fatalf("已取消 ctx 不应空等重试窗口，耗时：%s", elapsed)
 	}
 }

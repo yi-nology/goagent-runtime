@@ -118,6 +118,7 @@ import (
 
 	"github.com/jackc/pgx/v5/pgxpool"
 	"github.com/oekit/concurrency/async"
+	"github.com/oekit/concurrency/retry"
 	"github.com/oekit/pkg/errors"
 
 	"github.com/oagentkit/agent/roundguard"
@@ -583,16 +584,17 @@ func (c *Cluster) ResultCursor(ctx context.Context) (uint64, error) {
 }
 
 // WaitSince 从 since 之后的事件里等本会话的结果（跨副本等待用）。
+// 轮询节拍与超时/取消交由 oekit/concurrency/retry.Poll 承接（零 timer 泄漏）。
 func (c *Cluster) WaitSince(ctx context.Context, sessionID string, since uint64) (*agentloop.Result, error) {
 	if sessionID == "" {
 		return nil, errors.New("cluster: 等待结果的会话 ID 不能为空")
 	}
-	deadline := time.Now().Add(c.cfg.WaitTimeout)
 	cursor := since
-	for {
+	var found *agentloop.Result
+	err := retry.Poll(ctx, c.cfg.PollInterval, c.cfg.WaitTimeout, func() (bool, error) {
 		evs, err := c.events.ListAfter(ctx, cursor, 200)
 		if err != nil {
-			return nil, errors.Wrap(err, "cluster: 读事件面失败", "session", sessionID)
+			return false, errors.Wrap(err, "cluster: 读事件面失败", "session", sessionID)
 		}
 		for _, ev := range evs {
 			if ev.ID > cursor {
@@ -603,19 +605,20 @@ func (c *Cluster) WaitSince(ctx context.Context, sessionID string, since uint64)
 			}
 			res, err := decodeResult(ev.Payload)
 			if err != nil {
-				return nil, errors.Wrap(err, "cluster: 结果事件解码失败", "session", sessionID)
+				return false, errors.Wrap(err, "cluster: 结果事件解码失败", "session", sessionID)
 			}
-			return res, nil
+			found = res
+			return true, nil
 		}
-		if time.Now().After(deadline) {
+		return false, nil
+	})
+	if err != nil {
+		if errors.Is(err, retry.ErrTimeout) {
 			return nil, errors.Wrap(ErrWaitTimeout, "等待会话结果超时", "session", sessionID)
 		}
-		select {
-		case <-ctx.Done():
-			return nil, ctx.Err()
-		case <-time.After(c.cfg.PollInterval):
-		}
+		return nil, err
 	}
+	return found, nil
 }
 
 // ErrWaitTimeout 等待结果超时（结果仍未到达事件面）。
@@ -732,7 +735,7 @@ func (c *Cluster) CloseGraceful(ctx context.Context) error {
 	// 排空信号：worker 不再领新活，在途的 execute 自然收场后退出循环。
 	close(c.drainCh)
 	drained := make(chan struct{})
-	async.GoSafe(func() {
+	async.GoSafeLabeled("cluster.graceful_drain", func() {
 		c.workerWg.Wait()
 		close(drained)
 	})

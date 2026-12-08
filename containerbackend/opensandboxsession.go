@@ -153,9 +153,9 @@ func (s *openSandboxSession) Exec(ctx context.Context, call SessionCall) (backen
 		defer cancel(nil)
 		watcherDone := make(chan struct{})
 		deadline := call.Budget.WallClock
-		// 墙钟到点主动收场（走 GoSafe：本仓禁止裸 goroutine）。会话沙箱
+		// 墙钟到点主动收场（走 GoSafeLabeled：带任务归属标签）。会话沙箱
 		// 不销毁——收场的只是这一条调用。
-		async.GoSafe(func() {
+		async.GoSafeLabeled("containerbackend.opensandboxsession_wallclock", func() {
 			defer close(watcherDone)
 			t := time.NewTimer(deadline)
 			defer t.Stop()

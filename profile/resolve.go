@@ -11,6 +11,8 @@ import (
 
 	"github.com/oagentkit/agent/roundguard"
 	"github.com/yi-nology/goagent-kernel/runner"
+
+	"github.com/yi-nology/goagent-runtime/internal/ident"
 )
 
 // Validator 输出契约校验器（宿主实现）。
@@ -194,11 +196,11 @@ func resolveCredentials(ctx context.Context, refs []CredentialRef, resolver Cred
 				"profile: 凭证 %q 解析失败", ref.Ref))
 		}
 		for i, kv := range entries {
-			k, _, ok := strings.Cut(kv, "=")
-			if !ok || strings.TrimSpace(k) == "" || k != strings.TrimSpace(k) {
+			if _, ok := ident.CheckKVEntry(kv); !ok {
 				return nil, errors.Wrap(ErrInvalidProfile, fmt.Sprintf(
 					"profile: 凭证 %q 解析出的第 %d 条不是合法 K=V", ref.Ref, i+1))
 			}
+			k, _, _ := strings.Cut(kv, "=")
 			if seen[k] {
 				return nil, errors.Wrap(ErrCredentialConflict, fmt.Sprintf(
 					"profile: 凭证解析出的环境变量键 %q 重复（不静默覆盖）", k))

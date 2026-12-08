@@ -41,16 +41,6 @@ type JointCommitter interface {
 	CommitWithEvents(ctx context.Context, snap checkpoint.Snapshot, events []eventbus.Event) error
 }
 
-type busEmitter struct{ bus *eventbus.Bus }
-
-func (b busEmitter) Publish(_ context.Context, sessionID, caseID string, stepID *uint64, typ, level string, payload map[string]any) error {
-	b.bus.Broadcast(eventbus.Event{
-		SessionID: sessionID, CaseID: caseID, StepID: stepID,
-		Type: typ, Level: level, Payload: payload, OccurredAt: time.Now(),
-	})
-	return nil
-}
-
 // emit 出事件。Joint 模式只累计、随下一次快照提交原子落库后再广播；
 // 非 Joint 即时发。发射失败计数并回调（可观测面，不静默吞）。
 func (e *Engine) emit(ctx context.Context, st *runState, typ string, payload map[string]any) {

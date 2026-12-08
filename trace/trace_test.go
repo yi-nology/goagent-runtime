@@ -257,3 +257,22 @@ func TestTraceJSONPayloadShape(t *testing.T) {
 		t.Fatalf("终态事件应推进 EndedAt，got %+v ok=%v", snap, ok)
 	}
 }
+
+func TestCollectorReset(t *testing.T) {
+	col := trace.NewCollector()
+	now := time.Now()
+	col.Handle(eventbus.Event{SessionID: "s1", Type: agentloop.EventRoundStart, Payload: map[string]any{"run_id": "r1", "round": 1}, OccurredAt: now})
+	col.Handle(eventbus.Event{SessionID: "s2", Type: agentloop.EventRoundStart, Payload: map[string]any{"run_id": "r2", "round": 1}, OccurredAt: now})
+
+	col.Reset("s1")
+	if _, ok := col.Session("s1"); ok {
+		t.Fatal("Reset(s1) 后 s1 应已被移除")
+	}
+	if _, ok := col.Session("s2"); !ok {
+		t.Fatal("Reset(s1) 不应影响 s2")
+	}
+	col.Reset("")
+	if _, ok := col.Session("s2"); ok {
+		t.Fatal("Reset(\"\") 后全部会话应被清空")
+	}
+}

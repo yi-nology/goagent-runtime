@@ -275,11 +275,9 @@ func (o *OpenSandbox) waitReady(ctx context.Context, sandboxID string) (string, 
 			return "", nil, errors.Wrap(ErrOpenSandboxCall,
 				"containerbackend: 执行面就绪等待超时: "+lastErr.Error())
 		}
-		select {
-		case <-ctx.Done():
+		if !pollSleep(ctx, o.pollEvery) {
 			return "", nil, errors.Wrap(ErrOpenSandboxCall,
 				"containerbackend: 等待执行面就绪被取消: "+ctx.Err().Error())
-		case <-time.After(o.pollEvery):
 		}
 	}
 }

@@ -2,12 +2,13 @@ package cluster
 
 import (
 	"context"
-	"crypto/rand"
-	"encoding/hex"
+	"strconv"
 	"time"
 
 	"github.com/oekit/concurrency/async"
+	"github.com/oekit/concurrency/retry"
 	"github.com/oekit/pkg/errors"
+	"github.com/oekit/pkg/stringx"
 
 	"github.com/oagentkit/agent/roundguard"
 	"github.com/yi-nology/goagent-kernel/checkpoint"
@@ -153,7 +154,7 @@ func (c *Cluster) Start(ctx context.Context) error {
 	spec := c.loopSpec()
 	for i := 0; i < c.cfg.Workers; i++ {
 		// 每 worker 一个 Loop（装配判据见 newExecLoop 注释）。
-		workerID := string(c.agentID) + "/w" + itoa(i)
+		workerID := string(c.agentID) + "/w" + strconv.Itoa(i)
 		slotSpec := spec
 		if c.cfg.Executor == "" {
 			slotSpec.executor = workerID
@@ -169,7 +170,7 @@ func (c *Cluster) Start(ctx context.Context) error {
 		c.workers = append(c.workers, w)
 		c.wg.Add(1)
 		c.workerWg.Add(1)
-		async.GoSafe(func() {
+		async.GoSafeLabeled("cluster.worker", func() {
 			defer c.wg.Done()
 			defer c.workerWg.Done()
 			c.runWorker(runCtx, w)
@@ -184,14 +185,14 @@ func (c *Cluster) Start(ctx context.Context) error {
 	// 事件转发器：把 PG 事件面（**全集群**的事件）搬到本地 bus，
 	// 宿主的 Observer 只接一份——事件面是单一真相，不各副本各播一遍。
 	c.wg.Add(1)
-	async.GoSafe(func() {
+	async.GoSafeLabeled("cluster.forward_events", func() {
 		defer c.wg.Done()
 		c.forwardEvents(runCtx)
 	})
 	// 配额回收节拍：Quota 非 nil 时周期 SweepExpired（判据在 QuotaStore）。
 	if c.cfg.Quota != nil {
 		c.wg.Add(1)
-		async.GoSafe(func() {
+		async.GoSafeLabeled("cluster.quota_sweeper", func() {
 			defer c.wg.Done()
 			RunQuotaSweeper(runCtx, c.cfg.Quota, c.cfg.QuotaSweepInterval, c.cfg.OnQuotaError)
 		})
@@ -216,7 +217,7 @@ func (c *Cluster) runWorker(ctx context.Context, w *executor) {
 		}
 		task, ok := c.claimNext(ctx, w)
 		if !ok {
-			if !sleepCtx(ctx, c.cfg.PollInterval) {
+			if retry.Wait(ctx, c.cfg.PollInterval) != nil {
 				return
 			}
 			continue
@@ -367,10 +368,10 @@ func pausedSession(ctx context.Context, ctl agentloop.Control, id taskboard.Task
 func publishSuspended(ctx context.Context, env *execEnv, task taskboard.Task, token string, res *agentloop.Result) {
 	payload, err := encodeResult(res)
 	if err != nil {
-		_ = env.board.Release(context.WithoutCancel(ctx), task.ID, token)
+		releaseTask(ctx, env.board, env.leaseTTL, task.ID, token)
 		return
 	}
-	wctx := context.WithoutCancel(ctx)
+	wctx := async.DetachedContext(ctx)
 	err = env.store.Apply(wctx, func(ctx context.Context) error {
 		if _, ierr := env.store.Events().Insert(ctx, eventbus.Event{
 			SessionID:  string(task.ID),
@@ -406,21 +407,21 @@ func (env *execEnv) reserveQuota(ctx context.Context, task taskboard.Task) (func
 		return nil, errors.Wrap(err, "cluster: 配额预占失败", "task", string(task.ID))
 	}
 	return func() {
-		_ = env.quota.Release(context.WithoutCancel(ctx), lease)
+		_ = env.quota.Release(async.DetachedContext(ctx), lease)
 	}, nil
 }
 
 const maxLeaseCleanupTimeout = 5 * time.Second
 
 // cleanupContext 构造收场阶段的有界上下文：脱离父 ctx 的取消信号（停机/租约
-// 失格后仍须完成收场），同时绑定明确截止时间——对齐 kernel v0.87.0 #614 对
-// LeaseSession.Close(ctx) 的收场上界契约，避免无 deadline 永久阻塞。
+// 失格后仍须完成收场），经 async.DetachedContext 保留 values 并触发全局
+// ContextEnricher（对齐 kernel v0.89.0），同时绑定明确截止上界（kernel v0.87.0 #614）。
 func cleanupContext(ctx context.Context, ttl time.Duration) (context.Context, context.CancelFunc) {
 	timeout := maxLeaseCleanupTimeout
 	if ttl > 0 && ttl < timeout {
 		timeout = ttl
 	}
-	return context.WithTimeout(context.WithoutCancel(ctx), timeout)
+	return context.WithTimeout(async.DetachedContext(ctx), timeout)
 }
 
 func closeLease(ctx context.Context, lease kw.LeaseSession, ttl time.Duration) {
@@ -569,44 +570,14 @@ func (c *Cluster) forwardEvents(ctx context.Context) {
 				c.bus.Broadcast(ev)
 			}
 		}
-		if !sleepCtx(ctx, c.cfg.PollInterval) {
+		if retry.Wait(ctx, c.cfg.PollInterval) != nil {
 			return
 		}
 	}
 }
 
-// sleepCtx 睡一段；ctx 取消返回 false（调用方据此退出）。
-func sleepCtx(ctx context.Context, d time.Duration) bool {
-	t := time.NewTimer(d)
-	defer t.Stop()
-	select {
-	case <-ctx.Done():
-		return false
-	case <-t.C:
-		return true
-	}
-}
-
-// randomID 随机标识（worker ID 后缀）。
+// randomID 随机标识（worker ID 后缀；委托 oekit/pkg/stringx.RandomTokenOrFallback）。
 func randomID() string {
-	var b [6]byte
-	if _, err := rand.Read(b[:]); err != nil {
-		return "fallback"
-	}
-	return hex.EncodeToString(b[:])
-}
-
-// itoa 小整数转字符串（worker 序号）。
-func itoa(i int) string {
-	if i == 0 {
-		return "0"
-	}
-	var buf [20]byte
-	pos := len(buf)
-	for i > 0 {
-		pos--
-		buf[pos] = byte('0' + i%10)
-		i /= 10
-	}
-	return string(buf[pos:])
+	tok, _ := stringx.RandomTokenOrFallback(6, stringx.TokenHex, func() string { return "fallback" })
+	return tok
 }

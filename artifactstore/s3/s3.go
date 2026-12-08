@@ -30,7 +30,7 @@ package s3store
 
 import (
 	"context"
-	"crypto/sha256"
+	"crypto/sha256" // 流式摘要（io.Copy 增量），非流式场景走 oekit/pkg/encoding.Sha256Hex
 	"encoding/hex"
 	"encoding/json"
 	"io"
@@ -47,6 +47,7 @@ import (
 	"github.com/aws/smithy-go"
 	smithyhttp "github.com/aws/smithy-go/transport/http"
 
+	"github.com/oekit/pkg/encoding"
 	"github.com/oekit/pkg/errors"
 
 	"github.com/yi-nology/goagent-kernel/artifact"
@@ -433,8 +434,7 @@ func (s *Store) blobKey(digest artifact.Digest) string {
 }
 
 func hashID(id string) string {
-	sum := sha256.Sum256([]byte(id))
-	return hex.EncodeToString(sum[:])
+	return encoding.Sha256Hex([]byte(id))
 }
 
 func isPreconditionFailed(err error) bool {

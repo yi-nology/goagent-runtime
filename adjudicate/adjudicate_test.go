@@ -375,3 +375,32 @@ func TestContextCancelMidLoop(t *testing.T) {
 		t.Fatal("已取消 ctx 应返回 error")
 	}
 }
+
+// TestReconcileOnceJoinsAllErrors 多项失败经 errors.Append 完整聚合：
+// errors.Is 必须同时穿透第 1 条与第 2 条失败哨兵（不再丢失第 2..n 个错误）。
+func TestReconcileOnceJoinsAllErrors(t *testing.T) {
+	ctx := context.Background()
+	runner, _ := newRunner(t)
+	errFirst := errors.New("sentinel: first failure")
+	errSecond := errors.New("sentinel: second failure")
+	src := &fakeSource{items: []adjudicate.Item{
+		{Action: act("k-err-1", false), MarkedAt: time.Now().Add(-time.Hour)},
+		{Action: act("k-err-2", false), MarkedAt: time.Now().Add(-time.Hour)},
+	}}
+	loop, err := adjudicate.NewLoop(src, fakeResolver{fn: func(item adjudicate.Item) (sideeffect.Resolution, bool, error) {
+		if string(item.Action.Key) == "k-err-1" {
+			return sideeffect.Resolution{}, false, errFirst
+		}
+		return sideeffect.Resolution{}, false, errSecond
+	}}, runner)
+	if err != nil {
+		t.Fatal(err)
+	}
+	st, rerr := loop.ReconcileOnce(ctx)
+	if st.Deferred != 2 {
+		t.Fatalf("期望 Deferred=2，实得 %+v", st)
+	}
+	if !errors.Is(rerr, errFirst) || !errors.Is(rerr, errSecond) {
+		t.Fatalf("汇总错误应同时穿透两条失败哨兵，实得: %v", rerr)
+	}
+}

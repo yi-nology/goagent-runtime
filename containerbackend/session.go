@@ -63,10 +63,6 @@ package containerbackend
 
 import (
 	"context"
-	"crypto/sha256"
-	"encoding/hex"
-	"fmt"
-	"strings"
 
 	"github.com/oekit/pkg/errors"
 
@@ -226,21 +222,10 @@ func (c SessionCall) Validate() error {
 	return nil
 }
 
-// sessionStableName 会话标识 → 稳定资源名（DNS-1123 label 词表）：确定性
-// 派生（同标识同名，跨进程一致），语义前缀保留可读性（gak-sess-，与一步式
-// 作业的 gak-job- 前缀区分形态），散列尾防碰撞。**一张派生表两处用**
-// （Docker 容器名 / K8s 会话 Pod 名，issue #66）——同一业务动作在任一后端
-// 都派生同名，对账互不误伤；派生表本体与 k8sSanitizeDNSLabel 同源。
+// sessionStableName 会话标识 → 稳定资源名（与 k8sStableJobName 共用单源
+// stableResourceName，前缀 gak-sess- 区分驻留会话与一步式作业）。
 func sessionStableName(executionID string) string {
-	prefix := k8sSanitizeDNSLabel(executionID)
-	if len(prefix) > 24 {
-		prefix = strings.Trim(prefix[:24], "-")
-	}
-	if prefix == "" {
-		prefix = "exec"
-	}
-	sum := sha256.Sum256([]byte(executionID))
-	return fmt.Sprintf("gak-sess-%s-%s", prefix, hex.EncodeToString(sum[:])[:12])
+	return stableResourceName("gak-sess", executionID)
 }
 
 // sessionTTLFor 会话 TTL（秒）：装配值为泄漏兜底，低于下限抬到下限，未

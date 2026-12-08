@@ -1,14 +1,13 @@
 package workspace
 
 import (
-	"crypto/sha256"
-	"encoding/hex"
 	"encoding/json"
 	"fmt"
 	"slices"
 	"strings"
 	"time"
 
+	"github.com/oekit/pkg/encoding"
 	"github.com/oekit/pkg/errors"
 
 	"github.com/oagentkit/guardx/sandbox"
@@ -17,6 +16,7 @@ import (
 	"github.com/yi-nology/goagent-kernel/worktree"
 
 	"github.com/yi-nology/goagent-runtime/containerbackend"
+	"github.com/yi-nology/goagent-runtime/internal/ident"
 )
 
 // 生命周期缺省值。
@@ -380,8 +380,7 @@ func (s Spec) Fingerprint() (artifact.Digest, error) {
 // 资源标签。这里做确定性派生（同 ID 同键、跨进程一致），不携带原 ID：
 // 标签值里塞路径既不合词表，也把宿主内部标识带进引擎资源名。
 func sessionExecutionID(id string) string {
-	sum := sha256.Sum256([]byte(id))
-	return "ws-" + hex.EncodeToString(sum[:12])
+	return "ws-" + encoding.Sha256Hex([]byte(id))[:24]
 }
 
 // sessionSpec 构造驻留环境创建声明；resolved 是凭证解析出的环境项。
@@ -404,19 +403,16 @@ func (s Spec) sessionSpec(resolved []string) (containerbackend.SessionSpec, erro
 	return spec, nil
 }
 
-// validateEnv 判环境变量声明：每条 K=V、键非空且无首尾空白、键不重复。
-// 错误文案只报键与序号——值可能是宿主误放进去的机密。
+// validateEnv 判环境变量声明：每条 K=V、键非空且无首尾空白、键不重复
+// （K=V 形态判据单源在 internal/ident）。错误文案只报键与序号——值可能是
+// 宿主误放进去的机密。
 func validateEnv(entries []string) error {
 	seen := make(map[string]bool, len(entries))
 	for i, kv := range entries {
-		k, _, ok := strings.Cut(kv, "=")
-		if !ok || strings.TrimSpace(k) == "" {
+		k, ok := ident.CheckKVEntry(kv)
+		if !ok {
 			return errors.Wrap(ErrInvalidSpec, fmt.Sprintf(
 				"workspace: 第 %d 条环境变量不是合法的 K=V 形态", i+1))
-		}
-		if k != strings.TrimSpace(k) {
-			return errors.Wrap(ErrInvalidSpec, fmt.Sprintf(
-				"workspace: 第 %d 条环境变量的键含首尾空白", i+1))
 		}
 		if seen[k] {
 			return errors.Wrap(ErrInvalidSpec, fmt.Sprintf(
@@ -441,11 +437,11 @@ func mergeEnv(base, resolved []string) ([]string, error) {
 	out := make([]string, 0, len(base)+len(resolved))
 	out = append(out, base...)
 	for i, kv := range resolved {
-		k, _, ok := strings.Cut(kv, "=")
-		if !ok || strings.TrimSpace(k) == "" || k != strings.TrimSpace(k) {
+		if _, ok := ident.CheckKVEntry(kv); !ok {
 			return nil, errors.Wrap(ErrInvalidSpec, fmt.Sprintf(
 				"workspace: 凭证解析出的第 %d 条环境变量不是合法的 K=V 形态", i+1))
 		}
+		k, _, _ := strings.Cut(kv, "=")
 		if seen[k] {
 			return nil, errors.Wrap(ErrEnvConflict, fmt.Sprintf(
 				"workspace: 凭证与声明都提供了环境变量键 %q（不静默覆盖）", k))
@@ -473,17 +469,10 @@ func validateCredentials(refs []CredentialRef) error {
 	return nil
 }
 
-// checkName 判一个身份串：非空、无首尾空白、不含换行/NUL（日志与资源标签
-// 不能承载不可见字符）。
+// checkName 判一个身份串（判据单源在 internal/ident，哨兵与前缀归本包）。
 func checkName(field, v string) error {
-	if strings.TrimSpace(v) == "" {
-		return errors.Wrap(ErrInvalidSpec, "workspace: "+field+" 为空")
-	}
-	if v != strings.TrimSpace(v) {
-		return errors.Wrap(ErrInvalidSpec, "workspace: "+field+" 含首尾空白")
-	}
-	if strings.ContainsAny(v, "\x00\n\r") {
-		return errors.Wrap(ErrInvalidSpec, "workspace: "+field+" 含换行或 NUL")
+	if err := ident.CheckName(field, v); err != nil {
+		return errors.Wrap(ErrInvalidSpec, "workspace: "+err.Error())
 	}
 	return nil
 }

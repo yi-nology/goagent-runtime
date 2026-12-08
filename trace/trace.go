@@ -100,6 +100,20 @@ func (c *Collector) Sink() func(eventbus.Event) {
 	return c.Handle
 }
 
+// Reset 丢弃指定会话的内存投影；sessionID 为空时清空全部会话。
+//
+// Collector 是内存驻留型投影（不带存储面），长驻进程在会话归档/落库后
+// 调本方法回收内存，避免 sessions map 随运行时间无界增长。
+func (c *Collector) Reset(sessionID string) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if sessionID == "" {
+		clear(c.sessions)
+		return
+	}
+	delete(c.sessions, sessionID)
+}
+
 // SessionTrace 一个会话的 Trace（副本形态）。
 type SessionTrace struct {
 	ID   string
@@ -496,19 +510,10 @@ func payloadString(p map[string]any, key string) string {
 	return ""
 }
 
+// payloadInt / intFrom / payloadInt64 共用同一条数值归一口径（单源
+// payloadInt64，支持 int/int64/float64/uint64——float64 是 JSON 解码形态）。
 func payloadInt(p map[string]any, key string) int {
-	if p == nil {
-		return 0
-	}
-	switch v := p[key].(type) {
-	case int:
-		return v
-	case int64:
-		return int(v)
-	case float64: // JSON 解码形态
-		return int(v)
-	}
-	return 0
+	return int(payloadInt64(p, key))
 }
 
 // payloadUsage 计量取值：原生 *chat.Usage / chat.Usage（进程内直发）与
@@ -532,13 +537,20 @@ func payloadUsage(v any) (chat.Usage, bool) {
 }
 
 func intFrom(v any) int {
+	return int(anyToInt64(v))
+}
+
+// anyToInt64 任意数值形态 → int64 的归一口径（payloadInt64 的单源）。
+func anyToInt64(v any) int64 {
 	switch n := v.(type) {
 	case int:
-		return n
+		return int64(n)
 	case int64:
-		return int(n)
+		return n
 	case float64:
-		return int(n)
+		return int64(n)
+	case uint64:
+		return int64(n)
 	}
 	return 0
 }

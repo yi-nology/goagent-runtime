@@ -1,6 +1,6 @@
 // k8sjobwire.go —— K8s Job 的传输管道与 batch/v1 / networking.k8s.io/v1 载荷。
 //
-// 拆分只为满足单文件 400 行阈值（make architecture-check）：语义（自报什么、
+// 按单文件 ~400 行可读性边界拆分：语义（自报什么、
 // 对账判据）在 k8sjob.go，装配面在 k8sjobconfig.go。宿主改造接法时先读 k8sjob.go。
 package containerbackend
 

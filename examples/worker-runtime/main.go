@@ -97,8 +97,8 @@ func runDemo(ctx context.Context, out io.Writer) error {
 	}
 	runCtx, cancel := context.WithCancel(ctx)
 	done := make(chan error, 1)
-	// 走 async.GoSafe 而非裸 go func（本仓门禁：panic 无法被外层 recover）。
-	async.GoSafe(func() { done <- loop.Run(runCtx) })
+	// 走 async.GoSafeLabeled 而非裸 go func（本仓门禁：panic 无法被外层 recover）。
+	async.GoSafeLabeled("examples.worker_runtime.loop", func() { done <- loop.Run(runCtx) })
 
 	// 等依赖链收尾（t2/t3 由领取环完成）。
 	if err := waitBoardDone(board, 3, 10*time.Second); err != nil {

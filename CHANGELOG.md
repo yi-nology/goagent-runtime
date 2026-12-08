@@ -2,6 +2,104 @@
 
 > 本文件由 `matrix-tools/scripts/gen_changelogs.py` 从 git 历史生成，按 tag 切段、取每段内的 conventional commit 渲染。
 
+## [v0.14.2] — 2026-12-08
+
+### 修复(cluster)：等待起点按投递顺序排队——同会话并发投递不再拿到别人的结果
+
+等待起点（本次投递前的事件面水位线）是**每次投递**的属性，而 sessionID 是长期会话身份——同一会话的第 2 轮与第 1 轮共用一个 ID。issue #126。
+病灶：baselines 是**每会话单槽** ⇒ 后一次投递覆盖前一次的起点 ⇒ 先到的等待方从后一轮的起点开始扫，先撞上后一轮的结果——拿到的是别人的结果（fail-open 但答非所问）。WaitSince 只按 sessionID + 事件类型匹配，没有轮次归属。
+改动：
+- cluster/cluster.go baselines 由单槽 map[string]uint64 改为**队列** map[string][]uint64：同会话内第 N 次投递 ↔ 第 N 次等待，一一配对；等待**成功**才消费起点（超时/取消不消费——重试仍从同一起点等，起点是「本轮」的锚）；
+- cluster/cluster.go Submit/Wait/Run 与包注释补边界声明：**同一会话的并发投递不受支持，宿主须按会话串行化投递与等待**（执行侧本就按「一会话一副本」判据，taskboard：进行中 ⇒ ErrTaken）；本单只关等待归属面，不动执行侧语义；
+- cluster/cluster.go Submit 加「未消费等待起点」上限（64）：堆到上限就**响亮拒绝**新的投递（且在投递之前拒，不留「没有等待起点的作业」）——静默丢起点会让那一轮的结果被下一次 Wait 误取。
+未做（issue 建议切片 2，属超单仓范围，待人工定夺）：
+- 未做「投递时铸造 correlation ID 进 Result 事件载荷、Wait 按 ID 过滤」的结构口径：结果事件载荷是**跨仓事件面契约**（pgstore 事件消费方要对账），taskboard.Task 又没有 payload 字段（契约面归 kernel），改它要跨仓对账 + 内核契约评估——本单只做等待归属面的仓内收口，不自行扩大范围；该切片的取舍已在本单的 issue 回执里标记待人工定夺。
+验证：
+- 新增两条回归用例（cluster/pg_cluster_wait_test.go，真 PostgreSQL）：TestClusterWaitRoundAttribution（同会话两轮投递 ⇒ 第一个 Wait 拿第一轮、第二个 Wait 拿第二轮）、TestClusterSubmitRejectsTooManyPendingWaits（未消费的等待起点堆到上限 ⇒ 响亮拒绝新的投递）；
+- 反向验证：把起点登记改回单槽覆盖 ⇒ TestClusterWaitRoundAttribution 转红（第一次等待拿到第二轮的结果：got="第二轮" want="第一轮"），与 issue 描述的「拿到上一轮的结果」同形；还原后转绿；
+- GOWORK=off go vet ./... / go build ./... / go test -race ./... -count=1 全绿（含真 PG 容器）；六个样例全部跑通；
+- 站点生成页按仓内流程重新生成（node site/scripts/gen_reference_pages.mjs——生产代码行数变了，packages.md / llms.txt 必须同步）。
+Refs #126
+
+### 修复(containerbackend)：输出收集面三缺陷——k8s 帧长闸 / 超时输出回收 / 会话面无界声明
+
+containerbackend 的输出收集面有三处不一致与一处无界声明缺口。issue #131。
+1) k8sReadFrame 按线上长度无上限分配（P0）：
+   帧头长度直取线上值后 make([]byte, length) ⇒ 帧错位 / 服务端异常时一个垃圾长度即触发巨分配（OOM/崩溃）；uint64 超 2^63 时 int64 转换翻负，make 直接 panic（makeslice: len out of range）。同文件错误消息路径用 LimitReader(1<<12) 克制作风，读取面同样该有闸。
+   改动：新增 k8sMaxFrameSize（8 MiB）帧长闸 + ErrFrameTooLarge 哨兵；越界按协议错误断链——不分配、不截断（截断会把「坏帧」伪装成「短输出」）；k8sPumpExec 把协议违规**带出原因**（不混成「连接断 = 未收到终态」）。
+2) Docker 一步式墙钟超时丢弃已产出输出：
+   超时分支直接返回 Result{OK:false, Stderr: 墙钟说明}，**不读 logs** ⇒ 超时前容器已产出的 stdout/stderr 全丢，排障现场没了。容器此刻已被 SIGKILL 但还在（本函数返回才 remove）⇒ 日志读得到。
+   改动：超时分支先读 logs 再返回（读日志用脱离取消的 ctx——此刻 ctx 已被墙钟取消，不脱离则请求立刻失败）；容器 stderr 与 stdout 一并带回，墙钟标记留在 Detail["budget_exceeded"]=wall_clock；回收失败不静默，写进 stderr。
+3) 会话面无界缓冲无声明：
+   一步式有 Capable() 如实自报「兜不住输出截断」（要求 MaxBytes 时返回 false），会话面没有等价声明——SessionCall 无 MaxBytes，三份实现都把输出原样累积、原样带回 ⇒ 一条无界输出的命令能把宿主进程内存打爆。
+   改动：containerbackend/session.go 的包注释与 SessionCall 文档补「输出无上限，宿主须自行约束」的边界声明；**不加 MaxBytes 字段**（加了涉及三后端兑现，属另行裁定，issue 边界已声明）。
+验证：
+- 新增回归用例（containerbackend/output_collect_test.go）：TestK8sReadFrameLengthGate（正常帧照读 / 127 形态长度翻负 / 127 形态超上限 / 126 形态不误伤）、TestK8sPumpExecProtocolErrorPropagates（协议违规带出原因）、TestDockerExecWallClockKeepsProducedOutput、TestDockerExecWallClockRecoversStderr；
+- 反向验证：去掉帧长闸 ⇒ 用例 panic（makeslice: len out of range，与 issue 描述的「垃圾长度即巨分配/崩溃」同形）；只回退 docker.go ⇒ 两条超时用例转红（stdout=""，已产出输出丢失）；还原后全绿；
+- GOWORK=off go vet ./... / go build ./... / go test -race ./... -count=1 全绿（含真 PG 容器）；六个样例全部跑通；
+- 站点生成页按仓内流程重新生成（node site/scripts/gen_reference_pages.mjs——生产代码行数变了，packages.md / llms.txt 必须同步）。
+未做：
+- 未给 SessionCall 加 MaxBytes 字段（涉及三后端兑现，属另行裁定——issue 边界）；
+- 未给日志读取（docker.go 的 io.ReadAll）加输出上限：一步式的无界输出由 Capable() 的诚实自报兜着（要求 MaxBytes 时返回 false），本单只补会话面的声明面；
+- 未做真机/真凭据实测：判据面是假引擎 + 合成帧；真 Docker / 真 K8s 集群的行为需真机环境复跑。
+Refs #131
+
+### 修复(bridge/llmchat)：流式工具片段的 index 按调用身份分配——指针 map 是死逻辑
+
+流式工具片段的归并键只有 index（chat.DeltaAggregator 严格按 f.Index 归组，Index<0 的片段被丢弃），而旧实现拿**指针**当 map 键。issue #129。
+病灶：
+- sr.Recv() 每次返回新对象 ⇒ &msg.ToolCalls[i] 逐条新分配 ⇒ map[*schema.ToolCall]int 恒不命中，「命中就复用」的分支是**死逻辑**；
+- 恒不命中之后，Index==nil 的兜底给每片发一个递增新 index ⇒ 同一个逻辑调用被拆成 N 个残缺调用（参数拼不全、ID 丢失）。主流适配（OpenAI/Claude 流式）都填 Index，当前不触发；eino 适配器面不保证所有供应商都填，一旦命中即静默碎片化。
+改动：
+- bridge/llmchat/llmchat.go chatStream：删掉指针 map，index 分配改成三档口径——
+  1. 适配器填了 Index ⇒ 直接用（它就是适配器给的归组键），同时把 ID→index 记进身份表（有的适配器只在首片填 Index、后续片只带 ID，靠这张表归回同一次调用）；
+  2. 没填 Index 但有 ID ⇒ 按**调用身份**归组：同 ID 的片段归同一 index，参数能拼全；
+  3. 既没 Index 也没 ID ⇒ 片段归属不可判定 ⇒ fail-fast 显式报错（「适配器未填 Index/ID，流式工具归并不可靠」），绝不静默碎片化；
+- 兜底 index 不与已见的显式 index 撞号（显式 index 会把兜底计数器顶上去）。
+验证：
+- 新增四条回归用例（bridge/llmchat/llmchat_stream_index_test.go）：TestStreamToolCallNoIndexGroupsByID（同 ID 无 Index ⇒ 归成一次调用、参数拼全）、TestStreamToolCallNoIndexDistinctIDs（不同 ID ⇒ 归成两次、参数不互串）、TestStreamToolCallIndexOnlyOnFirstFragment（只在首片填 Index ⇒ 后续片归回同一次调用）、TestStreamToolCallNoIndexNoIDIsError（无 Index 无 ID ⇒ 显式报错）；
+- 反向验证：还原旧实现 ⇒ 四条全红（同 ID 片段被拆成 2 次、不同 ID 被拆成 3 次、只在首片填 Index 的被拆成 2 次、无 Index 无 ID 不报错）；还原后全绿；
+- bridge 嵌套模块内 go build / go vet / go test 全绿（llmchat、einotool、einochat/convert）；主 module 未受影响（本单只改 bridge 内的文件）；
+- 站点生成页按仓内流程重新生成（node site/scripts/gen_reference_pages.mjs——生产代码行数变了，packages.md / llms.txt 必须同步）。
+未做：
+- 未改归并判据本身（chat.DeltaAggregator 按 Index 归组的规则不动——issue 边界：本单只修片段的 index 分配面）；
+- 未给 bridge 模块引入 oekit/pkg/errors 直接依赖：本文件沿用既有 stdlib errors（bridge/go.mod 里 oekit/pkg 仍是 indirect），错误处理统一由 #125 处置，本单不擅自抬依赖地板；
+- 未做真机/真凭据实测：判据面是合成流替身（eino schema.Pipe），未接真供应商。
+Refs #129
+
+### 修复(agentloop)：模型失败路径 res.Status 落 failed——与输出契约失败路径同一口径
+
+模型调用失败路径发 session_status{failed} 事件、落终态快照，但 st.res.Status 从未赋值 ⇒ 返回的 Result 自述仍是 running（初始值）。issue #130。
+违反的契约：本包的口径纪律是「事件 / 快照 / Result 三处一张皮」。输出契约失败路径（OutputValidator 分支）就是照这条写的——先落 st.res.Status = contract.StatusFailed，再发事件、再提交快照。模型失败路径漏了这一步 ⇒ 以 res.Status 为准的调用方（事件监听侧、Result 聚合侧、测试断言侧）拿到的是一份自述 running 的失败结果，与快照、事件两张皮。
+改动：
+- agentloop/loop.go drive() 模型失败路径：emit 之前补 st.res.Status = contract.StatusFailed（与 OutputValidator 路径逐字对齐）；
+- agentloop/loop.go drive() 审批闸失败路径：同样「发 failed 事件但不落 res.Status」——按 issue 切片 2「盘点 drive() 里其它 return st.res 的失败路径」一并对齐（该路径刻意不提交快照，但事件说 failed ⇒ Result 也得说 failed）；
+- 其余失败路径已逐个核对：ctx 取消路径落 cancelled、预算闸路径落 timed_out，均已落值，无需改动；状态词表未动（归 kernel contract）。
+验证：
+- 新增两条回归用例（agentloop/loop_status_test.go）：TestModelFailureResultStatusFailed（模型失败 ⇒ res.Status == failed）、TestApprovalGateFailureResultStatusFailed（闸失败 ⇒ res.Status == failed）；
+- 反向验证：撤掉两处赋值 ⇒ 两条全红（got="running" want=failed），与 issue 描述的「Result 自述 running」逐字同形；还原后转绿；
+- GOWORK=off go vet ./... / go build ./... / go test -race ./... -count=1 全绿（含真 PG 容器：GAK_PGREF_DSN 指向本地一次性 postgres:16-alpine）；
+- 六个样例（simple/workflow/react/multiagent/longrunning/external-harness）全部跑通；
+- 站点生成页按仓内流程重新生成（node site/scripts/gen_reference_pages.mjs——生产代码行数变了，
+  packages.md / llms.txt 必须同步，否则 site 作业判红）。
+未做：
+- 未改状态词表与终态判定（归 kernel contract，本仓不发明第二套）；
+- 未改「审批闸失败不提交快照」的中途失败语义（issue 边界：只统一 Result 自述口径，不动恢复语义）；
+- 未做真机/真凭据实测：判据面是内存存储 + 脚本化模型；PG 形态由 CI 的 integration 作业覆盖。
+Refs #130
+
+- 文档(changelog)：预写 v0.14.2 待发版段（等待归属/流式归并/失败口径/输出收集面）
+
+v0.14.1 之后的 4 个巡检修复提交，按家族工具 gen_changelogs.py 生成 v0.14.2 段：
+- #126 cluster: 等待起点按投递顺序排队——同会话并发投递不再拿到别人的结果；
+- #129 bridge/llmchat: 流式工具片段的 index 按调用身份分配——指针 map 是死逻辑；
+- #130 agentloop: 模型失败路径 res.Status 落 failed——与输出契约失败路径同一口径；
+- #131 containerbackend: 输出收集面三缺陷——k8s 帧长闸 / 超时输出回收 / 会话面无界声明。
+CHANGELOG.md 按仓内既有做法只做**插入**（生成器产出的新段落在最前，既有段落与
+手写补充一字未动）；site 的 releases 页与 llms.txt 按生成器同步。
+CHANGELOG 覆盖检查（gen_changelogs.py --check）与 site 生成页检查、链接门禁、
+站点构建均本地跑通。
+
 ## [v0.14.1] — 2026-12-08
 
 ### 修复(agentloop)：恢复路径接上预算闸——被额度拒绝的调用不得在恢复时施加（#119）

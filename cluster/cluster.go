@@ -45,6 +45,23 @@
 // 走事件面而不是新增「结果表」：结果面不是判据面，事件面已经有跨副本
 // 的次序与补灌语义，另造一张表等于让「同一事实有两份真相」。
 //
+// # 等待归属（issue #126）
+//
+// 等待起点（本次投递前的事件面水位线）按会话**排队**：同会话内第 N 次投递
+// ↔ 第 N 次等待，一一配对。等待成功才消费起点（超时/取消不消费——重试仍从
+// 同一起点等）。
+//
+// 为什么排队而不是单槽：等待起点是**每次投递**的属性，而 sessionID 是长期
+// 会话身份（同一会话的第 2 轮与第 1 轮共用一个 ID）。单槽会被后一次投递
+// 覆盖 ⇒ 先到的等待方从后一轮的起点开始扫，先撞上后一轮的结果——拿到的是
+// 别人的结果（fail-open 但答非所问）。
+//
+// **边界：同一会话的并发投递不受支持**——宿主须按会话串行化投递与等待。
+// 执行侧本就按「一会话一副本」判据（taskboard：进行中 ⇒ ErrTaken），本包
+// 只关等待归属面：并发投递下「拿到哪一轮」由配对顺序决定，不承诺「一定是
+// 自己那一轮」。跨副本等待另走 ResultCursor + WaitSince（自带起点，不吃
+// 本地队列）。
+//
 // # 挂起审批 ≠ 完成（issue #81/#84）
 //
 // 执行返回 `waiting_approval` 时，任务**不得**标完成：完成态不可再领，
@@ -132,6 +149,15 @@ const (
 	DefaultWaitTimeout = 2 * time.Minute
 	// DefaultSchema 默认 schema 名（PG 的 public）。
 	DefaultSchema = "public"
+	// maxPendingWaits 单会话「未消费等待起点」的上限（issue #126）。
+	//
+	// 等待起点按投递顺序排队（见 Cluster.baselines），而等待方可能迟迟不来
+	// 等（只投递不等待）⇒ 队列会一直长。上限到了就**响亮拒绝**新的投递
+	// （Submit 在投递之前拒，不留「没有等待起点的作业」），而不是静默丢弃
+	// 起点（丢弃 ⇒ 那一轮的结果会被下一次 Wait 误取）。
+	//
+	// 64 轮远大于正常用法（宿主通常投递一轮等一轮），只兜住「用法错乱」。
+	maxPendingWaits = 64
 	// DefaultSideEffectTTL 工具副作用闸的租约有效期（与 runtime 模板同口径：
 	// 30s）。它与**任务认领租约**是两回事：前者管「同一副作用至多施加一次」，
 	// 后者管「同一任务同一时刻只有一个副本在跑」。
@@ -256,15 +282,29 @@ type Cluster struct {
 	// closed 已收尾标志（Close / CloseGraceful 幂等与事后拒绝的判据）。
 	closed atomic.Bool
 
-	// mu 保护 baselines（等待起点登记表）。
+	// mu 保护 baselines（等待起点队列）。
 	mu sync.Mutex
-	// baselines 会话 → 本次**投递前**的事件面水位线（等待起点）。
+	// baselines 会话 → **等待起点队列**（每次成功投递压一条，等待方按投递
+	// 顺序取用）。
 	//
 	// 为什么需要它：结果事件按 sessionID 过滤，而 sessionID 是**长期会话
 	// 身份**——同一会话的第 2 轮与第 1 轮共用一个 ID。等待方若从事件流开头
 	// 扫，会先撞上第 1 轮的结果并立刻返回（拿到的不是本轮结果）。
 	// 投递前记下的水位线把「上一轮的结果」挡在起点之外。
-	baselines map[string]uint64
+	//
+	// 为什么是队列而不是单槽（issue #126）：等待起点是**每次投递**的属性。
+	// 单槽会被后一次投递**覆盖**（后一轮的水位线盖掉前一轮的）⇒ 先到的
+	// 等待方从后一轮的起点开始扫，先撞上后一轮的结果——拿到的是别人的结果
+	//（fail-open 但答非所问）。
+	//
+	// 配对口径：同会话内第 N 次投递 ↔ 第 N 次等待，一一对应。等待**成功**
+	// 才消费起点（超时/取消不消费——重试仍从同一起点等）。
+	//
+	// 边界（issue #126）：**同一会话的并发投递不受支持**——宿主须按会话串行化
+	// 投递与等待。执行侧本就按「一会话一副本」判据（taskboard），本单只关
+	// 等待归属面：并发投递时「拿到哪一轮」由配对顺序决定，不承诺「一定是自己
+	// 那一轮」。
+	baselines map[string][]uint64
 }
 
 // New 装配集群模板：连 PG → 建表（幂等）→ 打开各存储面。
@@ -325,7 +365,7 @@ func New(ctx context.Context, cfg Config, dsn string) (*Cluster, error) {
 			quotaTTL:      cfg.QuotaTTL,
 			quotaOwner:    string(agentID),
 		},
-		baselines: map[string]uint64{},
+		baselines: map[string][]uint64{},
 		drainCh:   make(chan struct{}),
 	}
 	return c, nil
@@ -391,9 +431,23 @@ func (c *Cluster) Effects() *pgstore.EffectStore { return c.store.Effects() }
 // 投递**前**记下事件面水位线（等待起点）：本轮的结果事件必然在它之后
 // （事件 ID 单调无空洞）⇒ 等待方从这条线往后取，不会把上一轮的结果当成
 // 本轮的返回。
+//
+// 等待起点按投递顺序**排队**（同会话第 N 次投递 ↔ 第 N 次等待，见
+// Cluster.baselines）。边界：同一会话的并发投递不受支持，宿主须按会话
+// 串行化投递与等待（issue #126）。
 func (c *Cluster) Submit(ctx context.Context, sessionID, user string) error {
 	if sessionID == "" {
 		return errors.New("cluster: 会话 ID 不能为空")
+	}
+	// 等待起点队列的闸：未消费的起点过多 ⇒ 宿主没按会话串行化（投递了一堆
+	// 却只等少数几轮）⇒ 响亮拒绝，不静默把队列撑爆。
+	//
+	// **在投递之前**拒：否则会留下一轮没有等待起点的作业，它的结果会被
+	// 下一次 Wait 误取（又是一次「答非所问」）。
+	if pending := c.pendingWaits(sessionID); pending >= maxPendingWaits {
+		return errors.Newf(
+			"cluster: 该会话的未消费等待起点过多（%d ≥ %d）——宿主须按会话串行化投递与等待",
+			pending, maxPendingWaits)
 	}
 	base, err := c.events.MaxID(ctx)
 	if err != nil {
@@ -412,25 +466,57 @@ func (c *Cluster) Submit(ctx context.Context, sessionID, user string) error {
 	if err := c.board.Submit(ctx, task); err != nil {
 		return err
 	}
-	c.setBaseline(sessionID, base)
+	c.pushBaseline(sessionID, base)
 	return nil
 }
 
-// setBaseline 登记会话的等待起点。
-func (c *Cluster) setBaseline(sessionID string, cursor uint64) {
+// pushBaseline 登记一次投递的等待起点（入队尾）。
+func (c *Cluster) pushBaseline(sessionID string, cursor uint64) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
-	c.baselines[sessionID] = cursor
+	c.baselines[sessionID] = append(c.baselines[sessionID], cursor)
 }
 
-// baseline 取会话的等待起点；未登记过 = 0（从事件流开头找）。
-func (c *Cluster) baseline(sessionID string) uint64 {
+// peekBaseline 看该会话下一次待用的等待起点（不消费）；未登记过 = 0（从
+// 事件流开头找）。
+func (c *Cluster) peekBaseline(sessionID string) (uint64, bool) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
-	return c.baselines[sessionID]
+	queue := c.baselines[sessionID]
+	if len(queue) == 0 {
+		return 0, false
+	}
+	return queue[0], true
+}
+
+// dropBaseline 消费一次等待起点（等待成功后调用）：只丢队头那一条——
+// 队头不是它说明已被别的等待方消费过，不重复丢。
+func (c *Cluster) dropBaseline(sessionID string, base uint64) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	queue := c.baselines[sessionID]
+	if len(queue) == 0 || queue[0] != base {
+		return
+	}
+	rest := queue[1:]
+	if len(rest) == 0 {
+		delete(c.baselines, sessionID)
+		return
+	}
+	c.baselines[sessionID] = rest
+}
+
+// pendingWaits 该会话未消费的等待起点数。
+func (c *Cluster) pendingWaits(sessionID string) int {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	return len(c.baselines[sessionID])
 }
 
 // Run 投递并等待结果（同步语义：内部 = Submit + Wait）。
+//
+// 边界：同一会话的并发投递不受支持，宿主须按会话串行化（见 Submit / Wait
+// 的边界声明，issue #126）。
 func (c *Cluster) Run(ctx context.Context, sessionID, user string) (*agentloop.Result, error) {
 	if err := c.Submit(ctx, sessionID, user); err != nil {
 		return nil, err
@@ -440,12 +526,28 @@ func (c *Cluster) Run(ctx context.Context, sessionID, user string) (*agentloop.R
 
 // Wait 等待某会话的执行结果（结果经事件面回传）。
 //
-// 起点 = 本会话本次投递前的水位线（见 Submit）：上一轮的结果在起点之前，
-// 不会被当成这一轮的返回。
+// 起点 = 本会话**下一次未消费**的投递前水位线（见 Submit）：上一轮的结果在
+// 起点之前，不会被当成这一轮的返回。
+//
+// 配对口径：同会话内第 N 次投递 ↔ 第 N 次等待（等待起点按投递顺序排队，
+// 见 Cluster.baselines）。等待**成功**才消费起点；超时/取消不消费——重试
+// 仍从同一起点等（起点是「本轮」的锚，丢了它重试就会拿到别的轮次）。
+//
+// 边界（issue #126）：**同一会话的并发投递不受支持**——宿主须按会话串行化
+// 投递与等待。执行侧按「一会话一副本」判据（taskboard），本单只关等待归属
+// 面：并发投递下「拿到哪一轮」由配对顺序决定，不承诺「一定是自己那一轮」。
 //
 // 超时口径：ctx 取消 ⇒ 返回 ctx.Err()；到达 WaitTimeout ⇒ ErrWaitTimeout。
 func (c *Cluster) Wait(ctx context.Context, sessionID string) (*agentloop.Result, error) {
-	return c.WaitSince(ctx, sessionID, c.baseline(sessionID))
+	base, registered := c.peekBaseline(sessionID)
+	res, err := c.WaitSince(ctx, sessionID, base)
+	if err != nil {
+		return nil, err
+	}
+	if registered {
+		c.dropBaseline(sessionID, base)
+	}
+	return res, nil
 }
 
 // ResultCursor 返回当前事件面水位线（等待起点）。

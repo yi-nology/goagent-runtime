@@ -778,3 +778,98 @@ func TestApprovalSuspendWrongCallID(t *testing.T) {
 		t.Fatalf("重试批准后工具应执行，got %d", c.count())
 	}
 }
+
+// TestBudgetForceFinalStillToolingRecoverable 收尾轮仍要工具后，同一会话
+// 必须能再 Run（issue #118）。
+//
+// 预算用尽是**正常**事件，不是历史损坏：收场路径必须把未答复的调用补成
+// 「已回填」（ADR-0004：历史要么完整要么没有这一段）——否则终态快照是一
+// 份半截历史，恢复时 verifyHistory fail-closed 拒绝 ⇒ 同一 sessionID 再
+// 也跑不起来（一次正常的预算事件把会话判死，且没有自救入口）。
+func TestBudgetForceFinalStillToolingRecoverable(t *testing.T) {
+	m := &fakeModel{errAt: -1, script: []chat.ChatResponse{
+		{ToolCalls: []chat.ToolCall{{ID: "call-1", Name: "calc", Arguments: "{}"}}},
+		{ToolCalls: []chat.ToolCall{{ID: "call-2", Name: "calc", Arguments: "{}"}}},
+		{Content: "预算内总结"},
+	}}
+	c := &counter{}
+	l, _ := newTestLoop(t, m, c, roundguard.Budget{
+		MaxRounds: 1, Policy: roundguard.PolicyForceFinal,
+	})
+
+	res, err := l.Run(context.Background(), "sess-1", "开始")
+	if err != nil {
+		t.Fatalf("Run 失败: %v", err)
+	}
+	if res.Status != contract.StatusTimedOut {
+		t.Fatalf("收尾轮仍要工具应为 timed_out，got %s", res.Status)
+	}
+
+	// ★ 判据：同一 sessionID 再 Run 必须能跑（issue #118 的砖死复现：
+	// 修复前这里是「会话快照历史不完整: assistant 的工具调用缺少结果回填:
+	// call_id=call-2」）。
+	res2, err := l.Run(context.Background(), "sess-1", "再试")
+	if err != nil {
+		t.Fatalf("预算收尾后同会话必须能再 Run（issue #118）: %v", err)
+	}
+	if res2.Status != contract.StatusSucceeded {
+		t.Fatalf("恢复后应跑得完，got %s", res2.Status)
+	}
+	// 模型看到的历史里，那次被额度拒绝的调用必须有结果回填（模型下轮
+	// 要看到真相：这次没做；协议上 tool_call 也必须有配对的 tool_result）。
+	denied := false
+	for _, msg := range m.lastRequest().Messages {
+		if msg.Role == chat.RoleTool && msg.ToolCallID == "call-2" {
+			denied = true
+		}
+	}
+	if !denied {
+		t.Fatal("被额度拒绝的调用必须有结果回填（模型下轮要看到真相：这次没做）")
+	}
+}
+
+// TestBudgetToolCallsStopRecoverable 额度中段截停（MaxToolCalls）后，同一
+// 会话必须能再 Run（issue #118）。
+//
+// 与上一条同根因、另一条触发路径：同轮后面的调用没执行 ⇒ 历史半截 ⇒
+// 恢复被判篡改 ⇒ 会话砖死。
+func TestBudgetToolCallsStopRecoverable(t *testing.T) {
+	m := &fakeModel{errAt: -1, script: []chat.ChatResponse{
+		{ToolCalls: []chat.ToolCall{
+			{ID: "call-1", Name: "calc", Arguments: "{}"},
+			{ID: "call-2", Name: "calc", Arguments: "{}"},
+		}},
+		{Content: "收工"},
+	}}
+	c := &counter{}
+	l, _ := newTestLoop(t, m, c, roundguard.Budget{MaxToolCalls: 1})
+
+	res, err := l.Run(context.Background(), "sess-1", "开始")
+	if err != nil {
+		t.Fatalf("Run 失败: %v", err)
+	}
+	if res.Status != contract.StatusTimedOut {
+		t.Fatalf("额度用尽应为 timed_out，got %s", res.Status)
+	}
+	if c.count() != 1 {
+		t.Fatalf("第二个调用应被额度拦下，执行体仍只调 1 次，got %d", c.count())
+	}
+
+	// ★ 判据：同一 sessionID 再 Run 必须能跑（issue #118）。
+	res2, err := l.Run(context.Background(), "sess-1", "再试")
+	if err != nil {
+		t.Fatalf("额度截停后同会话必须能再 Run（issue #118）: %v", err)
+	}
+	if res2.Status != contract.StatusSucceeded {
+		t.Fatalf("恢复后应跑得完，got %s", res2.Status)
+	}
+	denied := false
+	for _, msg := range m.lastRequest().Messages {
+		if msg.Role == chat.RoleTool && msg.ToolCallID == "call-2" {
+			denied = true
+		}
+	}
+	if !denied {
+		t.Fatal("被额度拒绝的调用必须有结果回填（历史要自洽：要么完整要么没有这一段）")
+	}
+}

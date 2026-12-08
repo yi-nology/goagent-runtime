@@ -28,6 +28,9 @@ import (
 //     一直顶住 TTL（跨过单个 TTL 窗口仍在线）；收尾注销即时离线；
 //   - TestRemoteMachineConcurrencyCap  并发上限自报与执行侧同源（2 槽就
 //     只认领 2 单）+ 在途负载自报 = 数出来的真值 + 凭机器身份认领；
+//   - TestRemoteExecutorInflightSymmetryAfterPanic  在途计数对称性（#124）：
+//     宿主工具执行体 panic 被 GoSafe 收编后，inflight 必须回到真值——一次
+//     panic 不许让执行机永久假满载（负载虚报 + 槽位判零）；
 //   - TestRemotePullInterop  拉取式派发与既有控制面/taskboard 原语互操作：
 //     控制面投递、执行机凭身份认领执行、结果经事件面回传；与进程内 worker
 //     并存抢活每单恰一次（认领原子性跨两个接待面成立）。
@@ -543,5 +546,105 @@ func TestRemotePullInterop(t *testing.T) {
 	}
 	if err := remote.CloseGraceful(ctx); err != nil {
 		t.Fatalf("远程执行机收尾失败: %v", err)
+	}
+}
+
+// TestRemoteExecutorInflightSymmetryAfterPanic 在途计数的增减必须**对称**
+// （issue #124）：一次 panic 之后 inflight 必须回到真值。
+//
+// 形态：宿主工具执行体 panic ⇒ panic 穿过 agentloop 与 runClaimedTask 冲到
+// pullLoop ⇒ 被外层 async.GoSafe 收编（进程不死，执行槽退场）。
+//
+// 判据：panic 若把在途计数永久留在 1 ⇒ 心跳负载虚报 + matchTask 槽位判零
+// ⇒ 该执行机从此接不到「要槽位」的任务（一次 panic = 永久假满载），而
+// 外部没有任何信号（负载看起来只是「满」）。
+//
+// 边界：本用例只钉计数对称性。panic 本身被 GoSafe 收敛是对的，不改 panic
+// 传播口径（执行槽退场后的接管语义不在本单范围内）。
+func TestRemoteExecutorInflightSymmetryAfterPanic(t *testing.T) {
+	dsn := requireDSN(t)
+	schema := testSchema(t, dsn)
+	ctx := context.Background()
+
+	// 工具执行体：第一次调用 panic（注入宿主侧 panic），之后正常返回。
+	var calls atomic.Int64
+	panicked := make(chan struct{}, 8)
+	tool := pipeline.Tool{
+		Name: "炸一次",
+		Handler: func(context.Context, []byte) (string, error) {
+			if calls.Add(1) == 1 {
+				panicked <- struct{}{}
+				panic("注入：宿主工具执行体 panic")
+			}
+			return "ok", nil
+		},
+	}
+	model := newCounterModel("炸一次", "完成")
+
+	e, err := cluster.NewRemoteExecutor(ctx, cluster.RemoteConfig{
+		ID:                "rm-panic",
+		Model:             model,
+		Tools:             []pipeline.Tool{tool},
+		MaxConcurrent:     2,
+		LeaseTTL:          2 * time.Second,
+		PollInterval:      50 * time.Millisecond,
+		HeartbeatTTL:      time.Second,
+		HeartbeatInterval: 100 * time.Millisecond,
+		Schema:            schema,
+	}, dsn)
+	if err != nil {
+		t.Fatalf("装配执行机失败: %v", err)
+	}
+	if err := e.Start(ctx); err != nil {
+		t.Fatalf("启动执行机失败: %v", err)
+	}
+	defer func() { _ = e.Close() }()
+
+	// 控制面：只投递不执行（New 起 Faces、不起 worker 池）——执行全部交给
+	// 执行机拉取。
+	control, err := cluster.New(ctx, cluster.Config{
+		Model:       model,
+		Tools:       []pipeline.Tool{tool},
+		WaitTimeout: 30 * time.Second,
+		Schema:      schema,
+	}, dsn)
+	if err != nil {
+		t.Fatalf("装配控制面失败: %v", err)
+	}
+	defer control.Close()
+
+	if err := control.Submit(ctx, "sess-panic", "跑一单"); err != nil {
+		t.Fatalf("投递失败: %v", err)
+	}
+	// 等 panic 真的发生（工具执行体进到那一行）。
+	select {
+	case <-panicked:
+	case <-time.After(15 * time.Second):
+		t.Fatal("工具执行体没被调到（任务没被认领执行）")
+	}
+
+	// ★ 判据：panic 之后在途计数必须回到 0（幽灵计数 ⇒ 永久假满载）。
+	deadline := time.Now().Add(15 * time.Second)
+	for {
+		got := e.InFlight()
+		if got == 0 {
+			break
+		}
+		if time.Now().After(deadline) {
+			t.Fatalf("一次 panic 后在途计数永久虚高：got=%d want=0（负载虚报 + 槽位判零 ⇒ 执行机永久假满载）", got)
+		}
+		time.Sleep(50 * time.Millisecond)
+	}
+
+	// 执行机仍接任务：panic 之后再投一单，跑得起来（槽位没被判零）。
+	if err := control.Submit(ctx, "sess-panic-2", "再跑一单"); err != nil {
+		t.Fatalf("投递失败: %v", err)
+	}
+	res, err := control.Wait(ctx, "sess-panic-2")
+	if err != nil {
+		t.Fatalf("等待结果失败（sess-panic-2）: %v", err)
+	}
+	if res.Status != "succeeded" {
+		t.Fatalf("panic 之后执行机仍应能接任务：got=%+v", res)
 	}
 }

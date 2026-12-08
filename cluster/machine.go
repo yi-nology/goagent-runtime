@@ -362,11 +362,16 @@ func (e *RemoteExecutor) Start(ctx context.Context) error {
 
 	// 心跳：续期 + 负载自报。心跳失败不中断执行：TTL 到点判离线正是纪律
 	// 本身——身份事实回归 DB 时钟裁决，不静默、也不伪造。
+	//
+	// 走 async.GoSafe（issue #123）：心跳里有真实 DB 调用（租约续期 + 负载
+	// 自报），裸 goroutine 下一次 panic 就杀进程——与「心跳失败不中断执行」
+	// 的语义直接矛盾。GoSafe 把 panic 收编上报（观测面留痕），心跳随之退出
+	// ⇒ 不再续期 ⇒ TTL 到点判离线：仍是「身份事实回归 DB 时钟裁决」，不伪造。
 	e.wg.Add(1)
-	go func() {
+	async.GoSafe(func() {
 		defer e.wg.Done()
 		e.heartbeatLoop(runCtx)
-	}()
+	})
 
 	// 工具管线：与 Cluster.Start 同一份装配（副作用闸在共享 PG 里 ⇒ 跨
 	// 副本/跨机器的幂等语义同源）。
@@ -536,10 +541,10 @@ func (e *RemoteExecutor) CloseGraceful(ctx context.Context) error {
 	// 心跳槽也随它退（排空中的执行机马上要下线，续不续心跳无意义）。
 	close(e.drainCh)
 	drained := make(chan struct{})
-	go func() {
+	async.GoSafe(func() {
 		e.slotWg.Wait()
 		close(drained)
-	}()
+	})
 	var drainErr error
 	select {
 	case <-drained:

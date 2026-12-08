@@ -100,6 +100,7 @@ import (
 	"time"
 
 	"github.com/jackc/pgx/v5/pgxpool"
+	"github.com/oekit/concurrency/async"
 	"github.com/oekit/pkg/errors"
 
 	"github.com/oagentkit/agent/roundguard"
@@ -605,10 +606,10 @@ func (c *Cluster) CloseGraceful(ctx context.Context) error {
 	// 排空信号：worker 不再领新活，在途的 execute 自然收场后退出循环。
 	close(c.drainCh)
 	drained := make(chan struct{})
-	go func() {
+	async.GoSafe(func() {
 		c.workerWg.Wait()
 		close(drained)
-	}()
+	})
 	var drainErr error
 	select {
 	case <-drained:

@@ -1,4 +1,4 @@
-.PHONY: check test vet build demo deps race artifact-s3-e2e
+.PHONY: check test vet build demo deps race artifact-s3-e2e integration
 
 check: vet test deps
 
@@ -30,6 +30,21 @@ deps:
 demo:
 	CGO_ENABLED=0 go run ./examples/embedded-demo
 	CGO_ENABLED=0 go run ./examples/standalone-demo
+
+# ── PG 契约本地复跑（issue #136）──────────────────────────────────────────
+#
+# 为什么补这个目标：pgstore/README.md 与用例的 skip 信息曾指着 5 个本仓
+# **不存在**的入口（make integration / examples/docker-compose.yml /
+# examples/pgstore / cmd/pgsmoke / CI 的 integration-pg 作业）⇒ PG 契约的
+# 本地复跑路径不可达（宿主只能自己猜 DSN 拼命令）。
+#
+# 本目标把 CI 的 integration 作业（postgres service container + 两步 go test）
+# 搬成本地形态：起库 → 真跑 → 拆库。缺 docker **明确报错退出**，不静默跳过
+# （与 k8s-e2e / osb-e2e 同一条纪律：真 PG 的数据面行为没有替身可证）。
+#
+# 已有实例不想被 docker 接管：先 export GAK_PGREF_DSN=… ⇒ 直接用它。
+integration:
+	bash scripts/run-pg-integration.sh
 
 # ── K8s 出站禁网真集群验收（issue #418 的判据体随边界迁移到本仓）──────────
 #

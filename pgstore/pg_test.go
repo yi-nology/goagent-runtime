@@ -39,8 +39,8 @@ func requireDSN(t *testing.T) string {
 	dsn := os.Getenv(dsnEnv)
 	if dsn == "" {
 		t.Skipf("%s 未设置：PG 契约验证需要 PostgreSQL（不会在无库时伪造结果）。"+
-			"起法：make integration，或 docker compose -f examples/docker-compose.yml up -d postgres 后"+
-			" GAK_PGREF_DSN=postgres://postgres:postgres@localhost:5432/postgres?sslmode=disable go test ./pgstore（v0.2.0 自 goagent-kernel 迁入）/",
+			"起法：make integration（本地起 postgres 容器后真跑），或指向已有实例："+
+			" GAK_PGREF_DSN=postgres://postgres:postgres@localhost:5432/gakref?sslmode=disable go test ./pgstore/ -count=1",
 			dsnEnv)
 	}
 	return dsn

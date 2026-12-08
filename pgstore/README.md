@@ -1,12 +1,12 @@
-# examples/pgstore —— PostgreSQL 参考存储 + 部署案例
+# pgstore —— PostgreSQL 参考存储
 
 `sideeffect.Store` / `sideeffect.FencedSink` / `taskboard.Board`（含
 `RenewingBoard`）/ `checkpoint.StoreCAS` / `controlplane.Store` 的
 **PostgreSQL 参考实现**，连同把它们的判据在真实数据库上跑通的集成环境。
 
 它是**参考实现，不是内核依赖**（「内核不实现存储」的边界不动）：内核包的
-依赖图里没有 pgx；本子包只属于 `examples/`，宿主照抄它、不 import 它。
-与 `examples/reference-runtime`（内存版）的分工：内存版证明**判据本身是对的**，
+依赖图里没有 pgx；宿主照抄它、不 import 它。与
+`examples/reference-runtime`（内存版）的分工：内存版证明**判据本身是对的**，
 这一份证明**判据在跨进程下依然成立**——用内核的共享契约套件
 （`sidetest` / `boardtest` / `sidetest.RunSinkContract`）在真实 PostgreSQL 上
 原样跑通，不为任何实现开后门（场景级硬失败）。
@@ -26,32 +26,30 @@
 
 ## 跑起来（三选一，按场景）
 
-### 1) 部署冒烟：一条命令起环境（默认 profile）
+### 1) 本地复跑（推荐）：一条命令起库 + 真跑契约套件
 
 ```bash
-docker compose -f examples/docker-compose.yml up --abort-on-container-exit --exit-code-from smoke
+make integration
 ```
 
-起 `postgres:16` + 参考宿主冒烟（`cmd/pgsmoke`：幂等键重放 / 栅栏拒陈旧 /
-双宿主竞争恰好一个 applied / 双 agent 认领恰好一个赢家），退出码 0 即通过。
+起一个 `postgres:16-alpine` 容器 → 真跑 `pgstore` 契约套件与 `cluster`
+高可用集成 → 拆库。缺 docker **明确报错退出**，不静默跳过（真 PG 的数据面
+行为没有替身可证）。
 
-### 2) 契约验证：同一套共享套件 + SIGKILL e2e（verify profile）
+### 2) 指向已有实例：只跑用例
 
 ```bash
-docker compose -f examples/docker-compose.yml --profile verify up \
-  --abort-on-container-exit --exit-code-from contract
+GAK_PGREF_DSN=postgres://postgres:postgres@localhost:5432/gakref?sslmode=disable \
+  go test ./pgstore/ -count=1
 ```
 
-跑 `go test ./examples/pgstore/` 的全部内容（见下）。
+`GAK_PGREF_DSN` 已设置时 `make integration` 也直接用它（不接管 docker）。
 
-### 3) 本地开发（复用宿主 Go 工具链，最快）
+### 3) CI：每次推送都真跑同一批用例
 
-```bash
-make integration        # compose 起 postgres → go test → down；compose 起不来会明确报错
-# 或指向已有实例：
-GAK_PGREF_DSN=postgres://postgres:postgres@localhost:5432/postgres?sslmode=disable \
-  go test ./examples/pgstore/ -count=1
-```
+CI 的 `integration` 作业（postgres service container）每次推送都真跑同一批
+用例（`pgstore` 契约套件 + `cluster` 高可用集成）——PG 判据**不进** `test` /
+`race` 作业（那两个作业没有 PG service ⇒ 用例在环境入口显式 skip）。
 
 无 PostgreSQL 时用例在**环境入口**显式跳过（`t.Skipf` 写明原因与起法，
 `go test -v` 可见）；套件场景本身不跳——跑不过就是跑不过。
@@ -70,23 +68,23 @@ GAK_PGREF_DSN=postgres://postgres:postgres@localhost:5432/postgres?sslmode=disab
 | `TestEffectStoreLegacyKeyReplaysAcrossTenants` | **反向验证**（issue #275）：去掉租户维度（不拼键、不分区）后第二个租户必然拿到 `Replayed`——证明修复不是「测了个本来就绿的东西」 |
 | `TestControlStore*` | 控制面持久化（issue #278）：快照一致 + 版本锚（旧快照提交 `ErrStoreConflict`，并发只有一个赢家）、缺留痕面/留痕失败状态一字不动、`SnapshotRun`/`CommitRun`/效果账、`CommitTask` 与 `Board.List` **同表**可见、同 schema 同源装配、不同 schema `ErrAuthorityMismatch`；权威 `ForceRelease` 后旧令牌完成被同一张任务板拒收 |
 
-CI 的 `integration-pg` job（postgres service container）每次推送都真跑同一批用例。
+CI 的 `integration` 作业（postgres service container）每次推送都真跑同一批用例。
 
-## compose 服务清单
+## 本地复跑入口一览
 
-| 服务 | profile | 职责 |
+| 入口 | 形态 | 覆盖 |
 |---|---|---|
-| `postgres` | 默认 | PostgreSQL 16（healthcheck 门控依赖方） |
-| `smoke` | 默认 | 参考宿主冒烟（`cmd/pgsmoke`）——「起环境即验证部署可用」 |
-| `contract` | `verify` | 共享契约套件 + SIGKILL e2e 在容器里真跑 |
+| `make integration` | docker 起 `postgres:16-alpine` → 真跑 → 拆库 | `pgstore` 契约套件 + SIGKILL 故障恢复 e2e + `cluster` 高可用集成 |
+| `GAK_PGREF_DSN=… go test ./pgstore/ -count=1` | 指向已有实例 | `pgstore` 契约套件 + SIGKILL 故障恢复 e2e |
+| CI `integration` 作业 | postgres service container | 同上（每次推送都真跑） |
 
-### Kubernetes（可选 profile，非默认路径）
+### Kubernetes（可选形态，非默认路径）
 
-compose 里的三个角色对应 K8s 对象：`postgres` → StatefulSet（持久卷 +
-readinessProbe 对应 healthcheck）、`smoke`/参考宿主 → Deployment（环境变量
-`GAK_PGREF_DSN` 指 Service DNS）、`contract` → Job（跑同一批契约用例，作为
-发布前的验收闸）。本仓不附带 manifest：无云环境时 compose 已覆盖全部可验证
-面，K8s 形态留给宿主按自己的底座装配。
+三个角色对应 K8s 对象：`postgres` → StatefulSet（持久卷 + readinessProbe
+对应 healthcheck）、参考宿主 → Deployment（环境变量 `GAK_PGREF_DSN` 指
+Service DNS）、契约用例 → Job（跑同一批契约用例，作为发布前的验收闸）。
+本仓不附带 manifest：没有云环境时 `make integration` 已覆盖全部可验证面，
+K8s 形态留给宿主按自己的底座装配。
 
 ## 新依赖
 

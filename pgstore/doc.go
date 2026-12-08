@@ -99,9 +99,10 @@
 //
 // # 部署与验证入口
 //
-//   - 契约 + 故障恢复用例：GAK_PGREF_DSN=… go test ./pgstore（v0.2.0 自 goagent-kernel 迁入）/…
-//     （见 examples/docker-compose.yml 与 Makefile 的 integration 目标）；
-//   - 冒烟部署：docker compose -f examples/docker-compose.yml up（pgsmoke 服务）。
+//   - 契约 + 故障恢复用例：GAK_PGREF_DSN=… go test ./pgstore/ -count=1
+//     （v0.2.0 自 goagent-kernel 迁入；本地复跑入口见 Makefile 的 integration
+//     目标：起 postgres 容器 → 真跑 → 拆库）；
+//   - CI：integration 作业（postgres service container）每次推送真跑同一批用例。
 package pgstore
 
 import (

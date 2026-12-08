@@ -89,30 +89,38 @@ func (k *K8sJob) execInSessionPod(ctx context.Context, ns, pod, container string
 		return backend.Result{}, err
 	}
 
-	runCtx := ctx
-	if call.Budget.WallClock > 0 {
-		var cancel context.CancelCauseFunc
-		runCtx, cancel = context.WithCancelCause(ctx)
-		defer cancel(nil)
-		watcherDone := make(chan struct{})
-		deadline := call.Budget.WallClock
-		// 墙钟到点主动收流（走 GoSafe：本仓禁止裸 goroutine）。websocket
-		// 通道不随 ctx 取消传播 ⇒ watcher 显式关连接让读侧醒（cancel 只改判据）。
-		async.GoSafe(func() {
-			defer close(watcherDone)
-			t := time.NewTimer(deadline)
-			defer t.Stop()
-			select {
-			case <-t.C:
-				// 先取消再关连接：读侧醒来即见已定案的判据（cancel 与 close
-				// 之间的竞态会误判成传输故障——一步式路径的同款实录）。
-				cancel(errWallClock)
-				_ = conn.Close()
-			case <-runCtx.Done():
-			}
-		})
-		defer func() { cancel(errWallClock); <-watcherDone }() // 收口：确保 watcher 停下
-	}
+	// watcher **总是**挂（issue #122）：websocket 通道的读侧不随 ctx 取消
+	// 传播 ⇒ 调用方取消时必须由 watcher 显式关连接让读侧醒，否则 Exec 挂死
+	// 到**远端进程自己退出**为止。墙钟 == 0 时不设定时器、只听 Done——
+	// 原来「没有墙钟就没有 watcher」⇒ 取消完全无效（无限期挂死）。
+	runCtx, cancel := context.WithCancelCause(ctx)
+	defer cancel(nil)
+	watcherDone := make(chan struct{})
+	deadline := call.Budget.WallClock
+	// 收流收场（走 GoSafe：本仓禁止裸 goroutine）。
+	async.GoSafe(func() {
+		defer close(watcherDone)
+		var timer *time.Timer
+		var tick <-chan time.Time
+		if deadline > 0 {
+			timer = time.NewTimer(deadline)
+			defer timer.Stop()
+			tick = timer.C
+		}
+		select {
+		case <-tick:
+			// 墙钟到点：先取消再关连接——读侧醒来即见已定案的判据（cancel
+			// 与 close 之间的竞态会误判成传输故障——一步式路径的同款实录）。
+			cancel(errWallClock)
+			_ = conn.Close()
+		case <-runCtx.Done():
+			// 调用方取消：判据已由上游 ctx 定案（取消），这里只负责把取消
+			// **传到流**（关连接让读侧醒）——不重新定案（重新定案会与 close
+			// 的竞态会误判成传输故障）。
+			_ = conn.Close()
+		}
+	})
+	defer func() { cancel(errWallClock); <-watcherDone }() // 收口：确保 watcher 停下
 
 	st, stdout, stderr, evErr := k8sPumpExec(runCtx, conn)
 	if evErr != nil {
@@ -136,6 +144,12 @@ func (k *K8sJob) execInSessionPod(ctx context.Context, ns, pod, container string
 		stderr += errWallClock.Error()
 		detail["budget_exceeded"] = "wall_clock"
 		return backend.Result{OK: false, Stdout: stdout, Stderr: stderr, Detail: detail}, nil
+	}
+	if runCtx.Err() != nil {
+		// 调用方取消（issue #122）：判据已定（取消），不是「通道断开」的
+		// 不可判——收场走取消，让上层按取消归类。已收到的输出原样带回。
+		return backend.Result{Stdout: stdout, Stderr: stderr, ExitCode: -1, Detail: detail},
+			errors.Wrap(runCtx.Err(), "containerbackend: 会话调用被调用方中止（取消/截止）")
 	}
 	if st == nil {
 		// 连接断了而没等到终态 Status：调用是否跑完不可判（基础设施故障，
@@ -196,6 +210,11 @@ func (k *K8sJob) dialExec(ctx context.Context, ns, pod, container string, argv [
 
 	resp, err := k.client.Do(req)
 	if err != nil {
+		if ctxErr := ctx.Err(); ctxErr != nil {
+			// 调用方取消：请求失败**不是引擎故障**（判据已定＝取消）——按取消
+			// 上抛（issue #122 的同一口径）。
+			return nil, errors.Wrap(ctxErr, "containerbackend: exec 通道建立被调用方取消")
+		}
 		return nil, errors.Wrap(ErrAPICall, "containerbackend: apiserver exec 不可达: "+err.Error())
 	}
 	if resp.StatusCode != http.StatusSwitchingProtocols {

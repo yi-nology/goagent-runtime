@@ -36,6 +36,8 @@
    - trace：三份重复数值提取器收编为 anyToInt64 单源；新增 Collector.Reset(sessionID) 内存治理读面
    - containerbackend：合并单源 stableResourceName 与 pollSleep（消除循环内 time.After 泄漏），清理 4 处过时 make architecture-check 注释漂移
 
+- 文档(changelog)：预写 v0.15.0 待发版段（依赖升至最新 + oekit/oagentkit 红利收编 + 结构治理）
+
 ## [v0.14.4] — 2026-12-08
 
 ### 修复(agents)：kernel 契约面清单随包面扩张修订 + 双向对账门禁（#137）

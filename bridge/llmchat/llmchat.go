@@ -105,7 +105,24 @@ func (m *Model) chatStream(ctx context.Context, msgs []*schema.Message, onDelta 
 	defer sr.Close()
 
 	agg := chat.DeltaAggregator{}
-	indexOf := map[*schema.ToolCall]int{}
+	// 工具片段的 index 分配（issue #129）。
+	//
+	// 归并键只有 **index**：chat.DeltaAggregator 严格按 f.Index 归组
+	//（Index < 0 的片段被丢弃）。所以片段的 index 必须由本包分对，否则
+	// 一个逻辑调用会被拆成 N 个残缺调用（参数拼不全、ID 丢失）。
+	//
+	// 为什么不能拿指针当键：sr.Recv() 每次返回**新对象**，
+	// &msg.ToolCalls[i] 逐条新分配 ⇒ map[*schema.ToolCall]int 恒不命中，
+	// 那段「命中就复用」的分支是**死逻辑**；恒不命中之后，Index==nil 的
+	// 兜底给每片发一个递增新 index ⇒ 碎片化就是这么来的。
+	//
+	// 现在的口径（三档）：
+	//  1. 适配器填了 Index ⇒ 直接用（它就是适配器给的归组键）；
+	//  2. 没填 Index 但有 ID ⇒ 按**调用身份**归组：同 ID 的片段归同一
+	//     index，参数能拼全；
+	//  3. 既没 Index 也没 ID ⇒ 无从判定片段归属，fail-fast 报错——
+	//     宁可显式失败，也不静默产出碎片（issue 建议切片 2）。
+	byID := map[string]int{}
 	nextIndex := 0
 	for {
 		msg, rerr := sr.Recv()
@@ -127,15 +144,31 @@ func (m *Model) chatStream(ctx context.Context, msgs []*schema.Message, onDelta 
 		}
 		for i := range msg.ToolCalls {
 			tc := &msg.ToolCalls[i]
-			idx, ok := indexOf[tc]
-			if !ok {
-				if tc.Index != nil {
-					idx = *tc.Index
-				} else {
-					idx = nextIndex
-					nextIndex++
+			var idx int
+			switch {
+			case tc.Index != nil:
+				idx = *tc.Index
+				// 显式 index 是权威归组键；同时记住**调用身份**——有的适配器
+				// 只在首片填 Index、后续片只带 ID，靠这张表归回同一次调用。
+				if tc.ID != "" {
+					byID[tc.ID] = idx
 				}
-				indexOf[tc] = idx
+				// 兜底 index 不得与已见的显式 index 撞号。
+				if idx >= nextIndex {
+					nextIndex = idx + 1
+				}
+			case tc.ID != "":
+				seen, ok := byID[tc.ID]
+				if !ok {
+					seen = nextIndex
+					nextIndex++
+					byID[tc.ID] = seen
+				}
+				idx = seen
+			default:
+				// 既无 Index 又无 ID ⇒ 片段归属不可判定。显式报错，不猜。
+				return chat.ChatResponse{}, errors.New(
+					"llmchat: 适配器未填工具调用的 Index/ID，流式工具归并不可靠")
 			}
 			frag := chat.ToolCallFragment{Index: idx, ID: tc.ID, Name: tc.Function.Name, Arguments: tc.Function.Arguments}
 			onDelta(chat.Delta{Kind: chat.DeltaKindToolCall, ToolCall: &frag})

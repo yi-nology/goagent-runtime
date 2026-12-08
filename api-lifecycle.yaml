@@ -117,7 +117,7 @@ packages:
   - pkg: workflow
     level: Experimental
     since: v0.14.0
-    reason: 定步流程执行器装配（Graph/Node、kernel checkpoint.BuildPlan 续跑、变量引用、Human Gate 退回/超时/输入摘要）——力学组合 oekit/workflow，判据归 kernel（ADR-0014/0015，runtime#80/#84）
+    reason: 定步流程执行器装配（Graph/Node、kernel checkpoint.BuildPlan 续跑、变量引用、Human Gate 退回/超时/输入摘要）——力学组合 oekit/workflow，判据归 kernel（ADR-0014/0015，runtime#80/#84）；状态字段访问由 mu 保护（声明与实现一致），同一 runID 的并发入口（Run/Resume/ReturnTo）须由宿主串行化
   - pkg: workspace
     level: Experimental
     since: v0.14.0

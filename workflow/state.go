@@ -59,8 +59,13 @@ func isEngineField(key string) bool {
 // 可变状态挂在 Engine 上会让两次执行互相串扰（与 agentloop.runState 同款
 // 取舍）。同一 runID 的并发由 kernel 的 StoreCAS 单调判据裁决。
 //
-// 并发规则：全部字段由 mu 保护。节点执行体（宿主注入的 Run/Agent）**不得**
-// 持锁调用——输入解析与结果记录之间是裸执行窗口。
+// 并发规则：全部**可变**字段由 mu 保护，锁外只走本文件的锁保护读面
+// （pending / statusValue / inputValue / statusView / snapshotForPlan）——
+// 声明与实现必须一致（issue #128）：锁外直接读字段就是违背本规则。
+// 节点执行体（宿主注入的 Run/Agent）**不得**持锁调用——输入解析与结果记录
+// 之间是裸执行窗口。
+//
+// runID 是身份锚点：构造后不再变（不参与并发写），可无锁读。
 type runState struct {
 	mu sync.Mutex
 
@@ -217,8 +222,91 @@ func (e *Engine) loadState(ctx context.Context, runID string) (*runState, bool, 
 }
 
 // snapshotForPlan 供 checkpoint.BuildPlan 使用的视图（只读 Done/Status）。
+//
+// 锁保护：Done/Status 是可变字段，锁外读它们就是违背 runState 的并发规则
+// （issue #128：声明说「全部可变字段由 mu 保护」，实现必须一致）。
 func (st *runState) snapshotForPlan() checkpoint.Snapshot {
+	st.mu.Lock()
+	defer st.mu.Unlock()
 	return checkpoint.Snapshot{RunID: st.runID, Status: st.status, Done: append([]string(nil), st.done...)}
+}
+
+// pendingAnchor 挂起锚点的一份快照（锁保护的一次性读取）。
+//
+// 为什么打包成一个结构：判据（状态/令牌/节点/子流程目标）必须看到**同一
+// 时刻**的一致组合——逐字段各读一次会拼出「一半新一半旧」的锚点（假挂起、
+// 假令牌），而假令牌会让 fail-closed 的决策闸放行陈旧决策。
+type pendingAnchor struct {
+	node     string
+	token    string
+	target   string
+	prompt   string
+	digest   string
+	try      int
+	deadline int64
+}
+
+// pending 读挂起锚点（锁保护）。
+func (st *runState) pending() pendingAnchor {
+	st.mu.Lock()
+	defer st.mu.Unlock()
+	return pendingAnchor{
+		node:     st.pendingNode,
+		token:    st.pendingToken,
+		target:   st.pendingTarget,
+		prompt:   st.pendingPrompt,
+		digest:   st.pendingDigest,
+		try:      st.pendingTry,
+		deadline: st.pendingDeadline,
+	}
+}
+
+// statusValue 读运行状态（锁保护）。
+func (st *runState) statusValue() string {
+	st.mu.Lock()
+	defer st.mu.Unlock()
+	return st.status
+}
+
+// inputValue 读根输入的一份拷贝（锁保护）。
+func (st *runState) inputValue() Values {
+	st.mu.Lock()
+	defer st.mu.Unlock()
+	return st.input.Clone()
+}
+
+// statusView 状态读面的一份快照（锁保护的一次性读取）。
+type statusView struct {
+	runID      string
+	seq        uint64
+	status     string
+	done       []string
+	pending    pendingAnchor
+	definition string
+	version    string
+}
+
+// statusView 读状态读面（锁保护）。
+func (st *runState) statusView() statusView {
+	st.mu.Lock()
+	defer st.mu.Unlock()
+	return statusView{
+		runID:  st.runID,
+		seq:    st.seq,
+		status: st.status,
+		done:   append([]string(nil), st.done...),
+		pending: pendingAnchor{
+			node:     st.pendingNode,
+			token:    st.pendingToken,
+			target:   st.pendingTarget,
+			prompt:   st.pendingPrompt,
+			digest:   st.pendingDigest,
+			try:      st.pendingTry,
+			deadline: st.pendingDeadline,
+		},
+		definition: st.definitionID,
+		version:    st.versionID,
+	}
 }
 
 // markDone 把节点记入完成集（调用方须持锁）。
@@ -265,6 +353,8 @@ func (st *runState) clearNodeProgress(id string) {
 }
 
 // buildFields 由状态生成完整快照字段；宿主的开放字段原样保留。
+//
+// 调用方须持锁（读的是全部可变字段）。
 func (st *runState) buildFields() (map[string]string, error) {
 	fields := make(map[string]string, len(st.extra)+len(st.outputs)*3+8)
 	for k, v := range st.extra {

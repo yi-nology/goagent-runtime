@@ -41,8 +41,8 @@ func requireDSN(t *testing.T) string {
 	dsn := os.Getenv(dsnEnv)
 	if dsn == "" {
 		t.Skipf("%s 未设置：cluster 高可用验证需要 PostgreSQL（不会在无库时伪造结果）。"+
-			"起法：make integration，或 docker compose -f examples/docker-compose.yml up -d postgres 后"+
-			" %s=postgres://postgres:postgres@localhost:5432/postgres?sslmode=disable go test ./cluster",
+			"起法：make integration（本地起 postgres 容器后真跑），或指向已有实例："+
+			" %s=postgres://postgres:postgres@localhost:5432/gakref?sslmode=disable go test ./cluster/ -count=1",
 			dsnEnv, dsnEnv)
 	}
 	return dsn

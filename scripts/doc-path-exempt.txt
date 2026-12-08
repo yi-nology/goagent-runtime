@@ -1,0 +1,13 @@
+# 文档指路门禁的免判清单（scripts/check-doc-paths.sh 读）。
+#
+# 每行：<路径>    # <理由>
+#
+# 只登记「明确指向仓外」或「纯假设名」的路径——本仓内的路径不许免判。
+# 免判条目会过期：若某条路径后来在本仓出现了，判据判红（该免判不再成立），
+# 届时删掉本行即可。
+#
+# 跨仓引用在正文里已写明归属语（kernel 的 …），这里只补机器可判的部分。
+
+docs/acceptance-paths.yaml    # 指向 kernel 仓（README.md 正文已写明「kernel 的」）
+docs/api-compat.md            # 指向 kernel 仓（ADR-0006 正文已写明「kernel 的」）
+chat/openai                   # ADR-0003 里的假设包名（「在本仓加 chat/openai 这类包」）

@@ -31,6 +31,8 @@ jobs:
         run: go tool cover -func=coverage.out | tail -1
       - name: 依赖面门禁（纯判据包不得链数据库驱动）
         run: bash scripts/check-dep-edges.sh
+      - name: 文档指路门禁（文档/注释指的路必须真实存在）
+        run: bash scripts/check-doc-paths.sh
 
   race:
     name: race（并发面竞态检测）

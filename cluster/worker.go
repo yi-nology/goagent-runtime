@@ -68,6 +68,48 @@ type execEnv struct {
 	workerErrors *workerErrorSink
 }
 
+// execEnvOpts 两形态装配 execEnv 的入参面（Cluster.New 与 NewRemoteExecutor
+// 同一份；执行面新增字段时装配点只改这里，两处调用方零漂移）。
+type execEnvOpts struct {
+	store             *pgstore.Store
+	board             taskboard.RenewingBoard
+	leaseTTL          time.Duration
+	leaseRenewTimeout time.Duration
+	gateIdentity      func(ctx context.Context, t taskboard.Task) context.Context
+	control           agentloop.Control
+	// reconcileTakeover 失联接管前的宿主对账钩子（原始形态；newExecEnv 内
+	// 统一收成布尔闸）。
+	reconcileTakeover func(context.Context, taskboard.Task) (bool, error)
+	quota             scheduling.QuotaStore
+	quotaResource     string
+	quotaAmount       int64
+	quotaTTL          time.Duration
+	quotaOwner        string
+	onWorkerError     func(err error, phase string)
+}
+
+// newExecEnv 装配执行路径的共享依赖面：finisher 与 store 同源（结果收场
+// 走联合提交），对账钩子统一经 takeoverGate 收成布尔闸——两形态的装配
+// 纪律只写一份。
+func newExecEnv(o execEnvOpts) *execEnv {
+	return &execEnv{
+		store:             o.store,
+		board:             o.board,
+		finisher:          o.store,
+		leaseTTL:          o.leaseTTL,
+		leaseRenewTimeout: o.leaseRenewTimeout,
+		gateIdentity:      o.gateIdentity,
+		control:           o.control,
+		takeoverGate:      takeoverGate(o.reconcileTakeover),
+		quota:             o.quota,
+		quotaResource:     o.quotaResource,
+		quotaAmount:       o.quotaAmount,
+		quotaTTL:          o.quotaTTL,
+		quotaOwner:        o.quotaOwner,
+		workerErrors:      newWorkerErrorSink(o.onWorkerError, workerErrorBackoff),
+	}
+}
+
 // loopSpec 回合循环的装配载荷（宿主注入面；Cluster.Config 与 RemoteConfig
 // 同名同义的字段收进这里，装配点只写一份）。
 type loopSpec struct {

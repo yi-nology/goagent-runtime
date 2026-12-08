@@ -8,10 +8,10 @@ jobs:
   test:
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-go@v5
+      - uses: actions/checkout@v7
+      - uses: actions/setup-go@v7
         with:
-          go-version: '1.27.4'
+          go-version-file: go.mod
       - name: Vet
         run: go vet ./...
       - name: Build
@@ -35,16 +35,18 @@ jobs:
         run: bash scripts/check-doc-paths.sh
       - name: kernel 契约面门禁（AGENTS.md 清单 ⇄ 实际 import 面双向对账）
         run: bash scripts/check-kernel-import-faces.sh
+      - name: workflow 版本卫生门禁（actions 版本与 go-version 钉法各一种）
+        run: bash scripts/check-workflow-versions.sh
 
   race:
     name: race（并发面竞态检测）
     runs-on: ubuntu-latest
     timeout-minutes: 20
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-go@v5
+      - uses: actions/checkout@v7
+      - uses: actions/setup-go@v7
         with:
-          go-version: '1.27.4'
+          go-version-file: go.mod
       # ★ -race 在 Linux 上**强制要求 cgo**（CGO_ENABLED=0 直接报
       #   「-race requires cgo」）⇒ 显式写 1，别让全局开关把它关掉。
       # 本作业没有 PG service ⇒ PG 判据用例显式 skip（不伪造结果）。
@@ -95,8 +97,8 @@ jobs:
     # 判据本体在 site/scripts/check-links.mjs（失败形态是变红），build 前置同一份。
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-node@v4
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
         with:
           node-version: 22
       - name: 内部链接检查（子路径部署下的 404 防线）
@@ -109,7 +111,7 @@ jobs:
     # 判据口径是「覆盖级」：提交版可以更丰富（手写发布说明留着），缺内容则红。
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
         with:
           # fetch-depth: 0 —— 生成器要读全部 tag，浅克隆只有 0 个 tag
           fetch-depth: 0
@@ -125,10 +127,10 @@ jobs:
     name: bridge（嵌套模块：LLM SDK 边只在 bridge 内）
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-go@v6
+      - uses: actions/checkout@v7
+      - uses: actions/setup-go@v7
         with:
-          go-version: '1.27'
+          go-version-file: bridge/go.mod
       - name: build + vet + test（bridge/llmchat + bridge/einotool）
         working-directory: bridge
         run: |
@@ -141,10 +143,10 @@ jobs:
     # 装有 minio 的机器上执行；本作业只守编译面与单测，保证嵌套模块不腐化。
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-go@v6
+      - uses: actions/checkout@v7
+      - uses: actions/setup-go@v7
         with:
-          go-version: '1.27'
+          go-version-file: artifactstore/s3/go.mod
       - name: build + vet + test（artifactstore/s3）
         working-directory: artifactstore/s3
         run: |
@@ -159,8 +161,8 @@ jobs:
     # 生成物与事实对不上即非零退出（失败形态是变红，不是变绿）。
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-node@v4
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
         with:
           node-version: 22
           cache: npm

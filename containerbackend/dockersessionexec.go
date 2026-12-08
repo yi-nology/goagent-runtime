@@ -90,6 +90,12 @@ func (d *Docker) startExec(ctx context.Context, execID string) (io.ReadWriteClos
 	req.Header.Set("Upgrade", "tcp")
 	resp, err := d.client.Do(req)
 	if err != nil {
+		if ctxErr := ctx.Err(); ctxErr != nil {
+			// 调用方取消：请求失败**不是引擎故障**（判据已定＝取消）——按取消
+			// 上抛。exec 实例可能已被启动（结果不明），进程级后果由容器生命
+			// 周期兜底（issue #122 的同一口径）。
+			return nil, errors.Wrap(ctxErr, "containerbackend: exec 启动被调用方取消")
+		}
 		// 传输失败：exec 实例可能已被启动（结果不明）——进程级后果由容器
 		// 生命周期兜底（本流程已不再等待它），这里按基础设施故障上抛。
 		return nil, errors.Wrap(ErrEngineCall, "containerbackend: 引擎不可达: "+err.Error())

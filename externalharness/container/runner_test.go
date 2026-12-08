@@ -6,6 +6,7 @@ import (
 	"sync"
 	"testing"
 	"time"
+	"unicode/utf8"
 
 	"github.com/oekit/pkg/errors"
 
@@ -192,6 +193,39 @@ func TestRunnerMapsCancel(t *testing.T) {
 	}
 	if !out.Cancelled || out.TimedOut {
 		t.Fatalf("取消映射不对: %+v", out)
+	}
+}
+
+// TestRunnerStdoutTruncationKeepsRuneBoundary 是 stdout 截断的回归用例：
+// 容器 stdout 是原始字节流，采集上限按字节切会把中文腰斩成非法 UTF-8
+// （进事件面 / Trace 后不可读、不可 grep，issue #133）。
+func TestRunnerStdoutTruncationKeepsRuneBoundary(t *testing.T) {
+	be := &fakeBackend{}
+	be.session = &fakeSession{id: "sess-1", result: backend.Result{OK: true, Stdout: "你好世界"}}
+	runner, err := container.New(container.Config{
+		Backend: be,
+		Spec: func(context.Context, externalharness.Invocation) (containerbackend.SessionSpec, error) {
+			return containerbackend.SessionSpec{Image: "img"}, nil
+		},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	// 4 字节上限：「你好」占 6 字节 ⇒ 切点落在「你」字中间 ⇒ 必须回退到 3 字节。
+	out, err := runner.Run(context.Background(), externalharness.Invocation{
+		ExecutionID: "exec-1", Argv: []string{"run"}, MaxStdout: 4,
+	})
+	if err != nil {
+		t.Fatalf("Run: %v", err)
+	}
+	if !out.StdoutTruncated {
+		t.Fatal("stdout 超限应带截断标记")
+	}
+	if !utf8.ValidString(out.Stdout) {
+		t.Fatalf("截断后的 stdout 不是合法 UTF-8: %q", out.Stdout)
+	}
+	if out.Stdout != "你" {
+		t.Fatalf("截断切点没对齐码点边界: %q", out.Stdout)
 	}
 }
 

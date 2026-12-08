@@ -291,9 +291,13 @@ func asString(v any) string {
 	return s
 }
 
+// truncateText 截断不可解析的 JSONL 行（留样本给人看）。
+//
+// 切点对齐到码点边界（TruncateHead）：坏行里常混着中文，按字节切会腰斩出
+// 非法 UTF-8 —— 下游序列化出替换符、样本不可读、不可 grep（issue #133）。
 func truncateText(s string, max int) string {
 	if len(s) <= max {
 		return s
 	}
-	return s[:max] + "…"
+	return TruncateHead(s, max) + "…"
 }

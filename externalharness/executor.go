@@ -278,13 +278,17 @@ func joinReason(parts ...string) string {
 }
 
 // tail 取 stderr 尾部做人读原因（限长，避免把整段日志塞进结果）。
+//
+// 截断点对齐到码点边界（TruncateTail）：stderr 是外部执行体的原始字节流，
+// 按字节切会把中文腰斩成非法 UTF-8 —— 进 Reason 后下游序列化出替换符，
+// 截断样本不可读、不可 grep（issue #133）。
 func tail(s string) string {
 	const limit = 512
 	s = strings.TrimSpace(s)
 	if len(s) <= limit {
 		return s
 	}
-	return "…" + s[len(s)-limit:]
+	return "…" + TruncateTail(s, limit)
 }
 
 func refKey(ref delegate.ExecutionRef) string {

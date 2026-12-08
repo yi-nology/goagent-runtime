@@ -2,6 +2,140 @@
 
 > 本文件由 `matrix-tools/scripts/gen_changelogs.py` 从 git 历史生成，按 tag 切段、取每段内的 conventional commit 渲染。
 
+## [v0.14.4] — 2026-12-08
+
+### 修复(agents)：kernel 契约面清单随包面扩张修订 + 双向对账门禁（#137）
+
+现状：AGENTS.md 边界纪律第 4 条把 pgstore/ 与 sqliteadapter/ 对 kernel 的
+import 钉成 8 包清单；kernel 包面扩张后，pgstore 生产代码已 import
+scheduling（租约判定面 TaskLeaseOracle）与 runner（选择判据本体
+Select/Match/SelectFair），测试面另涉 artifact/backend/delegate/
+invocationtest/boardtest ⇒ 字面违规、精神合规（消费判据本体，不是另写一套）。
+改法（采纳 issue #137 的「修订清单」路线）：
+- AGENTS.md：契约面定义为**封闭集合**，分「契约面（生产代码）」与
+  「判据套件面（测试代码额外允许）」两张表，随 kernel 包面扩张修订；
+- 新增 ADR-0020（口径与取舍推导），docs/adr/README.md 索引加行，
+  README「判据的归属」段留摘要 + 链接；
+- 新增 scripts/check-kernel-import-faces.sh：清单从 AGENTS.md 解析，与实际
+  import 面**双向**对账——越界红、清单里有而实际没人用也红；接进 CI test 作业。
+不采纳「移边」方案（把 runner/scheduling 的消费挪到消费侧）的理由见 ADR-0020：
+要动 ADR-0019 已采纳的接线形态，且与「参考实现 = 判据原样落库」的定位相悖。
+验证：
+- 门禁先红后绿：把 AGENTS.md 的清单换回改动前的 8 包 ⇒ EXIT=1，红项为
+  「生产面越界 runner / scheduling」「契约面清单过时 sidetest」「测试面越界
+  artifact / backend / delegate / invocation/invocationtest / sidetest /
+  taskboard/boardtest」；改成新清单后判绿；
+- 变异验证：契约面删掉 runner ⇒ 判红（越界）；契约面加一个没人用的包 ⇒
+  判红（清单过时）；还原后判绿；
+- go build/vet/test 全绿；站点生成物已重生成，gen_reference_pages.mjs --check 通过；
+  site/scripts/check-links.mjs 通过。
+Fix: AGENTS.md's kernel import allow-list for pgstore/sqliteadapter lagged
+behind kernel's package growth (production code already imports scheduling
+and runner). Revise the list into two closed sets, record the reasoning in
+ADR-0020, and add a machine gate that reconciles the declared list against
+the actual import surface in both directions.
+Closes #137
+
+### 修复(pgstore)：指路接回真实入口 + 落一条机械门禁（#136）
+
+现状：pgstore/README.md 与 pgstore/cluster 用例的 skip 信息指着 5 个本仓
+**不存在**的入口（make integration / examples/docker-compose.yml /
+examples/pgstore / cmd/pgsmoke / CI 的 integration-pg 作业）⇒ PG 契约的本地
+复跑路径不可达；examples/reference-runtime/README.md 还有两处坏相对链接。
+改法：
+- Makefile 补 integration 目标 + scripts/run-pg-integration.sh：把 CI 的
+  integration 作业（postgres service container + 两步 go test）搬成本地形态
+  （起库 → 真跑 → 拆库），缺 docker 明确报错退出；
+- pgstore/README.md / doc.go / pg_test.go / cluster/pg_cluster_test.go 的
+  指路全部改指真实入口；
+- examples/reference-runtime/README.md 两处链接修成 ../../pgstore/README.md；
+- 新增 scripts/check-doc-paths.sh（文档指路门禁）+ scripts/doc-path-exempt.txt
+  （仓外引用免判清单），接进 CI test 作业，防「指路又指空」。
+验证：
+- 门禁在改动前判红（EXIT=1，命中全部 5 个幽灵入口 + 2 处坏链接），改动后判绿；
+- 变异验证：写回幽灵入口 / 加坏链接 / 删 Makefile 目标 ⇒ 门禁分别判红；
+- make integration 实跑：起 postgres:16-alpine → pgstore 15.1s ok、
+  cluster 17.4s ok → 拆库，EXIT=0；
+- go build ./... && go vet ./... 全绿；go test ./... -count=1 全绿；
+- 站点生成物已重生成（gen_reference_pages.mjs --check 通过）。
+Fix: pgstore docs and skip messages pointed at 5 non-existent entrypoints
+(make integration / examples/docker-compose.yml / examples/pgstore /
+cmd/pgsmoke / the integration-pg CI job), leaving the local PG contract
+re-run path unreachable. Restore it (make integration), repoint every
+pointer at a real entrypoint, and add a machine gate
+(scripts/check-doc-paths.sh, wired into the CI test job) so it cannot rot
+again.
+Closes #136
+
+- CI：.PHONY 补全 + 尾换行 + api-lifecycle 判据接到本仓 push（#139）
+
+现状（三处独立）：
+1) Makefile 的 .PHONY 只声明了 check test vet build demo deps race artifact-s3-e2e
+   integration，漏 k8s-e2e 与 osb-e2e ⇒ 目标与同名文件/目录并存时 make 会
+   「以为目标是最新的」而跳过执行（判据入口静默不跑 = 看起来绿其实没跑）；
+2) control/rerunfrom_test.go 缺文件尾换行（全仓唯一一个）；
+3) api-lifecycle.yaml 写着「新增生产包 ⇒ 同步登记 + 包注释打标记（双向判据，
+   缺一即红）」，但执行面（matrix-tools/scripts/verify_api_lifecycle.py）此前
+   只挂在 matrix-tools 仓的定时作业上 ⇒ 本仓 push 时漏登记不会红，最长滞后
+   约一天。
+改法：
+- .PHONY 补 k8s-e2e / osb-e2e；
+- 补 control/rerunfrom_test.go 的文件尾换行（gofmt -l control/ 现已为空）；
+- ci.yml 新增 api-lifecycle 作业：clone matrix-tools 钉 c4da65c（含
+  verify_api_lifecycle.py 的 SHA；changelog 作业钉的 efa5dea 还没有这个脚本），
+  装 pyyaml（判据要读 api-lifecycle.yaml，缺依赖时脚本明确报「判不了不是
+  没问题」⇒ 红），跑 verify_api_lifecycle.py --repo $GITHUB_WORKSPACE；
+- 新增 scripts/check-repo-hygiene.sh：.PHONY ⇄ Makefile 目标集**双向**对账 +
+  仓内 .go 文件逐个核尾字节，接进 CI test 作业——把「机械证明」落成仓内可跑的
+  判据，而不是一次性结论。
+验证：
+- 仓内卫生门禁先红后绿：改动前（.PHONY 漏两项 + 缺尾换行）判红，改动后判绿；
+- 变异验证：.PHONY 漏 k8s-e2e ⇒ 判红；.PHONY 声明不存在的目标 ⇒ 判红；
+  新增一个缺尾换行的 .go 文件 ⇒ 判红；还原后判绿；
+- api-lifecycle 判据本地真跑（与新作业同命令）✅ 红 0 / 黄 0 / 信息 0；
+  变异：删掉 pgstore 的登记 ⇒ ❌「生产包未登记进 api-lifecycle.yaml」红 1，EXIT=1；
+- go build/vet/test 全绿；站点生成物已重生成，gen_reference_pages.mjs --check 通过。
+未做（单独裁定项，理由见 PR）：gofmt 闸不进 make vet——仓内另有 6 个 containerbackend
+文件未格式化（属他人包域的在飞改动），仓级 gofmt 闸此刻必红；待该包落地格式化后
+再单开一单加闸（届时需在 AGENTS.md 记下「vet/test/deps 三件套 → 四件套」）。
+Fix: complete the Makefile .PHONY list, add the missing trailing newline, and
+wire the family api-lifecycle judgment into this repo's own CI so a missing
+package registration goes red at push time instead of at the next daily sweep.
+Closes #139
+
+- CI：actions 版本与 go-version 钉法全仓统一 + 版本卫生门禁（#138）
+
+现状：actions 版本混用（checkout@v4×10 / @v7×1、setup-go@v5×2 / @v6×2 / @v7×1、
+setup-node@v4×2 / @v5×1），go-version 三种钉法并存（精确 patch '1.27.4' / 次版本
+'1.27' / go-version-file）。不红灯，但升级时容易漏作业，且三个作业可能跑在不同
+patch 版本上 ⇒「CI 红本地绿」多一个变量。
+改法：
+- 全仓统一到各 action 的最新主版本：checkout@v7、setup-go@v7、setup-node@v7、
+  upload-pages-artifact@v5、deploy-pages@v5；
+- go 版本钉法统一走 go-version-file：根模块 → go.mod，嵌套模块 → bridge/go.mod、
+  artifactstore/s3/go.mod（各模块 go 指令均为 1.27.4）；
+- site/package.json 补 engines.node（>=22），使「setup-node 对齐 site/ 的 engines
+  要求」这条可执行（workflow 的 node-version 保持 22，与现状一致）；
+- 新增 scripts/check-workflow-versions.sh：机械盘点全仓 workflow 的 actions 版本与
+  go-version 钉法（每种 action 只允许一个主版本 / 禁 go-version 字面量 / node 版本
+  不得低于 site/ 的 engines 下限），接进 CI test 作业。
+对 issue 建议切片的一处偏离（已写明理由）：issue 建议「先全量对齐到 checkout@v4 /
+setup-go@v5，再单独开 PR 升级」两步走；本单直接统一到各 action 的最新主版本——
+降级再升级是无收益的churn，且兄弟仓 goagent-kernel 现行口径已是 v7。
+验证：
+- 门禁先红后绿：改动前跑同一道门禁 EXIT=1，命中 17 处 actions 版本不统一 +
+  1 处 go-version 字面量 + site/ 缺 engines；改动后判绿；
+- 变异验证：单个作业把 checkout 降回 v4 ⇒ 判红；混入 go-version 字面量 ⇒ 判红；
+  node-version 改 20（低于 engines 下限）⇒ 判红；还原后判绿；
+- go build/vet/test 全绿（本次未改 Go 代码）；
+- 站点：npm ci + npm run build 本地真跑通过（43 页），gen_reference_pages.mjs
+  --check 通过；site/scripts/check-links.mjs 通过。
+Fix: unify GitHub Actions versions across all workflows and pin the Go
+version exclusively via go-version-file, then add a machine gate that keeps
+them from drifting apart again.
+Closes #138
+
+
 ## [v0.14.3] — 2026-12-08
 
 ### 修复(workflow)：runState 的并发声明与实现对齐——锁外只走锁保护读面（#128）

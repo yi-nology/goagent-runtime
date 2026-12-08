@@ -48,6 +48,22 @@ import (
 // 可用；apiserver 与 kubectl 的公共交集，非 stable 的 v5 不假设）。
 const k8sExecSubprotocol = "v4.channel.k8s.io"
 
+// k8sMaxFrameSize 单帧载荷上限（字节）——帧长闸。
+//
+// 为什么必须有：websocket 帧头的长度是**线上值**，直取即 make([]byte, length)
+// ⇒ 帧错位 / 服务端异常时一个垃圾长度就能触发巨分配（OOM/崩溃，issue #131
+// 的 P0）。同文件里错误消息路径用 LimitReader(1<<12) 克制作风，读取面同样
+// 该有闸。
+//
+// 取 8 MiB：apiserver 转发 exec 输出是**分片**的（单帧远小于此），真正的大
+// 输出在调用方侧是多帧累积——单帧不必承载巨量数据；而 8 MiB 的一次分配仍
+// 是可接受的量级。
+const k8sMaxFrameSize = 8 << 20
+
+// ErrFrameTooLarge 远端帧长越界（协议违规）：按协议错误断链——不分配、不
+// 截断（截断会把「坏帧」伪装成「短输出」）。
+var ErrFrameTooLarge = errors.New("containerbackend: k8s exec 帧长越界")
+
 // websocket 的固定魔数（RFC 6455 握手应答的 Accept 键材料）。
 const wsGUID = "258EAFA9-E914-47DA-95CA-C5AB0DC85B11"
 
@@ -236,6 +252,11 @@ func k8sPumpExec(ctx context.Context, conn io.ReadWriteCloser) (*k8sExecStatus, 
 		}
 		fin, op, payload, err := k8sReadFrame(conn)
 		if err != nil {
+			if errors.Is(err, ErrFrameTooLarge) {
+				// 协议违规（**不是**「连接断」）：把原因带出去，不混成
+				// 「未收到终态」——否则帧长越界与普通断链在观测面同形。
+				return st, out.String(), errOut.String(), err
+			}
 			return st, out.String(), errOut.String(), nil // 连接断 = 未收到终态，交调用方分流
 		}
 		switch op {
@@ -299,6 +320,16 @@ func k8sReadFrame(conn io.Reader) (fin bool, op byte, payload []byte, err error)
 			return false, 0, nil, err
 		}
 		length = int64(binary.BigEndian.Uint64(ext))
+	}
+	// 帧长闸（issue #131 的 P0）：帧头长度是线上值，没有闸 ⇒ 一个垃圾长度
+	// 就能触发巨分配。越界按协议错误断链：不分配、不截断。
+	//
+	// 负长度同样要拦：uint64 超 2^63 时 int64 转换会翻负，make 会 panic
+	// （makeslice: len out of range）。
+	if length < 0 || length > k8sMaxFrameSize {
+		return false, 0, nil, errors.Wrap(ErrFrameTooLarge, fmt.Sprintf(
+			"containerbackend: k8s exec 帧长 %d 字节越界（上限 %d 字节）——按协议错误断链",
+			length, k8sMaxFrameSize))
 	}
 	var mask [4]byte
 	if masked {

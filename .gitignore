@@ -6,3 +6,6 @@ site/node_modules/
 site/src/.vuepress/dist/
 site/src/.vuepress/.temp/
 site/src/.vuepress/.cache/
+
+# AI 会话本地产物（勿提交）
+.v2c/

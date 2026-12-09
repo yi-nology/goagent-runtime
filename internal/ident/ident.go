@@ -40,13 +40,6 @@ func FirstNonEmpty(values ...string) string {
 	}
 	return ""
 }
-
-// CheckKVEntry 判一条环境变量声明是合法的 K=V：键非空且无首尾空白。
-// 返回键与合法性；值不解释（可能是宿主误放的机密，不进日志）。
-func CheckKVEntry(kv string) (key string, ok bool) {
-	k, _, found := strings.Cut(kv, "=")
-	if !found || strings.TrimSpace(k) == "" || k != strings.TrimSpace(k) {
-		return "", false
-	}
-	return k, true
-}
+// CheckKVEntry 原环境变量 K=V 形态判据已收编上游 envx.CheckKVEntry
+//（oekit/pkg#722）——workspace/profile 的清单纪律整体迁移，本仓不再有
+// 使用者，判据不保留第二份。

@@ -21,15 +21,5 @@ func TestFirstNonEmpty(t *testing.T) {
 		t.Fatalf("got=%q want empty", got)
 	}
 }
-
-func TestCheckKVEntry(t *testing.T) {
-	k, ok := CheckKVEntry("FOO=bar=baz")
-	if !ok || k != "FOO" {
-		t.Fatalf("合法 K=V 解析错: k=%q ok=%v", k, ok)
-	}
-	for _, bad := range []string{"NOEQ", "=val", "  =val", " FOO=val", "FOO =val"} {
-		if _, ok := CheckKVEntry(bad); ok {
-			t.Fatalf("非法 K=V %q 应被拒", bad)
-		}
-	}
-}
+// TestCheckKVEntry 已随判据收编上游 envx（oekit/pkg#722）删除——判据的
+// 契约测试在 envx 包（envx_test.go），本仓不保留第二份。

@@ -1,7 +1,6 @@
 package trace
 
 import (
-	"fmt"
 	"maps"
 	"slices"
 	"strings"
@@ -9,6 +8,7 @@ import (
 
 	"github.com/oekit/pkg/errors"
 
+	"github.com/oekit/pkg/convert"
 	"github.com/yi-nology/goagent-kernel/contract"
 	"github.com/yi-nology/goagent-kernel/cost"
 	"github.com/yi-nology/goagent-kernel/delegate"
@@ -624,35 +624,15 @@ func payloadInt64(payload map[string]any, key string) int64 {
 	if payload == nil {
 		return 0
 	}
-	return anyToInt64(payload[key])
+	return convert.AnyToInt64(payload[key])
 }
 
 func payloadBool(payload map[string]any, key string) (bool, bool) {
-	v, ok := payload[key]
-	if !ok {
-		return false, false
-	}
-	b, ok := v.(bool)
-	return b, ok
+	return convert.MapGetBool(payload, key)
 }
 
 func payloadStringMap(payload map[string]any, key string) map[string]string {
-	raw, ok := payload[key].(map[string]any)
-	if !ok {
-		if direct, ok := payload[key].(map[string]string); ok {
-			return maps.Clone(direct)
-		}
-		return nil
-	}
-	out := make(map[string]string, len(raw))
-	for k, v := range raw {
-		if s, ok := v.(string); ok {
-			out[k] = s
-		} else {
-			out[k] = fmt.Sprint(v)
-		}
-	}
-	return out
+	return convert.MapGetStringMap(payload, key)
 }
 
 // FromHarnessEvent 把外部 Harness 的 Finished 事件映射成统一的执行结果事件。

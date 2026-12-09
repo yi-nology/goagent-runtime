@@ -74,6 +74,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/oekit/pkg/convert"
 	"github.com/yi-nology/goagent-kernel/eventbus"
 
 	"github.com/yi-nology/goagent-runtime/agentloop"
@@ -500,20 +501,19 @@ func (r RunTrace) clone() RunTrace {
 // 事件面往返后 JSON 解码成 map/float64——两种都要判得到）----
 
 func payloadString(p map[string]any, key string) string {
-	if p == nil {
-		return ""
-	}
-	switch v := p[key].(type) {
-	case string:
-		return v
-	}
-	return ""
+	s, _ := convert.MapGetString(p, key)
+	return s
 }
 
-// payloadInt / intFrom / payloadInt64 共用同一条数值归一口径（单源
-// payloadInt64，支持 int/int64/float64/uint64——float64 是 JSON 解码形态）。
+// payloadInt / intFrom / payloadInt64 共用同一条数值归一口径——单源
+// convert.MapGetInt64 / AnyToInt64（oekit/pkg#721；bool/string 十进制
+// 超集口径随单源生效，事件面 JSON 往返产 float64、进程内产原生数值）。
 func payloadInt(p map[string]any, key string) int {
-	return int(payloadInt64(p, key))
+	n, ok := convert.MapGetInt64(p, key)
+	if !ok {
+		return 0
+	}
+	return int(n)
 }
 
 // payloadUsage 计量取值：原生 *chat.Usage / chat.Usage（进程内直发）与
@@ -537,20 +537,5 @@ func payloadUsage(v any) (chat.Usage, bool) {
 }
 
 func intFrom(v any) int {
-	return int(anyToInt64(v))
-}
-
-// anyToInt64 任意数值形态 → int64 的归一口径（payloadInt64 的单源）。
-func anyToInt64(v any) int64 {
-	switch n := v.(type) {
-	case int:
-		return int64(n)
-	case int64:
-		return n
-	case float64:
-		return int64(n)
-	case uint64:
-		return int64(n)
-	}
-	return 0
+	return int(convert.AnyToInt64(v))
 }

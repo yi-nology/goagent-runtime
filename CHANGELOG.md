@@ -2,6 +2,258 @@
 
 > 本文件由 `matrix-tools/scripts/gen_changelogs.py` 从 git 历史生成，按 tag 切段、取每段内的 conventional commit 渲染。
 
+## [v0.17.0] — 2026-12-09
+**本版概览**：本版收进本轮巡检闭环的 5 张 issue（#172 / #173 / #174 / #175 / #181）+ 1 张 facade（#182）。核心是「把宿主各自拼的正确性机制变成默认即正确」：
+
+- **执行所有权串行化**（#172）：同一 runID 的控制面入口此前只靠 `doc.go` 的宿主义务段约束 —— 宿主忘了做时症状是「先提交者说了算，后来的推进被当作陈旧丢掉」（**静默丢推进，无事件、无错误可观测**）。现由 `RunOwner` 装配面默认接管，租约判据单源在 kernel taskboard；
+- **Workflow 面一等 facade**（#182）：兑现 `runtime/runtime.go` 定位段写明的「Loop/Workflow/存储/事件 的接线与默认口径」—— 此前只有 Loop 面兑现；存储三形态同一构造面同一 API，未知形态**装配期拒绝**（不静默回落内存），串行化三态（默认开 / 显式关 / 宿主闸）在 `wf.Report()` 可查；
+- **就绪索引原子认领**（#173）：兑现 README 自记的排期 —— 此前每拍全量 List（O(n) × 副本数）⇒ DB 读放大线性增长；
+- **血缘感知 GC + 增量归档**（#181）：保留判据成文（可机械执行）、血缘成环/悬空引用一律 fail-closed、删除走 tombstone 不物理消失、**默认不开启**；
+- **两套测试矩阵**（#174 / #175）：外部 Harness 六维度 × 四执行体的真实执行验收矩阵；Workspace/Artifact/控制面闸的组合故障矩阵（真 PG + 内存对照）。
+
+### 新增(pgstore)：归档/GC 判据与出口 + 保留期时戳列（#181）
+
+#173 已由 main 的 #190（feat(pgstore,cluster): ReadyBoard.ClaimReady 就绪索引
+单查询原子认领）落地，本 PR 不重复实现（同一包两个 ClaimReady 会直接冲突），
+只带 #181 的执行历史归档与 Artifact GC。
+- docs/RETENTION.md：三类面（事件 / 快照 / 任务行）的保留判据成文，判据给出
+  具体字段与判定条件（可机械执行，不是靠自觉），并写明血缘感知 GC 判据、
+  可达性检查与删除形态。
+- artifactstore/gc.go：产物回收判据（引用它的运行/会话全部终态且已归档）+
+  血缘可达性检查参考实现；说不准一律 fail-closed（悬空引用 / 持有者读不出 /
+  无人持有 / 血缘成环）。
+- artifactstore/localfs：墓碑面参考实现（Tombstone / TombstoneRecord）——内容
+  字节回收、登记信息留墓碑，读面不假装还在（ErrNotFound），对账可回查。
+- pgstore/archive.go：增量归档出口（按游标批量导出 + 清理，幂等可重跑），游标
+  形态与 eventbus 尾随游标同款；事件面清理额外受「安全压缩点」闸约束（未消费
+  窗口不动；没有登记消费者 ⇒ 一行都不清）。
+- pgstore/archive_test.go：真 PG 用例——导出幂等、清理不破坏活跃运行、重跑不
+  重复、对账可回查、归档后读面降级（不假成功）、缺省不开启 / fail-closed。
+- pgstore/schema.go：新增幂等迁移（pgref_archive_cursor / pgref_archive_tombstone
+  两张表 + 任务行/快照行的 updated_at 时戳列）；只补列不重置既有数据。
+默认不开启：归档出口与 GC 由宿主显式装配，未装配 ⇒ 一行都不删、没有任何表被
+写。未改任何既有公共 API 的签名或语义（只 additive 新增），未改 go.mod /
+go.sum。
+验证：GOWORK=off go build ./... / go vet ./... / go test ./... -count=1 全绿；
+真 PostgreSQL（postgres:16-alpine @55432）下 GAK_PGREF_DSN=... go test
+./pgstore/ -count=1 -v 全绿。
+
+### 新增(runtime)：Workflow 面高层 Facade——安全默认装配蒸馏为最小接入面（#182）
+
+* feat(runtime): Workflow 面高层 Facade——安全默认装配蒸馏为最小接入面（runtime#182）
+runtime 包定位写明「Loop/Workflow/存储/事件 的接线与默认口径」，此前只有
+Loop 面兑现。本文件补 Workflow 一等面：
+- NewWorkflow(WorkflowConfig{Backend, ...})：存储三形态（内存缺省 /
+  SQLite / PG）同一构造面同一 API；PG/SQLite 事件随快照单事务落库
+  （Joint，孤儿事件/终态事件丢失的崩溃窗口结构闭合）；未知形态类别
+  装配期拒绝（不静默回落内存）
+- Bind(graph) → WorkflowApp：Run/Resume/ReturnTo/RunAsync 签名与 Engine
+  一致；**执行所有权串行化默认开**（#172 的 RunOwner，进程内闸 TTL 5m，
+  拿不到所有权 ErrRunTaken）——跨进程形态显式注入 RunGate
+  （BoardRunGate 独用板），显式关 OwnershipDisabled；三态在 Report()
+  可查（默认开 / 显式关 / 宿主闸，不静默缺失）
+- 事件读面恒有（Bus() Subscribe），观测回调 Observer 可选挂
+- kernel 判据穿透：Engine()/Store()/Rerun 直通；不做万能 Config——
+  提示词/工具/模型仍全由宿主注入；多副本走 cluster 包不重复装配
+验收（对照 issue §4）：
+- 一个构造函数跑通「定义图 → 执行 → 挂起 → 审批恢复 → 观测读面」全程
+  （README 最小接入示例 14 行；测试全程 40 行；三存储形态同一套用例，
+  PG 无 DSN 显式 skip 写明起法）
+- 同 runID 并发入口默认被串行化（并发用例；ErrRunTaken 可判）
+- 现有构造面零回归（Loop 面零改动；runtime 全量 + PG 形态用例绿）
+- api-lifecycle：runtime 包 additive（Experimental 不变）
+* fix(runtime): workflow.go 包注释去重定级标记（一包恰好一处，runtime#182 门禁）
+
+### 新增(runtime)：Workflow 面高层 Facade——安全默认装配蒸馏为最小接入面（runtime#182）
+
+runtime 包定位写明「Loop/Workflow/存储/事件 的接线与默认口径」，此前只有
+Loop 面兑现。本文件补 Workflow 一等面：
+- NewWorkflow(WorkflowConfig{Backend, ...})：存储三形态（内存缺省 /
+  SQLite / PG）同一构造面同一 API；PG/SQLite 事件随快照单事务落库
+  （Joint，孤儿事件/终态事件丢失的崩溃窗口结构闭合）；未知形态类别
+  装配期拒绝（不静默回落内存）
+- Bind(graph) → WorkflowApp：Run/Resume/ReturnTo/RunAsync 签名与 Engine
+  一致；**执行所有权串行化默认开**（#172 的 RunOwner，进程内闸 TTL 5m，
+  拿不到所有权 ErrRunTaken）——跨进程形态显式注入 RunGate
+  （BoardRunGate 独用板），显式关 OwnershipDisabled；三态在 Report()
+  可查（默认开 / 显式关 / 宿主闸，不静默缺失）
+- 事件读面恒有（Bus() Subscribe），观测回调 Observer 可选挂
+- kernel 判据穿透：Engine()/Store()/Rerun 直通；不做万能 Config——
+  提示词/工具/模型仍全由宿主注入；多副本走 cluster 包不重复装配
+验收（对照 issue §4）：
+- 一个构造函数跑通「定义图 → 执行 → 挂起 → 审批恢复 → 观测读面」全程
+  （README 最小接入示例 14 行；测试全程 40 行；三存储形态同一套用例，
+  PG 无 DSN 显式 skip 写明起法）
+- 同 runID 并发入口默认被串行化（并发用例；ErrRunTaken 可判）
+- 现有构造面零回归（Loop 面零改动；runtime 全量 + PG 形态用例绿）
+- api-lifecycle：runtime 包 additive（Experimental 不变）
+
+### 新增(pgstore,cluster)：ReadyBoard.ClaimReady 就绪索引单查询原子认领（#173）
+
+* feat(pgstore,cluster): ReadyBoard.ClaimReady 就绪索引单查询原子认领（runtime#173）
+pgstore（README「O(n) List 根治」排期的兑现）：
+- BoardStore 实现 taskboard.ReadyBoard.ClaimReady：一条 SQL 完成「筛就绪
+  候选 + FOR UPDATE SKIP LOCKED 行锁 + 令牌/代次铸造 + 状态翻转」，判定与
+  提交同一事务（无判定—提交窗口）
+- 就绪判据逐条对齐 kernel ready.go 契约：open/failed + 过期 claimed（接管
+  语义）+ 依赖全 done（NOT EXISTS 翻译，缺失=未完成）+ 词表外状态不进候选；
+  状态白名单与 kernel 词表的对齐由测试逐态钉住（AllStates 出口驱动）
+- 调度维度 additive：SubmitScheduled（priority DESC 先出队 / not_before
+  未到不领）——零值 = 旧行为逐字不变；单条 Claim 不读这两列
+- schema 迁移：两列幂等补列 + 两个部分索引（open/failed 就绪集；claimed
+  到期时刻接管扫描）；空转副本批量领取沿索引走，不再全表扫
+cluster（可选启用，零值=零回归）：
+- Config.ReadyBatch > 0 时 worker 认领改走批量领取；宿主过滤（挂起等审批/
+  暂停/能力匹配）在认领后跑，落选认领当场归还（归还失败走观测出口可见）
+- 与 ReconcileTakeover 互斥（对账闸要求认领前问宿主），装配期 fail-fast；
+  phase 词表新增 release
+验收（真 PG，无 DSN 显式 skip）：
+- 契约基本面 / 状态白名单逐态 / 依赖 / 调度序 / 双副本并发单赢家 /
+  过期接管+迟到 Complete/Renew 拒收 / EXPLAIN 无 Seq Scan（2 万行表）
+- cluster ReadyBatch 端到端 + 挂起会话不空转重领 + 落选归还断言
+- 基准（1 万行表、M6 本机）：ClaimReady ≈4.9ms/拍 vs List ≈14.9ms/拍
+  （后者随任务量线性放大，前者恒定）
+- 变异反向验证：白名单放开 done → 红；去掉依赖判据 → 红；批量落选不归还
+  → 红；恢复各绿
+* docs(semantics): 共享语义矩阵锚点随 #172/#173 装配面重定位
+#173 的 claimNextBatch / batchCandidateRunnable 插入使 cluster/worker.go
+369 行之后整体 +71；Config.ReadyBatch 与装配校验使 cluster/cluster.go
+631 行之后整体 +14。语义本体未动，只重锚：worker.go 369→440 / 410→481 /
+427→498 / 518→589 / 528→599 / 532→603 / 536→607；cluster.go 631→645 /
+632→646 / 668→682 / 735→749。散文表与机器登记段同步改（两处漂移即红）。
+
+### 新增(workflow)：同一 runID 控制面操作的所有权装配 RunOwner（#172）
+
+* feat(workflow): 同一 runID 控制面操作的所有权装配 RunOwner（安全默认串行化，runtime#172）
+判据单源：租约判定全部落在 kernel taskboard.Board（认领原子、令牌由存储
+铸造、过期接管、迟到释放凭 ErrLeaseLost 拒收），本包不写第二份：
+- RunGate 接缝 + 两个构造子：BoardRunGate（宿主任意 Board）与
+  MemoryRunGate（kernel coord BoardAdapter + MemoryBackend——判定逻辑与
+  跨进程形态同一份）
+- RunOwner 包装 Engine 三入口（Run/Resume/ReturnTo/RunAsync），签名一致：
+  入口前认领、收场释放（ctx 解绑——取消也要还租约）、ErrRunTaken 可判
+  原因（等待语义可配 Wait/Poll）、TTL 必须为正（零值=不限期=崩溃后
+  永久占用，装配期 fail fast）
+- 边界写死：闸任务板必须独用（cluster 认领路径会抢走一切可领任务）；
+  闸任务登记按 Submit（open 幂等）→ Seed 兜底探测，都不支持时如实报错
+测试（含变异反向验证：旁路租约层必红）：
+- 并发双入口单赢家 / Resume-ReturnTo 竞争；等待模式归还后成功、超时拒
+- 过期接管（memory+sqlite 假时钟确定性触发；PG 库端时钟真实判定）+
+  迟到释放 ErrLeaseLost + 不动摇接管者
+- 三形态（memory/sqlite/pg）同一套竞争判据；释放存储故障经
+  OnReleaseError 可见不静默吞
+- doc.go 宿主义务段改指安全默认装配（绕过装配仍须自证）
+* chore(site): gen:reference 重生成（workflow 包面随 #172 扩张；依赖地板随 main 同步）
+
+### 新增(runtime)：下游收编第一批——上游新增原语接线（部分，分支进行中）
+
+- workflow: 失败处置判据单源 sop.DecideFailure（重试触发判据留执行器，分歧 godoc 记录）
+- cluster: 两份 CloseGraceful 排空收敛段合并 awaitGracefulDrain（仓内单源）
+- cluster: cleanupContext 收编 async.DetachedWithTimeout
+- cluster: workerErrorSink 收编 ratelimit.Realert（机制面删除，测试假时钟迁移 clocktest）
+- externalharness: TruncateTail 委托 stringx.TruncTailBytes
+- artifactstore: localfs/s3 三处 tee 摘要收编 encoding.Sha256Tee
+- pgstore/sqliteadapter: mintToken 委托 taskboard.MintLeaseToken
+
+- 杂务(site)：合并 main 后重生成 reference 页与 llms.txt
+
+解决与 origin/main 的合并冲突（生成物 site/src/.vuepress/public/llms.txt），并按生成器
+重生成全部产物 —— 生成器是唯一事实源，冲突不以手工挑版本的方式解决。
+自证：node site/scripts/gen_reference_pages.mjs --check ⇒ OK：25 个生成产物与仓库事实同步。
+Co-Authored-By: Claude Opus 4.8 (1M context) <noreply@anthropic.com>
+
+- 杂务(site)：重生成 reference 页与 llms.txt——包行数随 #174 矩阵用例同步
+
+CI 的「生成页同步校验」判红（生成物与仓库事实不同步），本提交按生成器重生成：
+- site/src/reference/packages.md 与 site/src/.vuepress/public/llms.txt 的包行数随
+  #174 六维度矩阵用例新增的生产文件同步。
+自证：node site/scripts/gen_reference_pages.mjs --check ⇒ OK：25 个生成产物与仓库事实同步。
+Co-Authored-By: Claude Opus 4.8 (1M context) <noreply@anthropic.com>
+
+- 杂务(site)：重生成 reference 页与 llms.txt——包行数随 #173/#181 实现同步
+
+CI 的「生成页同步校验」判红（生成物与仓库事实不同步），本提交按生成器重生成：
+- site/src/reference/packages.md：artifactstore 140→423 行、artifactstore/localfs 421→543 行、
+  pgstore 4546→5697 行（#173 的 ClaimReady 实现与 #181 的归档面新增生产文件）；
+- site/src/.vuepress/public/llms.txt：生产代码 31553→33109 行 / 150→152 个文件。
+自证：node site/scripts/gen_reference_pages.mjs --check ⇒ OK：25 个生成产物与仓库事实同步。
+Co-Authored-By: Claude Opus 4.8 (1M context) <noreply@anthropic.com>
+
+- 杂务(deps)：sqlite v1.64.0 + x/time v0.16.0 地板（govulncheck 绿）
+
+- modernc.org/sqlite v1.61.0 → v1.64.0（间接 libc v1.79.0 → v1.80.1）
+- golang.org/x/time v0.14.0 → v0.16.0
+- 其余矩阵依赖已在最新：kernel v0.92.0 / pkg v0.76.0 / concurrency v0.45.0 /
+  workflow v0.11.6 / agent v0.17.1 / guardx v0.31.0 / pgx v5.13.0
+- govulncheck：No vulnerabilities found；make check（vet/test/deps）全绿
+* chore(site): gen:reference 重生成（依赖地板随 sqlite/x-time 抬升）
+
+- 杂务(site)：gen:reference 重生成（rebase 后折叠 v0.16.0 站点变更与 kernelFloor v0.92.0）
+- 杂务(deps)：kernel v0.92.0 地板 + 站点 kernelFloor 同步（三仓发版收口）
+
+- kernel v0.92.0（#652-#655 四 additive 导出）+ pkg v0.76.0 + concurrency v0.45.0
+- site/data/pitfalls.json kernelFloor 对账 v0.92.0 + gen:reference 重生成
+- GOWORK=off 三模块全绿；五条 check-*.sh 门禁全过
+
+- 杂务(deps)：pkg v0.76.0 + concurrency v0.45.0 地板（kernel v0.92.0 随 tag 跟进）
+
+- 文档(semantics)：共享语义矩阵两锚点随 CloseGraceful 单源化重定位（S3b 排空回落 cancel→735 / S6 ResultEventType→137，门禁恢复逐条可核）
+
+- pgstore/sqliteadapter: 事件归一与租户裁决收编 kernel 本尊
+
+- normalizeEvent/stepIDArg → eventbus.Normalize/StepIDArg（kernel#653，落库口径单源）
+- resolveTenant → tenant.Resolve（kernel#654，三段判定单源）
+- 双 ErrTenantMismatch 哨兵改 kernel 哨兵别名（errors.Is 跨适配器同一结论）
+
+- internal/ident: CheckKVEntry 判据随 envx 收编删除（判据契约测试单源在 envx 包）
+- workspace/profile/container: env 清单纪律收编 envx（#722）；externalharness/containerbackend: 微助手三件收编（#724）
+
+- workspace validateEnv/mergeEnv → envx.ValidateKVList/MergeKVNoOverride（哨兵映射回本包）
+- profile resolveCredentials → envx.MergeKVNoOverride 累积合并
+- container runner resolveEnv → envx.ResolveWhitelist
+- appendOnce/firstLine/aliveCtx → slicex.AppendIfAbsent/stringx.FirstLine/contextx.Alive 薄委托
+
+- trace/externalharness: 数值归一与 map 取值家族收编 convert（AnyToInt64OK + MapGet 家族，oekit/pkg#721）
+
+- 测试(externalharness)：六维度真实执行验收矩阵——可离线执行格落码 + 矩阵成表（runtime#174）
+
+可离线执行格（真进程、真进程组，任何机器必跑）：
+- TestMatrixCancelGenericCLIPGroup 取消维度：长睡脚本 → 执行中 Cancel ⇒
+  生命周期 cancelled + 完整性 partial + 显式缺失面 + **进程组收口可见**
+  （脚本派生的 sleep 子进程必须退出，不留孤儿）
+- TestMatrixStreamingParseJSONL 流式解析面：真 codex 事件形状的半坏 JSONL
+  ⇒ partial + 坏行可见（不许冒充完整成功）
+凭证环境格（GAK_CODEX_REAL=1 门，未装/未配凭证显式 skip 写明起法）：
+- TestCodexRealExec 执行（真模型结构化任务三轴）
+- TestCodexRealCancel 取消（真进程组收口）
+- TestCodexRealResume 续跑（ExternalSession 会话贯通；未回带会话如实 skip）
+矩阵成表（docs/EXTERNAL-HARNESS.md §5）：六维度 × 四执行体逐格 = 用例名
+或 ⛔ + 阻塞理由；Claude Code / OpenCode 维持 ⛔（协议未验证不写适配器，
+阻塞纪律不放松）；流式格的 ⛔ 是**分立声明**不是缺口——Executor 契约是
+收口的结构化结果，实时增量归 cluster DeltaSink 面。
+本机实测：codex 0.174.0 健康探测真跑通过；无凭证环境跳过真实模型调用格。
+
+- 测试(workflow)：Workspace / Artifact / 控制面闸联合故障矩阵（runtime#175）
+
+三者的单点故障各有用例；本文件钉**组合**：长任务的现实故障恰恰是叠加的。
+矩阵四格（每格真 PG + 内存对照）：
+- 格 1 Gate 恢复 × workspace Reattach 竞争耗尽：决策不落库、挂起保持
+  （令牌不变）、清障后同一令牌重试成功；故障期间无终局事件（不静默）
+- 格 2 控制面 RerunFrom × 产物记录读失败：fail-closed 拒绝重跑、节点零执行、
+  已接受指令留痕原样保留（留痕 ≠ 执行），闸不误开
+- 格 3 Rerun × 控制指令陈旧：期望代次落后 ⇒ rejected_stale 留痕；赢家指令
+  照常驱动重跑，且产物失效判定不旁路（无记录 = fail-closed 进重开集——
+  a 不在指令集里却因失效判定重跑，旁路判定即红）
+- 格 4 三者同拍叠加：每个故障分别可见、快照纹丝不动、无终局事件、
+  goroutine 不泄漏；全部清障后同一挂起一路走通
+每格断言「终态 + 事件 + 可续跑」三件套。变异反向验证（2 条全打红）：
+- Rerun 旁路 Stale fail-closed（stale, _ :=）→ 格 2/4 红
+- 决策无视 Reattach 失败（_ = Reattach）→ 格 1/4 红
+恢复后全量 workflow 套件绿。
+
+
+- trace：终态判定与状态映射收编 delegate 本尊（Terminal/ToContractStatus，kernel#652）
+
 ## [v0.16.0] — 2026-12-09
 
 ### 新增(workflow)：滚动升级兼容矩阵成文 + 矩阵门禁入 CI
@@ -104,6 +356,7 @@ issue #176（PR #184）与 #177（PR #185）已合入 main，本 PR 补版本节
 验证：gen_reference_pages.mjs --check OK（25 个生成产物同步）；CHANGELOG 覆盖级
 判据由 CI changelog 作业复核（gen_changelogs.py --check，两级覆盖口径）。
 
+
 ## [v0.15.0] — 2026-12-09
 
 ### 新增(runtime)：升级 oekit/oagentkit/kernel v0.89.0 并深度演进结构与红利收编
@@ -139,7 +392,9 @@ issue #176（PR #184）与 #177（PR #185）已合入 main，本 PR 补版本节
    - containerbackend：合并单源 stableResourceName 与 pollSleep（消除循环内 time.After 泄漏），清理 4 处过时 make architecture-check 注释漂移
 
 - 文档(changelog)：预写 v0.15.0 待发版段（依赖升至最新 + oekit/oagentkit 红利收编 + 结构治理）
+
 * docs(changelog): 预写 v0.15.0 待发版段（生成器口径，含本 PR 自身提交的渲染条目）
+
 
 ## [v0.14.4] — 2026-12-08
 
@@ -774,6 +1029,7 @@ Refs #133
 site/src/reference/releases.md），不改任何生产代码；历史段的手写发布说明原样保留
 （纯增量）。
 
+
 ## [v0.14.2] — 2026-12-08
 
 ### 修复(cluster)：等待起点按投递顺序排队——同会话并发投递不再拿到别人的结果
@@ -871,6 +1127,7 @@ CHANGELOG.md 按仓内既有做法只做**插入**（生成器产出的新段落
 手写补充一字未动）；site 的 releases 页与 llms.txt 按生成器同步。
 CHANGELOG 覆盖检查（gen_changelogs.py --check）与 site 生成页检查、链接门禁、
 站点构建均本地跑通。
+
 
 ## [v0.14.1] — 2026-12-08
 
@@ -1278,311 +1535,6 @@ workspace 测试与包文档落盘后重跑 gen:reference：包行数与 llms.tx
 
 - e72e292
 
-- 测试(containerbackend)：Docker 真引擎隔离实测（#79）
-
-补 #79 的「Docker 或 K8s 隔离实测」：
-- TestDockerRealIsolation：真 Docker 引擎执行 network=none 作业，
-  断言成功输出且 /sys/class/net 无 eth0（隔离面兑现）
-- 环境入口：GAK_DOCKER_E2E_IMAGE（ENTRYPOINT=/bin/sh 的本地镜像）+
-  GAK_DOCKER_E2E_ENDPOINT（Docker Desktop socket）；未设置显式 skip，
-  不伪造实测结论
-- docs/EXTERNAL-HARNESS.md 证据表更新为「Docker 真引擎已实测，
-  K8s 真集群用例存在但本机无 kind/镜像仓库」
-本机实测：GAK_DOCKER_E2E_IMAGE=gak-probe:local \
-GAK_DOCKER_E2E_ENDPOINT=unix://$HOME/.docker/run/docker.sock \
-go test ./containerbackend -run TestDockerRealIsolation -v → PASS
-验证：make check 全绿；site 生成页检查通过。
-Refs #79
-
-- 测试(control)：RerunFrom 的 control→workflow 装配 e2e（#578）
-
-补 K-02 最后一项验收的宿主装配证据：
-- control 声明支持面 → 提交 RerunFrom → accepted 并持久化；
-- 重新打开 FileStore（进程重启）后 State.Commands 仍可读到已接受指令；
-- 宿主按指令的 Target 调 workflow.Rerun，从指定步骤重跑整条下游。
-control 包刻意不驱动流程执行（ADR-0017）；本用例展示宿主如何把「已接受
-的指令」接到 workflow 的显式重跑面，不改生产语义。
-验证：make check 全绿；control -race 通过；site 生成页同步。
-Refs #578
-
-
-## [v0.14.0] — 2026-12-07
-
-### 新增(externalharness)：Runner 接缝与容器执行后端（#79）
-
-Executor 抽出 Runner 执行后端接缝（默认本机 procx）；新增
-externalharness/container：把 Adapter argv 跑进 containerbackend 驻留环境，
-超时/取消/截断仍按进程事实覆盖。镜像/挂载/预算由宿主 Spec 工厂给；
-ExecutionID 为空时按委派身份派生合法标签；Env 白名单从宿主环境解析。
-新增 Codex 真实二进制健康用例（无二进制显式 skip）。
-验证：go test ./... -count=1；externalharness/... -race；make check；
-site 生成页 --check + 链接 + build；api-lifecycle 校验绿。
-Refs #79
-
-### 新增(externalharness)：多执行体示例 + 接入指南与兼容矩阵（#79）
-
-补 #79 的宿主接入面与多引擎证据：
-- examples/external-harness：sh 与 python3 两个独立进程执行体，走同一
-  Adapter/Executor 契约完成同一结构化任务；离线、无模型调用，已接入 CI
-  五形态样例循环
-- TestTwoExternalExecutorsSameTask：两条真子进程路径产出相同结构化结论
-  （三轴 completed/full/known）
-- docs/EXTERNAL-HARNESS.md：接入形态、Adapter 四条判据、版本兼容矩阵
-  （CLI/Codex 0.174.0 已验；Claude Code/OpenCode 明确阻塞）、宿主接线清单、
-  #79 验收证据映射与剩余基础设施阻塞
-- README 包表外链
-验证：make check 全绿；externalharness -race 通过；示例本地跑通；
-site 生成页与 CHANGELOG 检查通过。
-Refs #79
-
-### 新增(externalharness)：可选 Token 用量解析与事件透出（#79）
-
-新增 UsageReporter 可选面：Adapter 从输出解析 Prompt/Completion/Total
-Token；Executor 在 Finished 事件带 Usage/UsageReported；没有数值时
-unknown（不补零）。Codex 实现从 JSONL usage/token_usage 解析。
-trace.FromHarnessEvent 在调用方未给数值时优先用 Event 的 UsageReported，
-把外部执行用量接进九问/成本读面。
-验证：go test ./... -count=1；externalharness/trace -race；make check；
-site 生成页 --check + 链接 + build；api-lifecycle 校验绿。
-Refs #79
-
-### 新增(workflow)：人工闸工作区策略接缝（#84）
-
-补 #84「挂起期间工作区保留/重建策略可配置（与 R-03 联调）」：
-- workflow.Config.GateWorkspace（可选）：Suspend 在挂起快照提交后调用，
-  Reattach 在决策落地前调用（Resume / ReturnTo）
-- 宿主可用 runtime workspace.Manager 按作用域策略实现：挂起期 Snapshot/
-  Destroy 或保留、恢复时 Prepare/Attach 并校验代次
-- 失败语义：Suspend 失败可见（快照仍 waiting_approval，工作区未被成功
-  释放时可重试）；Reattach 失败则决策不落、同一令牌可重试；nil 零行为变化
-- 文档：workflow 包文档 + README 包表 + site 生成页同步
-验证：make check 全绿；workflow -race 通过；CHANGELOG 检查通过。
-Refs #84
-
-### 新增(trace)：外部 Harness 事件映射（#87）
-
-trace.FromHarnessEvent 把 externalharness 的 Finished 事件映射成统一
-ExecutionResult：RunID=Execution、Executor/Machine、状态、耗时、错误、产物。
-usage 数由宿主提供；不知道数值时 usageReported=false ⇒ UnknownExecutions，
-不补零。基础设施故障（Event.Err）按 failed 收口。
-Refs #87
-
-### 新增(cluster)：Journal 接管闸与 DeltaBridge 增量补读（#86 宿主侧）
-
-补齐 #86 宿主侧参考接线：
-- JournalTakeoverGate：工具调用账本有未收口条目（planned/approved/
-  executing/applied/uncertain）就不接管；账本读失败 fail-closed。可直接
-  装进 ReconcileTakeover，也可与 sideeffect/handoff 组合。
-- DeltaBridge：执行机 DeltaSink 写共享 PG 事件面（复用
-  agentloop.EventContentDelta），控制面 Read(cursor) 补读并推进游标；
-  非增量事件只推进游标；写入失败走 WithDeltaError。
-- 严格派发边界写明：拉取式可行集匹配保证只有匹配机器接单；指定机器执行
-  需任务所有权/派发协议，不伪装成推送式。
-- 测试：Journal 状态矩阵/fail-closed（无 PG）；DeltaBridge 真 PG 写读/
-  游标/非增量跳过。
-验证：go test ./... -count=1；cluster -race；真 PG cluster 全绿；
-make check；site 生成页 --check + 链接 + build；api-lifecycle 校验绿。
-Refs #86
-
-### 新增(externalharness)：执行生命周期事件与身份（#79）
-
-Executor 增加 Observer 回调：external_harness_started/finished，携带
-Execution/Attempt、Adapter ID、Machine、ExternalSession、Receipt/Result、
-StartedAt/EndedAt、Err。WithObserver/WithMachine 装配项。
-- 回调面不是 eventbus 词表：宿主可映射到 Trace execution_result；
-  Usage 数由宿主另给（delegate.Result 只声明 UsageReporting）
-- 基础设施故障走 Event.Err；Result 自身失败走 Result.Lifecycle，两层不混
-- 开始事件在进程托管前、收口事件覆盖成功/失败/超时/取消/基础设施故障
-- 测试：completed/cancelled/infra failure 三态事件
-验证：go test ./... -count=1；externalharness -race；make check；
-site 生成页 --check + 链接 + build；api-lifecycle 校验绿。
-Refs #79
-
-### 新增(pgstore)：可行集内加权公平选择（#86）
-
-MachineStore.SelectFair：先用 kernel runner.Match 建可行集，再在可行集内用
-scheduling.FairPicker 选 served/weight 最小者（平局按 ID 字典序）。
-FairPick 返回 Picker 供调用方在实际派发后 Record；Weights/Served 的持久化
-归宿主（多副本需共享同一份计数）。Select 仍是确定性可行选择，本方法只是
-公平加层，不另写匹配判据。
-测试：欠账最小/Record 后平局字典序/无可行候选（真 PG）。
-Refs #86
-
-### 新增(cluster)：配额回收周期循环（#86）
-
-RunQuotaSweeper 周期调用 QuotaStore.SweepExpired；Cluster/Remote 的
-Start 在 Quota 非 nil 时内置（默认 30s，QuotaSweepInterval 可配），随
-Close 的 ctx 退出；错误走 OnQuotaError，不停后续扫描。回收判据仍在
-QuotaStore（到期 + 任务租约 oracle），本包只给节拍。
-测试：周期调用/ctx 退出/错误回调继续扫描/nil no-op（无 PG）。
-Refs #86
-
-### 新增(cluster)：执行前配额预占与释放（#86 第二切片）
-
-把 kernel scheduling.QuotaStore 接到任务执行路径：
-- Cluster.Config / RemoteConfig 增加 Quota/QuotaResource/QuotaAmount/QuotaTTL
-- runClaimedTask 在认领后、执行前 ReserveLease（Resource/Amount/TaskID/
-  Owner/TTL）；余额不足 ⇒ 归还任务、不执行（不超卖）
-- 收场统一 defer Release（凭 Token）；崩溃/失联由 TTL + 宿主 SweepExpired
-- 配额账本跨副本共享（MemQuotaStore 仅单进程/测试）；FairPicker 加权公平
-  与自动 Reconciler 仍归宿主（ADR-0019 后续段写明）
-- 测试：额度=1 时两个并发任务峰值并发恰为 1（真 PG）
-验证：go test ./... -count=1；cluster/pgstore -race；真 PG 两套全绿；
-make check；site 生成页 --check + 链接 + build；api-lifecycle 校验绿。
-Refs #86
-* feat(pgstore): 任务租约判定面供配额回收（#86）
-BoardStore.TaskLeaseAlive 实现 kernel scheduling.TaskLeaseOracle：
-任务存在/非终态/claimed/租约未过期；时间源与租约铸造同一时钟（可注入）。
-宿主把它交给支持回收的 QuotaStore（WithQuotaLeaseOracle），在自建
-Reconciler 里调 SweepExpired；本包不启后台循环。
-测试：open/claimed/过期/终态四态 + 接管代次递增（真 PG）。
-Refs #86
-
-### 新增(cluster)：执行机类型化能力匹配与失联接管对账闸（#86 第一切片）
-
-把 K-05 runner.Descriptor/Match/Select 接到执行机登记面与拉取式认领：
-- pgstore：MachineInfo/Machine 增加 Descriptor（JSONB 列 + 旧表幂等迁移）；
-  注册校验 ID 与执行机身份一致；新增 MachineStore.Select（在线且有声明
-  的机器上 runner.Select；Slots=max_conc-inflight，CPU/Memory 用声明容量）
-- cluster/remote：RemoteConfig.Descriptor + Requirements(task) 拉取式匹配；
-  认领前 runner.Match 不匹配即跳过（fail-closed，任务留给能接的机器）
-- 失联接管：Cluster/RemoteConfig.ReconcileTakeover 对账闸，过期租约任务
-  false/error 不接管；对账本体仍归 sideeffect/handoff/adjudicate
-- 测试：PG 真库 Select 能力/隔离/区域/工作区/离线/ID 校验；双执行机能力
-  匹配 E2E（任务只被匹配机器领走）；失联接管闸 E2E
-- ADR-0019 记录边界：taskboard 不变、quota/FairPicker 记账仍归宿主、
-  拉取式不伪装严格放置
-验证：go test ./... -count=1；pgstore/cluster -race；真 PG 两套全绿；
-make check；site 生成页 --check + 链接 + build；api-lifecycle 校验绿。
-Refs #86
-
-### 新增(trace)：跨执行模型身份、产物/审批/成本与九问读面（#87）
-
-补齐 #87 剩余缺口：执行体/执行机身份、产物/审批/交接/成本投影、
-外部执行用量 unknown 轴、九问 Answer 与成本维度归因。
-- agentloop/workflow：事件载荷增加 executor/machine/selection_reason；
-  Runtime/SessionOptions/Cluster/Remote 透传（cluster 每槽执行身份与
-  任务板认领身份分离）；workflow 步骤级 executor 优先、引擎级回落
-- trace：RunTrace/StepTrace/AttemptTrace 带执行身份；新增 Artifacts/
-  Approvals/Handoffs/Costs、ExecutionResult（外部执行结果，FromDelegate
-  映射 delegate 生命周期）、CostPayload、HandoffEvent
-- 用量三态扩展：外部执行结果 usage_reported=false 记 UnknownExecutions，
-  聚合不补零；UsageSummary.Complete 同时要求轮次与执行都可知
-- 九问：Collector.Answer（谁/在哪/为何选/用量/产物/接管/审批绑定/失败/
-  可恢复）+ CostBy（executor/attempt/step 保留维度）
-- artifactstore.EventType 常量（artifact_registered）；ADR-0011 追加
-  「执行身份进载荷、执行权仍在 taskboard」的边界
-- 测试：原生 Loop/Workflow/外部执行三模型同一 Answer；产物/审批/交接/
-  成本投影；delegate 映射；unknown vs 已上报；Runtime 身份真实消费
-验证：go test ./... -count=1；trace/agentloop/workflow/runtime/cluster -race；
-真 PG cluster 全绿；make check；site 生成页 --check + 链接 + build；
-api-lifecycle 校验绿。
-Refs #87
-
-### 新增(workflow)：重跑按产物摘要判失效（K-03 / #579）
-
-在 workflow 重跑路径接入 kernel sop.Invalidate，补 K-03 的 Runtime 真实消费。
-- ArtifactBinder（可选宿主接缝）：Records 返回各步骤实际消费/产出的
-  sop.StepRecord，CurrentRefs 返回各节点当前权威产出引用；nil = 旧行为不变
-- Engine.Stale：把 runtime 状态投影成 sop.RunState，调 sop.Invalidate 判失效；
-  上游产物被覆盖 ⇒ 该步与下游失效，未受影响的并行分支保留；无记录默认
-  fail-closed（无法判定就重跑，不静默放行）
-- Rerun：配置 binder 时先判失效，失效节点并入重开集；读取/判定失败 fail-closed
-- 既有 Reopen/Rerun 显式语义、BuildPlan 依赖级联、快照格式零破坏
-- 文档：workflow 包文档 + README 包表 + site 生成页同步
-验证：make check 全绿（vet/test/deps/site）；workflow -race 通过；
-matrix-tools CHANGELOG 检查通过。
-Refs #579
-
-### 新增(profile)：Agent Execution Profile 契约与装配（#85）
-
-把四套配置面里可声明的那部分收成版本化 Profile：执行体/工作区/权限/凭证
-引用/预算/输出契约/能力要求；Model/Tools/Observer 等函数值仍由宿主注入。
-- profile 包：严格 JSON（未知字段/版本/缺必填拒收）、工作区/权限一致性、
-  worktree 路径自检、凭证只引用、K-05 runner.Match 能力匹配（拒绝原因原样带回）
-- Settings：roundguard 预算 + 宿主执行的 MaxDuration/MaxTokens + 凭证环境 +
-  输出校验器 + 工作区/权限声明；一份 Settings 喂 Runtime/SessionOptions/
-  Cluster/Remote
-- agentloop Config.OutputValidator：终答不合规按 failed 收场（Final 不当作
-  succeeded），runtime/cluster/remote/SessionOptions 均可装配
-- 测试：严格解析/校验矩阵、缺能力/隔离不足拒绝原因、凭证不泄露、输出校验、
-  四形态同 Settings + Runtime 真实消费（不合规输出 failed）
-验证：go test ./... -count=1；profile/agentloop/runtime/cluster -race；
-真 PG cluster 全绿；make check；site 生成页 --check + 链接 + build；
-api-lifecycle 校验绿。
-Refs #85
-
-### 新增(control)：会话控制面与安全点收敛（#81）
-
-把 kernel controlplane（K-02）接到 Runtime：Pause/Resume/Cancel/Steer/Queue
-统一入口、能力协商、双条件 CAS 单赢家、会话队列、安全点消费与重启恢复。
-- control 包：Command/Decide 消费 + Store 契约 + MemStore/FileStore；
-  State.Version 管并发、Epoch 管 ExpectedGeneration；接受指令 Epoch+1，
-  被拒/重复不前进——并发指令只有一个控制效果
-- agentloop：Config.Control{Poll,Ack}；外层循环顶部（已提交快照边界）消费；
-  Cancel > Pause > Steer/Queue；Pause 提交 running 安全点 + control_paused
-  标记，Resume 不追加用户消息；Steer/Queue 用快照 control_consumed 保恰一次
-- Cancel 封口：活动运行下一安全点提交 cancelled；新 Run/preflight 直接
-  cancelled；挂起审批上的迟到 Approve 不再施加副作用
-- runtime.Session：Submit/ControlState/Queue/Pause/Cancel/Steer/Enqueue/
-  Resume/Continue；Controller 未装配时 ErrNotConfigured
-- cluster/remote：Config.Control 透传；暂停结果走 publishSuspended（归还
-  任务不 Finish）；暂停会话不空转重领；重新认领按快照标记走 Loop.Resume
-- 测试：能力 fail-closed/并发单赢家/队列编辑排序/FileStore 重启；
-  暂停恢复/取消封口/Steer+Ack 丢失恰一次；跨 Runtime+Controller 重启；
-  真 PG 集群暂停不完成、不空转、Resume 不重复追加标题
-验证：go test ./... -count=1；control/agentloop/runtime/cluster -race；
-真 PG cluster 全绿；make check；site 生成页 --check + 链接 + build；
-api-lifecycle 校验绿。
-Refs #81
-
-### 新增(workspace)：工作空间生命周期装配与多副本归属（#82）
-
-在 containerbackend 会话驻留面之上装配 Workspace 资源：五类作用域、环境指纹复用、
-Prepare/Attach/Snapshot/Destroy/GC 生命周期、共享只读写拒绝、隔离可写冲突拒绝、
-凭证引用解析、kernel artifact 快照修订、多副本「存储版本 + 记录代次」CAS 与租约。
-- 共享只读：可写区必须为空且挂载全部只读；声明面 CheckWrite fail-closed
-- 隔离可写：可写区非空，跨活动工作区用 kernel worktree 判重叠
-- Prepare 幂等按环境指纹；换镜像/挂载/凭证引用返回 ErrSpecConflict
-- Attach 校验 Owner + Generation（0 一律拒）；租约/复用策略决定接管
-- Destroy 先销毁后端对象再落墓碑；失败不静默，GC 可见可重试
-- Snapshot 产出 kernel artifact.Manifest + 递增 WorkspaceRevision；
-  条目可逐条登记进 R-04 Artifact Store（localfs 联调用例）
-- 能力问询复用 kernel EgressEnforcer/Capable 与 ErrSilent/ErrNotSatisfied
-- 凭证解析值不落记录/错误文案；测试覆盖不落库与不泄露
-验证：go test ./... -count=1 全绿；workspace -race；make check；
-site 生成页 --check + 链接门禁 + VuePress build；api-lifecycle 校验绿。
-Refs #82
-* docs(site): 同步 workspace 生成页事实
-workspace 测试与包文档落盘后重跑 gen:reference：包行数与 llms.txt 随仓库事实更新。
-
-### 新增(workflow)：消费 kernel sop 版本身份（K-01 真实消费）
-
-- kernel 依赖抬到 v0.85.0
-- Graph 投影为 sop.Version：Config.DefinitionID/VersionID（空 = 内容寻址自动派生）
-- 运行快照绑定 definition_id/version_id/version_digest；换图或同名内容变化 ⇒ sop.ErrVersionMismatch，在跑实例按原版本恢复；旧快照首次续跑补绑
-- Engine.VersionRef / RunStatus 暴露版本身份；测试覆盖同图续跑、换图拒绝、显式 VersionID 内容变化拒绝、旧快照补绑
-- README/workflow 包文档同步；pitfalls kernelFloor v0.85.0
-
-### 新增(trace)：Step→Attempt 层级 + Usage 已知/未知两轴（#87）
-
-- UsageSummary：已上报合计 + 已上报/未上报轮次；未上报不再补零，Usage 兼容为已知合计
-- Trace 增加 Step→Attempt 投影（workflow.* 事件）：kind / executor / 人工闸令牌 / 被审批输入摘要 / 尝试失败原因
-- workflow.Node 增加 Executor 标识并随 step_started 事件投影
-- ADR-0011 补后续；README/api-lifecycle 同步
-
-### 新增(workflow)：定步执行器 + Human Gate/集群审批恢复（#80 #84）
-
-- 新增 workflow 包：Graph/Node、并行/条件/子流程/人工闸、checkpoint.BuildPlan 续跑、StoreCAS 陈旧拒绝、显式 Reopen/Rerun
-- Gate：输入摘要绑定（kernel artifact.Digest）、Timeout→expired、ReturnTo 级联；子流程闸转发
-- cluster：waiting_approval 不再 Finish（waiting 事件 + 归还任务 + 认领过滤）；Cluster.Approve/Pending；并发审批单赢家
-- kernel 依赖抬到 v0.82.0；examples/workflow 升级真实执行器；ADR-0014/0015
-- README/api-lifecycle/site 登记面同步
-
-### 修复(api-lifecycle)：登记 examples/external-harness（新增示例包必须显式定级）
-
-- e72e292
-
 - 文档(changelog)：预写 v0.14.0 待发版段（控制面/Profile/Trace/Workspace/配额/多执行体）
 
 - 测试(containerbackend)：Docker 真引擎隔离实测（#79）
@@ -1625,9 +1577,7 @@ Refs #578
 - make artifact-s3-e2e：本机起 minio server → 跑契约 → 拆；缺 minio 明确报错
 - CI 新增 artifact-s3 作业（嵌套模块 build/vet/单测，防腐化）
 - README 包表 / api-lifecycle 登记
-
 验证：go build/vet/test、artifact-s3-e2e（真 minio）、site 生成页同步。
-
 Refs #83
 
 ## [v0.12.0] — 2026-12-06
@@ -1665,13 +1615,10 @@ Refs #83
   不发起模型调用）
 - CHANGELOG：新增 v0.12.0 待发版段；补齐 v0.11.0 段缺失条目（生成器对账）
 - site 生成页同步（releases.md / packages.md / llms.txt）
-
 验证：go test ./externalharness、-race、make check（vet/test/deps）、
 site --check、matrix-tools gen_changelogs --check 全绿。
-
 Claude Code / OpenCode 的真实二进制与协议适配未验证，不提供纸面支持；按 #79
 后续切片推进。
-
 Refs #79
 
 ## [v0.11.0] — 2026-12-06

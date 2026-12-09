@@ -102,7 +102,7 @@ title: 机器事实（包 × 依赖 × 能力）
 | `github.com/oekit/pkg` | `v0.76.0` | 直接 |
 | `github.com/oekit/workflow` | `v0.11.6` | 直接 |
 | `github.com/yi-nology/goagent-kernel` | `v0.92.0` | 直接 |
-| `modernc.org/sqlite` | `v1.61.0` | 直接 |
+| `modernc.org/sqlite` | `v1.64.0` | 直接 |
 | `github.com/dustin/go-humanize` | `v1.1.0` | 间接 |
 | `github.com/google/uuid` | `v1.6.0` | 间接 |
 | `github.com/jackc/pgpassfile` | `v1.0.0` | 间接 |
@@ -115,8 +115,8 @@ title: 机器事实（包 × 依赖 × 能力）
 | `golang.org/x/sync` | `v0.25.0` | 间接 |
 | `golang.org/x/sys` | `v0.50.0` | 间接 |
 | `golang.org/x/text` | `v0.44.0` | 间接 |
-| `golang.org/x/time` | `v0.14.0` | 间接 |
-| `modernc.org/libc` | `v1.79.0` | 间接 |
+| `golang.org/x/time` | `v0.16.0` | 间接 |
+| `modernc.org/libc` | `v1.80.1` | 间接 |
 | `modernc.org/mathutil` | `v1.7.1` | 间接 |
 | `modernc.org/memory` | `v1.12.1` | 间接 |
 

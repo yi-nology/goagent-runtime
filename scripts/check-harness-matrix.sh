@@ -33,7 +33,7 @@ END_MARK="<!-- harness-matrix:end -->"
 REQ_COLS="维度|通用 CLI|Codex|Claude Code|OpenCode"
 REQ_ROWS="执行|流式|续跑|取消|沙箱|对账"
 # 证据等级词表：指针必须标出等级，否则「有指针」与「纸面支持」无法区分。
-REQ_LEVELS="真二进制|真进程|协议面|接缝面"
+REQ_LEVELS="真二进制|真进程|凭证真机|协议面|接缝面"
 
 fail=0
 pointers=""

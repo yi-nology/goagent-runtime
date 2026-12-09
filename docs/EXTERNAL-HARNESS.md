@@ -58,6 +58,7 @@
 |---|---|---|
 | 真二进制 | 用例把**外部**二进制真跑起来（sh / python3 / codex / claude） | ✅ 算 |
 | 真进程 | 用例把当前测试二进制当被测 Harness 跑（真进程 + 真进程组，被测体不是外部 CLI） | ◐ 半个：进程语义算，协议不算 |
+| 凭证真机 | 用例已落码并指向真二进制，但需宿主凭证（`GAK_CODEX_REAL=1`）才跑通——**本仓未核验** | ❌ 未核验 |
 | 协议面 | 覆盖 argv / 解析 / 契约，**不跑真二进制**（合成 JSONL、kernel 契约套件） | ❌ 不算 |
 | 接缝面 | 覆盖装配接缝（容器 Runner / 控制面），端到端真容器另有其证 | ❌ 不算 |
 
@@ -67,36 +68,42 @@
 <!-- harness-matrix:start -->
 | 维度 | 通用 CLI | Codex | Claude Code | OpenCode |
 |---|---|---|---|---|
-| 执行 | `externalharness.TestTwoExternalExecutorsSameTask`（真二进制：真子进程 sh + python3 跑同一结构化任务，结果三轴 full/known） | Unsupported（原因：真实 `codex exec --json` 需宿主凭证与外网，本仓 CI 不做；真二进制版本/健康探测已过 `externalharness.TestCodexRealBinaryHealth`，argv 面见 `externalharness.TestCodexInvocationExec`） | Unsupported（原因：协议未验证 ⇒ 本仓不写适配器 ⇒ 不可执行；真二进制版本/健康探测已过 `externalharness.TestClaudeRealBinaryHealth`） | Unsupported（原因：本机无 opencode 真二进制、无协议适配器 ⇒ 不可执行） |
-| 流式 | Unsupported（原因：通用 CLI 骨架无增量事件协议——stdout 一次性采集后 Parse，增量内容需宿主在 Adapter 内自实现） | `externalharness.TestCodexParseCompleted`（协议面：JSONL 事件流解析；真机事件流需凭证，见「执行」格） | Unsupported（原因：协议未验证 ⇒ 无适配器 ⇒ 无事件流面） | Unsupported（原因：无适配器 ⇒ 无事件流面） |
-| 续跑 | `externalharness.TestExecutorConformanceOneShot`（协议面：kernel 共享契约套件 one-shot 形态——不可续跑的执行体必须显式声明 unsupported）+ `externalharness.TestCLIValidateConfig`（协议面：续跑声明非法值被拒） | `externalharness.TestCodexInvocationResume`（协议面：`exec resume` + `external_session=` 约束的 argv 构造；真机续跑需凭证，见「执行」格） | Unsupported（原因：协议未验证 ⇒ 无适配器 ⇒ 无续跑声明面） | Unsupported（原因：无适配器 ⇒ 无续跑声明面） |
-| 取消 | `externalharness.TestCancelStopsRunningAttempt`（真进程：真子进程被取消 ⇒ cancelled + partial + 缺失面，进程组收口；取消语义属 Executor 面，与执行体无关） | `externalharness.TestCancelStopsRunningAttempt`（真进程：取消语义属 Executor 面，与执行体无关；Codex 真机取消需凭证，见「执行」格） | Unsupported（原因：协议未验证 ⇒ 无可取消的真执行体） | Unsupported（原因：无适配器 ⇒ 无可取消的真执行体） |
-| 沙箱 | `container.TestRunnerExecutesInSession`（接缝面：argv 跑进容器 Runner 的驻留会话；包路径 externalharness/container；真 Docker 隔离实测见 `containerbackend.TestDockerRealIsolation`） | `externalharness.TestCodexInvocationExec`（协议面：首次执行 argv 固定带 `--sandbox read-only` 档位；真机沙箱行为需凭证，见「执行」格） | Unsupported（原因：协议未验证 ⇒ 无适配器 ⇒ 无沙箱档位面） | Unsupported（原因：无适配器 ⇒ 无沙箱档位面） |
+| 执行 | `externalharness.TestTwoExternalExecutorsSameTask`（真二进制：真子进程 sh + python3 跑同一结构化任务，结果三轴 full/known） | `externalharness.TestCodexRealExec`（凭证真机：真二进制 + 真模型调用的结构化任务，三轴 completed/full）+ `externalharness.TestCodexRealBinaryHealth`（真二进制：版本 / 健康探测，免凭证，已在本机真跑通过） | Unsupported（原因：协议未验证 ⇒ 本仓不写适配器 ⇒ 不可执行；真二进制版本 / 健康探测已过 `externalharness.TestClaudeRealBinaryHealth`） | Unsupported（原因：本机无 opencode 真二进制、无协议适配器 ⇒ 不可执行） |
+| 流式 | Unsupported（原因：Executor 契约是收口返回，无逐行增量回调面——增量回传归 cluster 的 DeltaSink 面，见分立声明） | `externalharness.TestMatrixStreamingParseJSONL`（协议面：真 codex 事件形状的 JSONL 逐行解析，坏行 ⇒ partial + 坏行可见）+ `externalharness.TestCodexParseCompleted`（协议面：完整 JSONL 解析） | Unsupported（原因：协议未验证 ⇒ 无适配器 ⇒ 无事件流面） | Unsupported（原因：无适配器 ⇒ 无事件流面） |
+| 续跑 | `externalharness.TestExecutorConformanceOneShot`（协议面：kernel 共享契约套件 one-shot 形态——不可续跑的执行体必须显式声明 unsupported）+ `externalharness.TestCLIValidateConfig`（协议面：续跑声明非法值被拒） | `externalharness.TestCodexRealResume`（凭证真机：真机验证 `external_session=` 会话贯通）+ `externalharness.TestCodexInvocationResume`（协议面：续跑 argv / 约束构造） | Unsupported（原因：协议未验证 ⇒ 无适配器 ⇒ 无续跑声明面） | Unsupported（原因：无适配器 ⇒ 无续跑声明面） |
+| 取消 | `externalharness.TestMatrixCancelGenericCLIPGroup`（真二进制：真 sh 进程组收口可见——脚本派生的 sleep 子进程必须退出，不留孤儿）+ `externalharness.TestCancelStopsRunningAttempt`（真进程：cancelled + partial + 缺失面） | `externalharness.TestCodexRealCancel`（凭证真机：真二进制真进程组取消）+ `externalharness.TestCancelStopsRunningAttempt`（真进程：取消语义属 Executor 面，与执行体无关） | Unsupported（原因：协议未验证 ⇒ 无可取消的真执行体） | Unsupported（原因：无适配器 ⇒ 无可取消的真执行体） |
+| 沙箱 | `container.TestRunnerExecutesInSession`（接缝面：argv 跑进容器 Runner 的驻留会话；包路径 externalharness/container；真 Docker 隔离实测见 `containerbackend.TestDockerRealIsolation`） | `externalharness.TestCodexInvocationExec`（协议面：首次执行 argv 固定带 `--sandbox read-only` 档位；容器 Runner × Codex 真机未验证——镜像 + 凭证双前提，无替身可证） | Unsupported（原因：协议未验证 ⇒ 无适配器 ⇒ 无沙箱档位面） | Unsupported（原因：无适配器 ⇒ 无沙箱档位面） |
 | 对账 | `externalharness.TestTruncatedOutputCannotBeFull`（真进程：真子进程输出超限被截断 ⇒ partial + 缺失面，不冒充完整成功）+ `externalharness.TestUnparseableOutputBecomesFailed`（真进程：输出不可解析 ⇒ 合成失败结果而非静默成功） | `externalharness.TestCodexParseBadLineDegradesToPartial`（协议面：JSONL 有坏行 ⇒ 完整性降级 partial）+ `externalharness.TestCodexParseOnlyBadLinesIsParseFailure`（协议面：全是坏行 ⇒ 解析失败 ⇒ 合成 partial） | Unsupported（原因：协议未验证 ⇒ 无解析面 ⇒ 无对账面） | Unsupported（原因：无适配器 ⇒ 无对账面） |
 <!-- harness-matrix:end -->
 
-> 矩阵里**唯一**标了「真二进制」的执行格是通用 CLI 的执行格（sh + python3 真
-> 子进程）；Codex / Claude Code 的真二进制验收目前只有**版本与健康探测**过了真机
-> （`externalharness.TestCodexRealBinaryHealth` / `externalharness.TestClaudeRealBinaryHealth`），
-> 真实模型调用（执行 / 流式 / 续跑 / 取消）需要宿主凭证与外网——**本仓 CI 不做**，
-> 矩阵如实标 Unsupported，不拿合成事件冒充真机。
+> **分立声明（流式格的 Unsupported 不是缺口而是边界）**：Executor 的产出契约是
+> 「收口的结构化结果」，逐行增量回调不在契约内——增量回传的承接面是 cluster
+> 执行链的 DeltaSink（见 ADR-0010 两模型分立）。要给通用 CLI 加实时流式，先改
+> 契约（`externalharness` 的输出面），再改本矩阵——**不许在 Parse 里冒充流式**。
+
+> 矩阵里「真二进制」格目前只有：通用 CLI 的执行格与取消格（sh / python3 真
+> 子进程）、Codex 与 Claude Code 的**版本 / 健康探测**格。Codex 的真实模型调用
+> 四格（执行 / 续跑 / 取消）用例已落码（`externalharness/matrix_real_test.go`），
+> 但需宿主凭证 ⇒ 标「凭证真机」＝**本仓未核验**，不拿 skip 冒充已验证。
 
 ## 5. 真机验收的起法（未安装即 skip，不伪造）
 
-真二进制用例**在没装二进制时显式 skip 并打印起法**，skip 不算「已验证」：
+真二进制用例**在没装二进制 / 没凭证时显式 skip 并打印起法**，skip 不算「已验证」：
 
 | 目的 | 起法 |
 |---|---|
-| 跑真二进制健康探测 | `GOWORK=off go test ./externalharness/ -run 'RealBinary' -v` |
+| 跑真二进制健康探测（免凭证） | `GOWORK=off go test ./externalharness/ -run 'RealBinary' -v` |
+| 跑 Codex 真实模型调用格（需凭证） | `GAK_CODEX_REAL=1 GOWORK=off go test ./externalharness/ -run 'TestCodexReal' -v`（宿主需已配好 Codex 凭证；CI 不做） |
 | 装 Codex | `brew install codex`（或官方安装器）；版本以 `codex --version` 为准 |
 | 装 Claude Code | `npm i -g @anthropic-ai/claude-code`；版本以 `claude --version` 为准 |
 | 装 OpenCode | 本机**未安装** ⇒ OpenCode 整行保持 Unsupported，不纸面支持 |
 
 - 真二进制健康探测用例：`externalharness.TestCodexRealBinaryHealth`、
-  `externalharness.TestClaudeRealBinaryHealth`——两者都只跑版本/健康探测，
-  **不发模型请求**（健康检查不查登录/额度，那是执行期事实）。
-- 真实模型调用（执行 / 流式 / 续跑 / 取消）需要宿主凭证与外网：**本仓不常跑**，
-  按需在本机触发，见上表。
+  `externalharness.TestClaudeRealBinaryHealth`——两者都只跑版本 / 健康探测，
+  **不发模型请求**（健康检查不查登录 / 额度，那是执行期事实）。
+- 真实模型调用用例：`externalharness.TestCodexRealExec` / `externalharness.TestCodexRealResume` /
+  `externalharness.TestCodexRealCancel`——需要宿主凭证与外网，**本仓 CI 不做**，
+  按需在本机按上表触发。
 
 ## 6. 宿主接线清单
 
@@ -113,7 +120,8 @@
 
 | 验收项 | 证据 |
 |---|---|
-| 六维度 × 四执行体验收矩阵 | 第 4 节矩阵 + `scripts/check-harness-matrix.sh`（逐格判「有指针或显式 Unsupported」，指针指向的用例必须真实存在） |
+| 六维度 × 四执行体验收矩阵 | 第 4 节矩阵 + `scripts/check-harness-matrix.sh`（逐格判「有指针且标了证据等级」或「显式 Unsupported 带原因」，指针指向的用例必须真实存在） |
+| 真实执行验收用例（可离线 / 凭证环境） | `externalharness/matrix_real_test.go`（`externalharness.TestMatrixCancelGenericCLIPGroup` / `externalharness.TestMatrixStreamingParseJSONL` / `externalharness.TestCodexRealExec` / `externalharness.TestCodexRealResume` / `externalharness.TestCodexRealCancel`） |
 | 两种真实外部执行体同结构化任务 | `externalharness.TestTwoExternalExecutorsSameTask`（sh + python3，真子进程）；`examples/external-harness` |
 | 第三种执行体明确阻塞 | 上表 Claude Code / OpenCode ⛔ |
 | 单机 SQLite 重启恢复 | `sqliteadapter` 快照/租约套件 + `control.TestFileStoreRestart`（control） |

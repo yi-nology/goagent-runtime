@@ -155,6 +155,13 @@ cluster（可选启用，零值=零回归）：
 - artifactstore: localfs/s3 三处 tee 摘要收编 encoding.Sha256Tee
 - pgstore/sqliteadapter: mintToken 委托 taskboard.MintLeaseToken
 
+- 杂务(site)：重生成 releases.md 与 llms.txt——v0.17.0 版本段入版本表
+
+CI 的「生成页同步校验」判红：site/src/reference/releases.md 的版本表缺 v0.17.0 段
+（CHANGELOG 已补该段，生成器据此刷新），llms.txt 的事实快照同步更新。
+自证：node site/scripts/gen_reference_pages.mjs --check ⇒ OK：25 个生成产物与仓库事实同步。
+Co-Authored-By: Claude Opus 4.8 (1M context) <noreply@anthropic.com>
+
 - 杂务(site)：合并 main 后重生成 reference 页与 llms.txt
 
 解决与 origin/main 的合并冲突（生成物 site/src/.vuepress/public/llms.txt），并按生成器

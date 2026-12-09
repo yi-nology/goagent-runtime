@@ -20,7 +20,6 @@ package pgstore
 import (
 	"context"
 
-	"github.com/oekit/pkg/errors"
 
 	"github.com/yi-nology/goagent-kernel/tenant"
 )
@@ -30,7 +29,7 @@ import (
 // 处置：修声明。调用方要么让 Action.Tenant / Event.Tenant 与
 // tenant.Context.Tenant 一致，要么不要同时给两份；存储拒绝猜测哪一份是
 // 对的——猜错的方向是跨租户串数据。
-var ErrTenantMismatch = errors.New("pgstore: 声明的租户与上下文租户不一致")
+var ErrTenantMismatch = tenant.ErrTenantMismatch // 单源别名（kernel#654）：errors.Is 跨适配器判定到同一哨兵
 
 // resolveTenant 解析本次操作的存储租户。
 //
@@ -38,17 +37,7 @@ var ErrTenantMismatch = errors.New("pgstore: 声明的租户与上下文租户�
 // scoped=true：ctx 必须带租户（tenant.Require，缺 ⇒ tenant.ErrNoContext）；
 // declared 非空时必须与 ctx 一致。
 func resolveTenant(ctx context.Context, scoped bool, declared string) (string, error) {
-	if !scoped {
-		return declared, nil
-	}
-	c, err := tenant.Require(ctx)
-	if err != nil {
-		return "", err
-	}
-	if declared != "" && declared != c.Tenant {
-		return "", errors.Wrap(ErrTenantMismatch,
-			"写入声明的租户与上下文租户不一致（拒绝猜测）",
-			"declared", declared, "context", c.Tenant)
-	}
-	return c.Tenant, nil
+	// 三段判定单源 tenant.Resolve（yi-nology/goagent-kernel#654）：
+	// scoped=false 回落 declared / scoped=true fail-closed / 冲突拒绝猜测。
+	return tenant.Resolve(ctx, scoped, declared)
 }

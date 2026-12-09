@@ -117,7 +117,6 @@ import (
 	"time"
 
 	"github.com/jackc/pgx/v5/pgxpool"
-	"github.com/oekit/concurrency/async"
 	"github.com/oekit/concurrency/retry"
 	"github.com/oekit/pkg/errors"
 
@@ -733,22 +732,12 @@ func (c *Cluster) CloseGraceful(ctx context.Context) error {
 	}
 	// 排空信号：worker 不再领新活，在途的 execute 自然收场后退出循环。
 	close(c.drainCh)
-	drained := make(chan struct{})
-	async.GoSafeLabeled("cluster.graceful_drain", func() {
-		c.workerWg.Wait()
-		close(drained)
-	})
-	var drainErr error
-	select {
-	case <-drained:
-	case <-ctx.Done():
-		// 超时回落取消语义：在途封口（与 Close 同路径），任务留待接管。
-		drainErr = errors.Wrap(ctx.Err(), "cluster: 优雅收尾超时，已回落取消语义（在途封口，任务待接管）")
-		if c.cancel != nil {
-			c.cancel()
-		}
-		<-drained
-	}
+	drainErr := awaitGracefulDrain(ctx, "cluster.graceful_drain", "cluster",
+		&c.workerWg, func() {
+			if c.cancel != nil {
+				c.cancel()
+			}
+		})
 	if c.stop != nil {
 		c.stop()
 	}

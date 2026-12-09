@@ -95,8 +95,8 @@ func (s *Store) Put(ctx context.Context, req artifactstore.PutRequest, content i
 	if err != nil {
 		return artifact.Ref{}, errors.Wrap(err, "artifactstore/localfs: 创建内容文件")
 	}
-	hasher := sha256.New()
-	size, copyErr := io.Copy(io.MultiWriter(file, hasher), content)
+	// 单遍 tee 摘要单源 encoding.Sha256Tee（oekit/pkg#723）。
+	size, digestHex, copyErr := encoding.Sha256Tee(content, file)
 	syncErr := file.Sync()
 	closeErr := file.Close()
 	if copyErr != nil {
@@ -114,7 +114,7 @@ func (s *Store) Put(ctx context.Context, req artifactstore.PutRequest, content i
 
 	ref := artifact.Ref{
 		ID:     req.ID,
-		Digest: artifact.Digest{Algorithm: artifact.AlgorithmSHA256, Value: hex.EncodeToString(hasher.Sum(nil))},
+		Digest: artifact.Digest{Algorithm: artifact.AlgorithmSHA256, Value: digestHex},
 	}
 	lineage := artifact.Lineage{Artifact: ref, Producer: req.Producer, Inputs: req.Inputs}
 	if err := lineage.Validate(); err != nil {

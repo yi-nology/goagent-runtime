@@ -25,7 +25,6 @@ import (
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
 	"github.com/oekit/pkg/errors"
-	"github.com/oekit/pkg/stringx"
 
 	"github.com/yi-nology/goagent-kernel/scheduling"
 	"github.com/yi-nology/goagent-kernel/taskboard"
@@ -403,13 +402,10 @@ func depsDone(ctx context.Context, tx pgx.Tx, deps []string) error {
 	return nil
 }
 
-// mintToken 铸一枚随机令牌（跨进程不复用不重合 ⇒ ABA 封死；委托 stringx.RandomToken）。
+// mintToken 铸一枚随机令牌——形态契约单源 taskboard.MintLeaseToken
+//（yi-nology/goagent-kernel#655，tok- 前缀 + 16 字节 hex 由词表主人铸造）。
 func mintToken() (string, error) {
-	tok, err := stringx.RandomToken(16, stringx.TokenHex)
-	if err != nil {
-		return "", errors.Wrap(err, "pgstore: 铸造令牌失败")
-	}
-	return "tok-" + tok, nil
+	return taskboard.MintLeaseToken()
 }
 
 func ptr[T any](v T) *T { return &v }

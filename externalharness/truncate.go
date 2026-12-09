@@ -1,8 +1,6 @@
 package externalharness
 
 import (
-	"unicode/utf8"
-
 	"github.com/oekit/pkg/stringx"
 )
 
@@ -18,21 +16,10 @@ func TruncateHead(s string, limit int) string {
 
 // TruncateTail 按**字节**上限保留 s 的尾部，并把切点对齐到码点边界。
 //
-// 与 TruncateHead 同源同口径（issue #133）。尾部对齐的方向是**向前**找
-// 码点起点（丢掉切点处那半个码点），与 procx 的 tailSnippet 逐字同源：
-// 结果只会比 limit 更短，不会更长。
+// 与 TruncateHead 同源同口径（issue #133）。判据单源 stringx.TruncTailBytes
+// （oekit/pkg#720，TruncBytes 的保尾对偶；procx.tailSnippet 同波归一）：
+// 切点前移找码点起点（丢掉切点处那半个码点），结果只会比 limit 更短，不会更长。
 func TruncateTail(s string, limit int) string {
-	if limit <= 0 {
-		return ""
-	}
-	if len(s) <= limit {
-		return s
-	}
-	cut := len(s) - limit
-	// cut < len(s) 恒成立（len(s) > limit）；utf8.RuneStart 对非法字节也返回
-	// true（非 10xxxxxx 续字节），故不会越过一个坏序列继续回退。
-	for cut < len(s) && !utf8.RuneStart(s[cut]) {
-		cut++
-	}
-	return s[cut:]
+	out, _ := stringx.TruncTailBytes(s, limit)
+	return out
 }

@@ -12,9 +12,9 @@ package cluster
 
 import (
 	"context"
-	"sync"
 	"time"
 
+	"github.com/oekit/concurrency/ratelimit"
 	"github.com/oekit/pkg/errors"
 
 	"github.com/yi-nology/goagent-runtime/pgstore"
@@ -54,27 +54,28 @@ type resultFinisher interface {
 // 节流口径：**同一会话同一阶段**的连续失败——首次立刻上报；此后同一退避
 // 窗口内只报一次（累计次数进错误文本）；窗口到期再报一次（次数继续累加）。
 // 成功一次即清零（下次失败重新立刻上报）。
+//
+// 判据单源 ratelimit.Realert（oekit/concurrency#458 收编件）：首报 + 窗口
+// 重报 + per-key 累计计数 + 有界淘汰 + 时钟注入，机制面整段随升级删除，
+// 本结构只剩「上报出口 + 错误文本」的装配面。
 type workerErrorSink struct {
-	mu       sync.Mutex
-	onError  func(err error, phase string)
-	interval time.Duration
-	now      func() time.Time
-	states   map[string]*workerFailState
-}
-
-// workerFailState 一个（阶段 × 会话）的连续失败计数。
-type workerFailState struct {
-	count    int
-	reported time.Time
+	alert   *ratelimit.Realert[string]
+	onError func(err error, phase string)
 }
 
 // newWorkerErrorSink 装配节流器（onError 为 nil ⇒ 什么都不报）。
 func newWorkerErrorSink(onError func(err error, phase string), interval time.Duration) *workerErrorSink {
+	return newWorkerErrorSinkAt(onError, interval, time.Now)
+}
+
+// newWorkerErrorSinkAt 装配节流器（时钟可注入——测试用假时钟做确定性
+// 窗口边界断言，原 workerErrorSink.now 字段的形态）。
+func newWorkerErrorSinkAt(onError func(err error, phase string), interval time.Duration, now func() time.Time) *workerErrorSink {
 	return &workerErrorSink{
-		onError:  onError,
-		interval: interval,
-		now:      time.Now,
-		states:   map[string]*workerFailState{},
+		alert: ratelimit.NewRealert[string](interval,
+			ratelimit.WithRealertClock(now),
+			ratelimit.WithRealertMaxEntries(workerErrorMaxStates)),
+		onError: onError,
 	}
 }
 
@@ -83,23 +84,7 @@ func (s *workerErrorSink) report(key, phase string, err error) {
 	if s == nil || s.onError == nil {
 		return
 	}
-	now := s.now()
-	s.mu.Lock()
-	st := s.states[key]
-	if st == nil {
-		if len(s.states) >= workerErrorMaxStates {
-			s.evictOldestLocked()
-		}
-		st = &workerFailState{}
-		s.states[key] = st
-	}
-	st.count++
-	count := st.count
-	due := count == 1 || now.Sub(st.reported) >= s.interval
-	if due {
-		st.reported = now
-	}
-	s.mu.Unlock()
+	count, due := s.alert.Alert(key)
 	if !due {
 		return
 	}
@@ -113,24 +98,7 @@ func (s *workerErrorSink) reset(key string) {
 	if s == nil {
 		return
 	}
-	s.mu.Lock()
-	delete(s.states, key)
-	s.mu.Unlock()
-}
-
-// evictOldestLocked 淘汰最久没上报的条目（保上限；调用方持锁）。
-func (s *workerErrorSink) evictOldestLocked() {
-	oldestKey := ""
-	var oldest time.Time
-	first := true
-	for k, st := range s.states {
-		if first || st.reported.Before(oldest) {
-			oldestKey, oldest, first = k, st.reported, false
-		}
-	}
-	if oldestKey != "" {
-		delete(s.states, oldestKey)
-	}
+	s.alert.Forget(key)
 }
 
 // workerErrorKey 节流键：阶段 × 会话（列表阶段无会话 ⇒ 空）。

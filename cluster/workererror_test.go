@@ -19,6 +19,8 @@ import (
 	"testing"
 	"time"
 
+	"github.com/oekit/pkg/timex/clocktest"
+
 	"github.com/yi-nology/goagent-kernel/taskboard"
 
 	"github.com/yi-nology/goagent-runtime/pgstore"
@@ -138,9 +140,8 @@ func TestWorkerListFailureIsReported(t *testing.T) {
 func TestWorkerListFailureIsThrottled(t *testing.T) {
 	rec := &errRecorder{}
 	board := &fakeBoard{listErr: errBoardDown}
-	sink := newWorkerErrorSink(rec.onError, time.Minute)
-	now := time.Unix(1700000000, 0)
-	sink.now = func() time.Time { return now }
+	clock := clocktest.NewFakeClock(clocktest.TestEpoch())
+	sink := newWorkerErrorSinkAt(rec.onError, time.Minute, clock.Now)
 	env := &execEnv{board: board, workerErrors: sink}
 
 	// 连打 5 拍：List 恒失败。
@@ -166,7 +167,7 @@ func TestWorkerListFailureIsThrottled(t *testing.T) {
 	}
 
 	// 退避到期 ⇒ 再报一次，且累计次数继续累加（宿主看得见「在持续失败」）。
-	now = now.Add(2 * time.Minute)
+	clock.Advance(2 * time.Minute)
 	if _, ok := claimReadyTask(context.Background(), env, taskboard.AgentID("agent-1"), time.Minute); ok {
 		t.Fatalf("不该认领到任务")
 	}

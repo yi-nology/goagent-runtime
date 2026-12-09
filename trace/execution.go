@@ -382,9 +382,9 @@ func (c *Collector) Artifacts(sessionID string) []ArtifactTrace {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	var out []ArtifactTrace
-	if s := c.sessions[sessionID]; s != nil {
-		for _, run := range s.Runs {
-			out = append(out, cloneArtifacts(run.Artifacts)...)
+	if ext := c.ext[sessionID]; ext != nil {
+		for _, runID := range ext.order {
+			out = append(out, cloneArtifacts(ext.runs[runID].Artifacts)...)
 		}
 	}
 	return out
@@ -395,8 +395,9 @@ func (c *Collector) Approvals(sessionID string) []ApprovalTrace {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	var out []ApprovalTrace
-	if s := c.sessions[sessionID]; s != nil {
-		for _, run := range s.Runs {
+	if ext := c.ext[sessionID]; ext != nil {
+		for _, runID := range ext.order {
+			run := ext.runs[runID]
 			out = append(out, append([]ApprovalTrace(nil), run.Approvals...)...)
 		}
 	}
@@ -408,8 +409,9 @@ func (c *Collector) Handoffs(sessionID string) []HandoffTrace {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	var out []HandoffTrace
-	if s := c.sessions[sessionID]; s != nil {
-		for _, run := range s.Runs {
+	if ext := c.ext[sessionID]; ext != nil {
+		for _, runID := range ext.order {
+			run := ext.runs[runID]
 			out = append(out, append([]HandoffTrace(nil), run.Handoffs...)...)
 		}
 	}
@@ -439,12 +441,12 @@ func (c *Collector) CostBy(sessionID, runID string, dims ...string) []CostTotal 
 	slices.Sort(group)
 	c.mu.Lock()
 	defer c.mu.Unlock()
-	s := c.sessions[sessionID]
-	if s == nil {
+	sess, ok := c.materialize(sessionID)
+	if !ok {
 		return nil
 	}
 	totals := map[string]*CostTotal{}
-	for _, run := range s.Runs {
+	for _, run := range sess.Runs {
 		if runID != "" && run.RunID != runID {
 			continue
 		}
@@ -505,10 +507,11 @@ type Answer struct {
 func (c *Collector) Answer(sessionID, runID string) (Answer, bool) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
-	s := c.sessions[sessionID]
-	if s == nil || len(s.Runs) == 0 {
+	sess, ok := c.materialize(sessionID)
+	if !ok || len(sess.Runs) == 0 {
 		return Answer{}, false
 	}
+	s := &sess
 	idx := -1
 	if runID == "" {
 		// 取最近一次**有 run_id** 的运行；无 run_id 的事件（宿主漏带载荷键）

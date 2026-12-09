@@ -92,6 +92,18 @@ goagent-kernel / goagent-runtime 已从 oagentkit 模块矩阵注销（matrix-to
 验证：gen_reference_pages --selftest 17/17、--check 25 产物同步、check-links 42 页
 全绿；全仓 grep oagentkit.github.io/goagent 零残留。
 
+
+- 文档(changelog)：预写 v0.16.0 待发版段（共享语义对照矩阵 #176 + 滚动升级兼容矩阵 #177）
+
+issue #176（PR #184）与 #177（PR #185）已合入 main，本 PR 补版本节并同步
+生成物。
+改动：
+- CHANGELOG.md：**只增** v0.16.0 段（旧版本段一字未动，手写发布说明保留）；
+- site/src/reference/releases.md + site/src/.vuepress/public/llms.txt：
+  由 site/scripts/gen_reference_pages.mjs 按仓内事实重生成（--check 已绿）。
+验证：gen_reference_pages.mjs --check OK（25 个生成产物同步）；CHANGELOG 覆盖级
+判据由 CI changelog 作业复核（gen_changelogs.py --check，两级覆盖口径）。
+
 ## [v0.15.0] — 2026-12-09
 
 ### 新增(runtime)：升级 oekit/oagentkit/kernel v0.89.0 并深度演进结构与红利收编

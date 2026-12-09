@@ -41,6 +41,11 @@ jobs:
         run: bash scripts/check-repo-hygiene.sh
       - name: 共享语义对照门禁（矩阵登记的 file:line 与用例名逐条可核）
         run: bash scripts/check-shared-semantics.sh
+      - name: 升级矩阵门禁（矩阵每格有指针 + 指针指向的用例真实存在）
+        # 判据本体在 scripts/check-upgrade-matrix.sh：抽 docs/UPGRADE-MATRIX.md 的
+        # 矩阵 → 逐格查「有指针或显式未支持」→ 核指针指向的测试函数真实存在。
+        # 指针腐烂（用例被删/改名）时矩阵读起来仍完全正常 ⇒ 判据必须机械。
+        run: bash scripts/check-upgrade-matrix.sh
 
   race:
     name: race（并发面竞态检测）
@@ -93,6 +98,14 @@ jobs:
           GAK_PGREF_DSN: postgres://postgres:postgres@localhost:5432/gakref?sslmode=disable
         run: |
           CGO_ENABLED=0 go test ./cluster/ -count=1 -timeout 15m -v
+
+      - name: workflow 滚动升级（真 PG：旧版本写入快照与事件 → 新代码接手）
+        # 滚动升级的 PG 形态：旧版本把快照与事件写进 PostgreSQL → 新代码接手
+        # （Resume / 审批 / 续跑），版本身份不同的执行器对在跑实例显式拒绝。
+        env:
+          GAK_PGREF_DSN: postgres://postgres:postgres@localhost:5432/gakref?sslmode=disable
+        run: |
+          CGO_ENABLED=0 go test ./workflow/ -count=1 -timeout 15m -v
 
   site-links:
     name: 站点内部链接门禁（正文链接自带 base + 目标页面存在）

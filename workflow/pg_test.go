@@ -17,9 +17,9 @@ import (
 	"github.com/yi-nology/goagent-runtime/pgstore"
 )
 
-// pgSnapStore 建一个独立 schema 的 PG 快照存储。没有 GAK_PGREF_DSN 时
-// 显式 skip（写明原因与起法），不伪造结果。
-func pgSnapStore(t *testing.T) checkpoint.StoreCAS {
+// pgPool 建一个独立 schema 的 PG 连接池（search_path 指向该 schema）。
+// 没有 GAK_PGREF_DSN 时显式 skip（写明原因与起法），不伪造结果。
+func pgPool(t *testing.T) *pgxpool.Pool {
 	t.Helper()
 	dsn := os.Getenv("GAK_PGREF_DSN")
 	if dsn == "" {
@@ -57,7 +57,13 @@ func pgSnapStore(t *testing.T) checkpoint.StoreCAS {
 		t.Fatalf("建连接池失败: %v", err)
 	}
 	t.Cleanup(pool.Close)
-	return pgstore.NewStore(pool).Snapshots()
+	return pool
+}
+
+// pgSnapStore 建一个独立 schema 的 PG 快照存储（与 pgPool 同一惯例）。
+func pgSnapStore(t *testing.T) checkpoint.StoreCAS {
+	t.Helper()
+	return pgstore.NewStore(pgPool(t)).Snapshots()
 }
 
 // TestPGStaleReplicaResultRejected 真 PG 双副本：后收口的陈旧结果被

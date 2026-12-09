@@ -200,6 +200,10 @@ func (e *Executor) finalize(inv Invocation, out RunOutput) (delegate.Receipt, de
 }
 
 // synthesize 在输出不可解析时按进程事实合成一份最小结果。
+//
+// 协议解析失败 ⇒ 产出内容不可知 ⇒ 一律 partial + 显式缺失面，**不报 full**
+// （issue #177 §4 第 4 条：「解析不了」与「执行失败」是两件事，而「不知道
+// 产出是否完整」更不能写成完整成功）。
 func synthesize(out RunOutput, reason string) (delegate.Receipt, delegate.Result) {
 	reason = joinReason(reason, tail(out.Stderr))
 	if strings.TrimSpace(reason) == "" {
@@ -207,19 +211,18 @@ func synthesize(out RunOutput, reason string) (delegate.Receipt, delegate.Result
 	}
 	result := delegate.Result{
 		Lifecycle:    delegate.LifecycleFailed,
-		Completeness: delegate.CompletenessFull,
+		Completeness: delegate.CompletenessPartial,
 		Certainty:    delegate.CertaintyKnown,
 		Reason:       reason,
+		Missing:      []string{"输出协议无法解析：无法确认执行产出是否完整"},
 	}
 	switch {
 	case out.TimedOut:
 		result.Lifecycle = delegate.LifecycleTimeout
-		result.Completeness = delegate.CompletenessPartial
-		result.Missing = []string{"执行超时：请求范围内的工作未完成"}
+		result.Missing = appendOnce(result.Missing, "执行超时：请求范围内的工作未完成")
 	case out.Cancelled:
 		result.Lifecycle = delegate.LifecycleCancelled
-		result.Completeness = delegate.CompletenessPartial
-		result.Missing = []string{"执行被取消：请求范围内的工作未完成"}
+		result.Missing = appendOnce(result.Missing, "执行被取消：请求范围内的工作未完成")
 	}
 	return delegate.Receipt{Status: delegate.StatusFailed, Failure: reason}, result
 }

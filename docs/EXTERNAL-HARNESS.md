@@ -26,6 +26,9 @@
    `ResumePolicy` 显式给出；不支持续跑写 `unsupported`，不许用重跑冒充。
 3. **结构化输出自校验**：`Parse` 必须校验自己的协议（JSON/schema），不得宽松
    放行；进程事实（超时/取消/截断）由 Executor 覆盖，Adapter 不得抹掉。
+   **协议解析失败钉死为 `partial` + 显式缺失项，不报 `full`**：有事件但有坏行
+   ⇒ 完整性降级为 partial 并列出坏行；全是坏行 ⇒ `Parse` 报错，由 Executor
+   合成 partial + 缺失面（「不知道产出是否完整」不是「产出完整」）。
 4. **身份透传**：`ExecutionRef{Execution, Attempt, Token}` 由调用方铸造；
    `ExternalSession` 只在续跑时带入。
 

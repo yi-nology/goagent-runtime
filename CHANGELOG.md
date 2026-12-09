@@ -38,6 +38,18 @@ Gate 恢复 × workspace Reattach 竞争耗尽 / 控制面 RerunFrom × 产物�
 每格断言终态 + 事件面 + 快照可续跑，并负向断言无 goroutine 泄漏、无静默
 成功。本分支基于 main，天然含该成果，不重复实现。
 
+- 杂务(site)：gen:reference 重生成（v0.19.0 待发版段入版本表）
+
+CHANGELOG 预写 v0.19.0 后，站点的两处版本事实随之变化：
+- site/src/reference/releases.md：版本表加 v0.19.0 行；
+- site/src/.vuepress/public/llms.txt：「已发布版本 30→31，最新 v0.18.0→v0.19.0」。
+
+由 node site/scripts/gen_reference_pages.mjs 重生成（生成物不手改）。
+CI 判据 `node site/scripts/gen_reference_pages.mjs --check` 本地复算通过。
+
+Refs: yi-nology/goagent-runtime#205
+
+
 - 杂务(site)：gen:reference 重生成（ci.yml 加门禁 step + 修 #192 遗留的生成页漂移）
 
 两处变化，都是生成器的机械投影，不手改：

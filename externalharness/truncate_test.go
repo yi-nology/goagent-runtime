@@ -94,18 +94,5 @@ func TestTailKeepsRuneBoundary(t *testing.T) {
 	}
 }
 
-// TestTruncateTextKeepsRuneBoundary 是 codex_parse.go truncateText() 的回归
-// 用例：不可解析的 JSONL 行里常混着中文样本。
-func TestTruncateTextKeepsRuneBoundary(t *testing.T) {
-	line := strings.Repeat("错", 200) // 600 字节，超过 200 字节上限
-	got := truncateText(line, 200)
-	if !utf8.ValidString(got) {
-		t.Fatalf("truncateText() 的结果不是合法 UTF-8: %q", got)
-	}
-	if !strings.HasSuffix(got, "…") {
-		t.Fatalf("truncateText() 的截断结果应带省略号后缀: %q", got)
-	}
-	if len(got) != 198+len("…") {
-		t.Fatalf("truncateText() 的结果 %d 字节，不是 198 字节 + 省略号", len(got))
-	}
-}
+// TestTruncateTextKeepsRuneBoundary 已随 truncateText 判据收编 acpx/codexparse
+//（tools#225，切点码点对齐判据由内核的 truncateSample 承担并自带测试）删除。

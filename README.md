@@ -89,6 +89,27 @@ res, err := session.Run(ctx, "帮我查一下 A 仓库存")
 
 `chat.Model` 是供应商中立窄接口——任何模型 SDK 包一层适配即可接入，本仓不 import 任何具体供应商。
 
+## Workflow 最小接入（runtime#182）
+
+```go
+wf, err := runtime.NewWorkflow(runtime.WorkflowConfig{   // 存储: WorkflowMemory()（缺省）/ WorkflowSQLite(path) / WorkflowPG(dsn, schema)
+    Observer: collector.Sink(),                          // 观测读面（可选）
+})
+if err != nil { ... }
+defer wf.Close()
+
+app, err := wf.Bind(myGraph)                             // 定义图（workflow.NewGraph 的 Node 列表）
+if err != nil { ... }
+
+res, err := app.Run(ctx, "run-1", nil)                   // 执行 → waiting_approval（挂起是正常结果）
+res, err = app.Resume(ctx, "run-1", res.PendingToken, true, []byte("ok"))  // 审批恢复 → succeeded
+```
+
+- 同一 runID 的并发入口**默认被所有权串行化**（#172 的 RunOwner，进程内闸；跨进程形态注入 `RunGate: workflow.BoardRunGate(...)`；显式关 `OwnershipDisabled: true`——三者在 `wf.Report()` 可查）。
+- 存储三形态同一构造面同一 API；SQLite/PG 形态事件随快照单事务落库（Joint）；`wf.Bus()` 是事件读面。
+- 可选接缝（`Artifacts` 产物失效 / `GateWorkspace` 闸挂起工作区）nil = 显式降级（引擎侧旧行为不变），不是静默缺失。
+- 多副本（认领/租约/接管）走 cluster 包——同一判据的分布式形态，本 facade 不重复装配。
+
 ## 流式模型（保 SSE 逐片体验）
 
 `chat.Model` 仍是**单方法非流式契约**（`Chat(ctx, ChatRequest) (ChatResponse, error)`）——老宿主零改动。但保流式的宿主不必再各写一座「Stream 聚合桥」：

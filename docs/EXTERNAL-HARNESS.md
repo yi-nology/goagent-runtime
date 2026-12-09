@@ -44,6 +44,26 @@
 > 第三种执行体的阻塞是**有意的**：没有真实协议验证就不写适配器，避免
 > 「看起来支持、实际跑不通」的纸面矩阵。
 
+## 5. 六维度真实执行验收矩阵（runtime#174）
+
+维度 × 执行体，每格 = **用例名**（可复跑）或 ⛔ + 阻塞理由；未验证格禁止标 ✅。
+「凭证环境」= 需要宿主模型凭证（CI 不做真模型调用，本机按需触发）；
+未安装对应二进制的机器全部用例显式 skip（写明起法），不伪造「已验证」。
+
+| 维度 | 通用 CLI（真进程，离线） | Codex（真二进制） | Claude Code | OpenCode |
+|---|---|---|---|---|
+| 执行 | ✅ `TestTwoExternalExecutorsSameTask`（sh + python3 同任务） | ✅ 健康探测 `TestCodexRealBinaryHealth`（免凭证）＋ 真执行 `TestCodexRealExec`（凭证环境） | ⛔ 适配器未落：协议/版本未验证，不提供纸面支持 | ⛔ 同左 |
+| 流式（解析面） | ⛔ 契约分立：Executor 收口返回，无逐行回调面（实时增量归 cluster 的 DeltaSink 面，见 ADR-0010 两模型分立） | ✅ 逐行解析含坏行降级 `TestMatrixStreamingParseJSONL` ＋ 合成 JSONL 全套（`codex_test.go`）；真·实时流 ⛔ 同左分立声明 | ⛔ 适配器未落 | ⛔ 同左 |
+| 续跑 | ✅ 显式 unsupported（`ResumeUnsupported`；`cli_test.go` 断言不支持不许重跑冒充） | ✅ 约束/argv 合成用例（`codex_test.go`）＋ 真机会话贯通 `TestCodexRealResume`（凭证环境） | ⛔ 适配器未落 | ⛔ 同左 |
+| 取消 | ✅ 真进程组收口 `TestMatrixCancelGenericCLIPGroup`（sleep 子进程必须退出） | ✅ `TestCodexRealCancel`（凭证环境；进程事实覆盖解析） | ⛔ 适配器未落 | ⛔ 同左 |
+| 沙箱 | ✅ 容器 Runner 契约用例（`container/runner_test.go`，后端接缝注入） | ⛔ 容器 Runner × codex 真机未验证（镜像 + 凭证双前提，无替身可证） | ⛔ 未验证 | ⛔ 未验证 |
+| 对账 | ✅ 截断归并（`truncate_test.go`）＋ 进程事实合成失败面（`executor_test.go`：超时/取消/截断一律 partial + 缺失面） | ✅ 合成坏行/截断路径；真机截断 ⛔ 凭证环境 | ⛔ 未验证 | ⛔ 未验证 |
+
+> 分立声明（流式格的 ⛔ 不是缺口而是边界）：Executor 的产出契约是「收口的
+> 结构化结果」，逐行增量回调不在契约内——增量回传的承接面是 cluster 执行链
+> 的 DeltaSink（`cluster/machine.go`）。要给通用 CLI 加实时流式，先改契约
+> （executor.go 的输出面），再改本矩阵——不许在 Parse 里冒充流式。
+
 ## 4. 宿主接线清单
 
 1. 选 Adapter（通用 CLI 或 Codex），填 `Offer` / `ResumePolicy` / `Build` / `Parse`；

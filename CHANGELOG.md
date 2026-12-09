@@ -3,13 +3,47 @@
 > 本文件由 `matrix-tools/scripts/gen_changelogs.py` 从 git 历史生成，按 tag 切段、取每段内的 conventional commit 渲染。
 
 ## [v0.17.0] — 2026-12-09
-**本版概览**：本版收进本轮巡检闭环的 5 张 issue（#172 / #173 / #174 / #175 / #181）+ 1 张 facade（#182）。核心是「把宿主各自拼的正确性机制变成默认即正确」：
+**本版概览**：本版收进本轮巡检闭环的 7 张 issue（#172 / #173 / #174 / #175 / #179 / #181 / #182）。核心是「把宿主各自拼的正确性机制变成默认即正确」：
 
 - **执行所有权串行化**（#172）：同一 runID 的控制面入口此前只靠 `doc.go` 的宿主义务段约束 —— 宿主忘了做时症状是「先提交者说了算，后来的推进被当作陈旧丢掉」（**静默丢推进，无事件、无错误可观测**）。现由 `RunOwner` 装配面默认接管，租约判据单源在 kernel taskboard；
 - **Workflow 面一等 facade**（#182）：兑现 `runtime/runtime.go` 定位段写明的「Loop/Workflow/存储/事件 的接线与默认口径」—— 此前只有 Loop 面兑现；存储三形态同一构造面同一 API，未知形态**装配期拒绝**（不静默回落内存），串行化三态（默认开 / 显式关 / 宿主闸）在 `wf.Report()` 可查；
 - **就绪索引原子认领**（#173）：兑现 README 自记的排期 —— 此前每拍全量 List（O(n) × 副本数）⇒ DB 读放大线性增长；
+- **租户维度限流与两级配额**（#179）：配额原语扩租户维度，先全局后租户两级预占，任一不足即归还任务并给**可判原因**；租户公平按租户欠账记账；租户上下文注入执行侧，缺租户沿用 `pgstore/tenant.go` 的 `ErrNoContext` 口径 fail-closed；
 - **血缘感知 GC + 增量归档**（#181）：保留判据成文（可机械执行）、血缘成环/悬空引用一律 fail-closed、删除走 tombstone 不物理消失、**默认不开启**；
 - **两套测试矩阵**（#174 / #175）：外部 Harness 六维度 × 四执行体的真实执行验收矩阵；Workspace/Artifact/控制面闸的组合故障矩阵（真 PG + 内存对照）。
+
+### 新增(cluster)：租户维度限流、两级配额与租户公平消费（#179）
+
+* externalharness: codex 协议判定收编 acpx/codexparse（tools#225 单源件）
+- scanCodexEvents 委托 codexparse.Scan（会话多键名/消息多形态/失败分类/
+  用量别名 + total_cost_usd 不冒充用量/坏行码点对齐，判据单源上游）
+- 本地 codexSession/codexMessage/codexFailure/codexUsageCounts/collectText/
+  truncateText 及其测试删除（契约测试单源在 codexparse 包）
+- 本函数只剩 whole-output 收拢政策（逐字段取最后非零值）+ delegate 映射
+  与完整性判定（runtime 侧强判据保留：部分产出不冒充完整成功）
+- 地板行 tools v0.18.0 随上游 tag 落地补 tidy
+* feat(cluster): 租户维度限流、两级配额与租户公平消费（runtime#179）
+两级判据（kernel QuotaStore 单源，不另写限流器）：
+- 先全局池（QuotaResource）后租户池（tenant:<id>:<resource> 键形，同一
+  QuotaStore 分账）；任一不足整单归还、不留半单（不超卖）
+- 拒绝原因可判且封闭词表：QuotaRejectGlobal（该扩容）vs QuotaRejectTenant
+  （调租户限额或等下一拍）；配额存储故障不是拒绝——错误上抛
+- 无租户声明（Task.Tenant 空 = 默认命名空间）只走全局池——既有单租户
+  配额行为逐字不变（零回归）
+观测与公平：
+- OnQuotaRejected 回调把拒绝（任务+租户+可判原因）交宿主进事件面
+- TenantFair（默认关）：批量认领候选按租户欠账排序消费（kernel
+  FairPicker 交错语义原样——首现序即消费优先级，不另写「谁欠最多」的
+  第二份判据）；欠账副本本地记账（进程内互斥），跨副本公平由宿主
+  持久化 Served（包级边界写明）
+租户上下文贯通：TaskIdentity/GateIdentity（#63）已有缝，本条不重复装配。
+测试（含变异反向验证，2 条全打红）：
+- 租户 A 占满自己的池 → A 新任务租户池拒（原因可判）且全局不留半单、
+  B 不受影响；全局先判顺序确定；无租户声明零回归；故障上抛
+- 公平序确定性序列：欠账深的先出、欠账追平方向可判（B=4>A=3 时 A 反超）
+- 修复过程钉住一个真 bug：FairPicker 的 Pick 按欠账比选人，直接当序数
+  分配会重复选同一租户——改为交错模拟取首现序（判据单源不复制）
+- 全量 cluster + pgstore（真 PG）绿
 
 ### 新增(pgstore)：归档/GC 判据与出口 + 保留期时戳列（#181）
 

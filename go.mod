@@ -6,6 +6,7 @@ require (
 	github.com/jackc/pgx/v5 v5.13.0
 	github.com/oagentkit/agent v0.17.1
 	github.com/oagentkit/guardx v0.31.0
+	github.com/oagentkit/tools v0.18.0
 	github.com/oekit/concurrency v0.45.0
 	github.com/oekit/pkg v0.76.0
 	github.com/oekit/workflow v0.11.6

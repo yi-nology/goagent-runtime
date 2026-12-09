@@ -1,0 +1,27 @@
+# HPA custom metrics 样例（runtime#180）：按任务板可领数伸缩。
+# 指标取数：Prometheus Adapter / KEDA 等把 /metrics-lite 的 ready_tasks
+# 接进 custom.metrics.k8s.io——本样例声明的是形态，不是适配器配置；
+# 缩容必须走 graceful（cluster 的 CloseGraceful；不为凑数硬杀）。
+apiVersion: autoscaling/v2
+kind: HorizontalPodAutoscaler
+metadata:
+  name: gak-cluster
+  namespace: gak
+spec:
+  scaleTargetRef:
+    apiVersion: apps/v1
+    kind: Deployment
+    name: gak-cluster
+  minReplicas: 1
+  maxReplicas: 6
+  behavior:
+    scaleDown:
+      stabilizationWindowSeconds: 120
+  metrics:
+    - type: External
+      external:
+        metric:
+          name: gak_ready_tasks
+        target:
+          type: AverageValue
+          averageValue: "5"

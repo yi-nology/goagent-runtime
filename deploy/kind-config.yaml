@@ -1,0 +1,7 @@
+# kind 验证集群（deploy/README.md §2 的验证环境；生产无关）。
+kind: Cluster
+apiVersion: kind.x-k8s.io/v1alpha4
+nodes:
+  - role: control-plane
+  - role: worker
+  - role: worker

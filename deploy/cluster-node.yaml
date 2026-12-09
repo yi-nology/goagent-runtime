@@ -1,0 +1,45 @@
+# cluster 多副本 Deployment（runtime#180 参考实现——示例不是能力包）。
+#
+# 三处与 CloseGraceful 的对接（判据在 cluster/cluster.go）：
+#   - terminationGracePeriodSeconds = 90s ≥ GAK_DRAIN_BUDGET(60s) + 收场余量；
+#     排空预算耗尽节点如实退出非 0（不静默成成功），k8s 记事件；
+#   - preStop sleep 5s：给 Service 摘流留传播窗（endpoints 更新有延迟）；
+#   - /readyz 在排空开始后翻 503：滚动更新时 Service 先摘流，再等在途收场。
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: gak-cluster
+  namespace: gak
+spec:
+  replicas: 2
+  selector:
+    matchLabels: { app: gak-cluster }
+  template:
+    metadata:
+      labels: { app: gak-cluster }
+    spec:
+      terminationGracePeriodSeconds: 90
+      containers:
+        - name: node
+          image: gak-cluster-k8s:dev
+          imagePullPolicy: IfNotPresent
+          env:
+            - name: GAK_PGREF_DSN
+              value: postgres://postgres:postgres@pg.gak.svc:5432/gakref?sslmode=disable
+            - { name: GAK_SCHEMA, value: public }
+            - { name: GAK_WORKERS, value: "2" }
+            - { name: GAK_DRAIN_BUDGET, value: 60s }
+            - { name: GAK_LISTEN, value: ":8080" }
+          ports: [{ containerPort: 8080 }]
+          readinessProbe:
+            httpGet: { path: /readyz, port: 8080 }
+            periodSeconds: 5
+          livenessProbe:
+            httpGet: { path: /healthz, port: 8080 }
+            periodSeconds: 10
+          resources:
+            requests: { cpu: 100m, memory: 128Mi }
+            limits: { memory: 512Mi }
+          lifecycle:
+            preStop:
+              exec: { command: ["sleep", "5"] }

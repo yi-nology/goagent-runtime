@@ -1,0 +1,12 @@
+# PDB：缩容/节点维护时保证排空能力不被一次性抽干。
+# minAvailable=1：至少留一个副本在接活（配合 CloseGraceful 的停认领语义，
+# 被缩的副本排空期间其余副本继续认领——任务不悬空）。
+apiVersion: policy/v1
+kind: PodDisruptionBudget
+metadata:
+  name: gak-cluster
+  namespace: gak
+spec:
+  minAvailable: 1
+  selector:
+    matchLabels: { app: gak-cluster }

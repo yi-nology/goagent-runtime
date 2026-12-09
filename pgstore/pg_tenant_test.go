@@ -13,6 +13,8 @@ package pgstore
 
 import (
 	"context"
+	"fmt"
+	"sync"
 	"testing"
 	"time"
 
@@ -386,5 +388,47 @@ INSERT INTO pgref_event (id, session_id, type) VALUES (1, 's', 'legacy');`
 	}
 	if got, err := evs.ListAfter(ctx, 0, 10); err != nil || len(got) != 1 {
 		t.Fatalf("默认流不得串入新租户事件，got %+v err=%v", got, err)
+	}
+}
+
+// TestEnsureSchemaConcurrentFirstBoot 多副本并发首发：k8s Deployment 两个
+// 副本同时起进程、同空 schema 并发 EnsureSchema（runtime#180 实测）——
+// 并发 DDL 会撞 pg_type 唯一索引（SQLSTATE 23505，IF NOT EXISTS 只挡
+// 「表已存在」挡不住「正在建」）。咨询锁串行化后必须全部成功。
+// （反向形态说明：无锁变异未必稳定复现竞态——它依赖事务交错时机；本用例
+// 钉的是「并发首发安全」这条契约本身，锁是判定面的实现。）
+func TestEnsureSchemaConcurrentFirstBoot(t *testing.T) {
+	dsn := requireDSN(t)
+	admin := basePool(t, dsn)
+	ctx := context.Background()
+	// schema 不预建：EnsureSchema 的契约就是「缺了就地补建」（k8s 自定义
+	// GAK_SCHEMA 首发没有人先建 schema）。
+	schema := fmt.Sprintf("gak_concboot_%d", time.Now().UnixNano())
+	t.Cleanup(func() { _ = DropSchema(ctx, admin, schema) })
+
+	const n = 8
+	errs := make([]error, n)
+	var wg sync.WaitGroup
+	start := make(chan struct{})
+	for i := 0; i < n; i++ {
+		wg.Add(1)
+		go func(i int) {
+			defer wg.Done()
+			<-start
+			errs[i] = EnsureSchema(ctx, admin, schema)
+		}(i)
+	}
+	close(start)
+	wg.Wait()
+	for i, err := range errs {
+		if err != nil {
+			t.Fatalf("并发首发第 %d 路失败（咨询锁应串行化 DDL）: %v", i, err)
+		}
+	}
+	// 收口：并发建出来的 schema 真的可用。
+	pool := schemaPool(t, dsn, schema)
+	if _, err := pool.Exec(ctx,
+		"INSERT INTO pgref_event_watermark (tenant, committed) VALUES ('probe', 0) ON CONFLICT DO NOTHING"); err != nil {
+		t.Fatalf("并发 EnsureSchema 后 schema 不可用: %v", err)
 	}
 }

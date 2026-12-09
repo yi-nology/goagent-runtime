@@ -383,6 +383,22 @@ func EnsureSchema(ctx context.Context, pool *pgxpool.Pool, schema string) error 
 		return errors.Newf("pgstore: 非法的 schema 名 %q（须匹配 ^[a-z_][a-z0-9_]*$）", schema)
 	}
 	return runTx(ctx, pool, func(tx pgx.Tx) error {
+		// schema 级咨询锁：多副本**并发首发**（k8s Deployment 两个副本同时
+		// 起进程，runtime#180 实测）会在这里撞 PostgreSQL 的并发 DDL 竞态
+		//（CREATE TABLE IF NOT EXISTS 并发执行 ⇒ pg_type 唯一索引冲突
+		// SQLSTATE 23505）——IF NOT EXISTS 只挡「表已存在」，挡不住「正在建」。
+		// 锁键含 schema 名：不同 schema（CI 并行用例各建各的）互不阻塞。
+		if _, err := tx.Exec(ctx,
+			"SELECT pg_advisory_xact_lock(hashtext('pgstore:ensureschema'), hashtext($1))", schema); err != nil {
+			return errors.Wrapf(err, "pgstore: schema 咨询锁失败（schema %s）", schema)
+		}
+		// 缺 schema 就地补建（幂等）：EnsureSchema 的契约是「这个 schema 可用」
+		//——k8s 参考部署自定义 GAK_SCHEMA 时不会有人先跑 NewSchema（#180 实测
+		// SQLSTATE 3F000「no schema has been selected to create in」）。锁内执行
+		// ⇒ 并发首发也只有一路真的建。
+		if _, err := tx.Exec(ctx, "CREATE SCHEMA IF NOT EXISTS "+schema); err != nil {
+			return errors.Wrapf(err, "pgstore: 建 schema 失败（schema %s）", schema)
+		}
 		if _, err := tx.Exec(ctx, "SET LOCAL search_path TO "+schema); err != nil {
 			return errors.Wrapf(err, "pgstore: 指定 search_path 失败（schema %s）", schema)
 		}

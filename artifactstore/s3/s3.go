@@ -30,8 +30,6 @@ package s3store
 
 import (
 	"context"
-	"crypto/sha256" // 流式摘要（io.Copy 增量），非流式场景走 oekit/pkg/encoding.Sha256Hex
-	"encoding/hex"
 	"encoding/json"
 	"io"
 	"net/http"
@@ -210,8 +208,8 @@ func (s *Store) stage(ctx context.Context, content io.Reader) (*os.File, int64, 
 	if err != nil {
 		return nil, 0, artifact.Digest{}, errors.Wrap(err, "artifactstore/s3: 创建暂存文件")
 	}
-	hasher := sha256.New()
-	size, copyErr := io.Copy(io.MultiWriter(file, hasher), content)
+	// 单遍 tee 摘要单源 encoding.Sha256Tee（oekit/pkg#723）。
+	size, digestHex, copyErr := encoding.Sha256Tee(content, file)
 	if copyErr != nil {
 		file.Close()
 		os.Remove(file.Name())
@@ -224,7 +222,7 @@ func (s *Store) stage(ctx context.Context, content io.Reader) (*os.File, int64, 
 	}
 	return file, size, artifact.Digest{
 		Algorithm: artifact.AlgorithmSHA256,
-		Value:     hex.EncodeToString(hasher.Sum(nil)),
+		Value:     digestHex,
 	}, nil
 }
 
@@ -256,13 +254,14 @@ func (s *Store) Get(ctx context.Context, ref artifact.Ref) (io.ReadCloser, error
 	if err != nil {
 		return nil, errors.Wrap(err, "artifactstore/s3: 创建校验暂存文件")
 	}
-	hasher := sha256.New()
-	if _, err := io.Copy(io.MultiWriter(file, hasher), out.Body); err != nil {
+	// 下载方向同样单遍 tee 摘要（oekit/pkg#723）。
+	_, digestHex, err := encoding.Sha256Tee(out.Body, file)
+	if err != nil {
 		file.Close()
 		os.Remove(file.Name())
 		return nil, errors.Wrap(err, "artifactstore/s3: 校验内容")
 	}
-	actual := artifact.Digest{Algorithm: artifact.AlgorithmSHA256, Value: hex.EncodeToString(hasher.Sum(nil))}
+	actual := artifact.Digest{Algorithm: artifact.AlgorithmSHA256, Value: digestHex}
 	if !ref.Digest.Equal(actual) {
 		file.Close()
 		os.Remove(file.Name())

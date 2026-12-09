@@ -96,21 +96,14 @@ type queryRower interface {
 // 与 Store 契约同口径）；Payload nil 归一为空对象（列 NOT NULL，往返不
 // 引入 NULL 态）。
 func normalizeEvent(ev eventbus.Event) eventbus.Event {
-	if ev.Level == "" {
-		ev.Level = "info"
-	}
-	if ev.Payload == nil {
-		ev.Payload = map[string]any{}
-	}
-	return ev
+	// 存储落库口径单源 eventbus.Normalize（yi-nology/goagent-kernel#653，
+	// 与 DurablePublisher.Publish 同款判据——词表主人出结论，适配器不再留副本）。
+	return eventbus.Normalize(ev)
 }
 
 // stepIDArg Event.StepID（*uint64）→ BIGINT 参数（pgx 整形绑定走 int64）。
 func stepIDArg(p *uint64) any {
-	if p == nil {
-		return nil
-	}
-	return int64(*p)
+	return eventbus.StepIDArg(p)
 }
 
 // PublishInTx 在调用方事务内发布一条事件（Outbox 形态的写侧入口，#264）。

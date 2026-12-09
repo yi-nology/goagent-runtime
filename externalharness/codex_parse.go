@@ -6,6 +6,7 @@ import (
 	"strconv"
 	"strings"
 
+	"github.com/oekit/pkg/convert"
 	"github.com/oekit/pkg/errors"
 
 	"github.com/yi-nology/goagent-kernel/delegate"
@@ -262,18 +263,10 @@ func codexUsageCounts(obj map[string]any) (Usage, bool) {
 	return Usage{}, false
 }
 
-// asInt64 JSON 数值（float64）→ int64。
+// asInt64 JSON 数值 → int64——单源 convert.AnyToInt64OK（oekit/pkg#721，
+// 「转换不了」与「转换成了 0」分得开；超集口径随单源生效）。
 func asInt64(v any) (int64, bool) {
-	switch n := v.(type) {
-	case float64:
-		return int64(n), true
-	case int64:
-		return n, true
-	case int:
-		return int64(n), true
-	default:
-		return 0, false
-	}
+	return convert.AnyToInt64OK(v)
 }
 
 // collectText 把 response.output / content 这类嵌套结构里的文本拼起来。

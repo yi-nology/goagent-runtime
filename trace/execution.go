@@ -1,7 +1,6 @@
 package trace
 
 import (
-	"fmt"
 	"maps"
 	"slices"
 	"strings"
@@ -9,6 +8,7 @@ import (
 
 	"github.com/oekit/pkg/errors"
 
+	"github.com/oekit/pkg/convert"
 	"github.com/yi-nology/goagent-kernel/contract"
 	"github.com/yi-nology/goagent-kernel/cost"
 	"github.com/yi-nology/goagent-kernel/delegate"
@@ -555,37 +555,23 @@ func recoverable(status string) bool {
 	return !terminalStatus(status)
 }
 
-// terminalStatus 判状态是否终态：contract 词表 + delegate 生命周期同义值
-// （外部执行结果可能直接带 `completed`/`timeout` 等 delegate 词）。
+// terminalStatus 判状态是否终态：contract 词表单源 + delegate 生命周期
+// 词表（外部执行结果可能直接带 `completed`/`timeout` 等 delegate 词）。
+// 终态判定收编词表主人本尊：delegate 词用 Lifecycle.Terminal（kernel#652），
+// contract 词用 IsTerminalStatus——本地不再手拼第二张合并终态表。
 func terminalStatus(status string) bool {
 	if contract.IsTerminalStatus(status) {
 		return true
 	}
-	switch status {
-	case string(delegate.LifecycleCompleted), string(delegate.LifecycleFailed),
-		string(delegate.LifecycleTimeout), string(delegate.LifecycleCancelled),
-		string(delegate.LifecycleRejected), string(delegate.LifecycleUnsupported):
-		return true
-	default:
-		return false
-	}
+	return delegate.Lifecycle(status).Valid() && delegate.Lifecycle(status).Terminal()
 }
 
-// traceStatus 把 delegate 生命周期映射到 contract 终态词（Trace 读面统一用
-// 一套状态词；`completed` 在 contract 里对应的就是 succeeded）。
+// traceStatus 把 delegate 生命周期映射到 contract 状态词（Trace 读面统一用
+// 一套状态词）。映射单源 delegate.ToContractStatus（kernel#652：词表主人出
+// 结论——completed→succeeded、failed/rejected/unsupported→failed、
+// timeout→timed_out、cancelled→cancelled、非终局→running）。
 func traceStatus(l delegate.Lifecycle) string {
-	switch l {
-	case delegate.LifecycleCompleted:
-		return contract.StatusSucceeded
-	case delegate.LifecycleFailed, delegate.LifecycleRejected, delegate.LifecycleUnsupported:
-		return contract.StatusFailed
-	case delegate.LifecycleTimeout:
-		return contract.StatusTimedOut
-	case delegate.LifecycleCancelled:
-		return contract.StatusCancelled
-	default:
-		return contract.StatusRunning
-	}
+	return delegate.ToContractStatus(l)
 }
 
 // usageSummaryOf 单个 Run 的用量读数（含外部执行结果的可知性）。
@@ -638,35 +624,15 @@ func payloadInt64(payload map[string]any, key string) int64 {
 	if payload == nil {
 		return 0
 	}
-	return anyToInt64(payload[key])
+	return convert.AnyToInt64(payload[key])
 }
 
 func payloadBool(payload map[string]any, key string) (bool, bool) {
-	v, ok := payload[key]
-	if !ok {
-		return false, false
-	}
-	b, ok := v.(bool)
-	return b, ok
+	return convert.MapGetBool(payload, key)
 }
 
 func payloadStringMap(payload map[string]any, key string) map[string]string {
-	raw, ok := payload[key].(map[string]any)
-	if !ok {
-		if direct, ok := payload[key].(map[string]string); ok {
-			return maps.Clone(direct)
-		}
-		return nil
-	}
-	out := make(map[string]string, len(raw))
-	for k, v := range raw {
-		if s, ok := v.(string); ok {
-			out[k] = s
-		} else {
-			out[k] = fmt.Sprint(v)
-		}
-	}
-	return out
+	return convert.MapGetStringMap(payload, key)
 }
 
 // FromHarnessEvent 把外部 Harness 的 Finished 事件映射成统一的执行结果事件。

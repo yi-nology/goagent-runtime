@@ -5,11 +5,11 @@ go 1.27.4
 require (
 	github.com/jackc/pgx/v5 v5.13.0
 	github.com/oagentkit/agent v0.17.1
-	github.com/oagentkit/guardx v0.30.1
-	github.com/oekit/concurrency v0.44.1
-	github.com/oekit/pkg v0.74.1
+	github.com/oagentkit/guardx v0.31.0
+	github.com/oekit/concurrency v0.45.0
+	github.com/oekit/pkg v0.76.0
 	github.com/oekit/workflow v0.11.6
-	github.com/yi-nology/goagent-kernel v0.90.0
+	github.com/yi-nology/goagent-kernel v0.92.0
 	modernc.org/sqlite v1.61.0
 )
 
@@ -26,6 +26,7 @@ require (
 	golang.org/x/sync v0.25.0 // indirect
 	golang.org/x/sys v0.50.0 // indirect
 	golang.org/x/text v0.44.0 // indirect
+	golang.org/x/time v0.14.0 // indirect
 	modernc.org/libc v1.79.0 // indirect
 	modernc.org/mathutil v1.7.1 // indirect
 	modernc.org/memory v1.12.1 // indirect

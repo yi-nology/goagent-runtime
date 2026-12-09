@@ -7,6 +7,7 @@ import (
 	"time"
 
 	"github.com/oekit/pkg/errors"
+	"github.com/oekit/pkg/stringx"
 	"github.com/oekit/pkg/procx"
 
 	"github.com/yi-nology/goagent-kernel/delegate"
@@ -166,8 +167,5 @@ func (c *CLIAdapter) probe(ctx context.Context, args []string) (RunOutput, error
 }
 
 func firstLine(s string) string {
-	if i := strings.IndexByte(s, '\n'); i >= 0 {
-		s = s[:i]
-	}
-	return strings.TrimSpace(s)
+	return stringx.FirstLine(s)
 }

@@ -32,11 +32,11 @@ cluster 形态的**执行引擎**是 `agentloop.Loop`（`cluster/worker.go:158`
 | S1b | Run 身份（执行身份取源） | workflow 的执行身份 = 调用方给的稳定 runID；cluster 的执行身份 = **每次执行新铸** | `workflow/events.go:53`、`workflow/engine.go:200` | `agentloop/events.go:24`、`agentloop/loop.go:370` | **分立** |
 | S2 | Checkpoint 恢复 | 打断后两侧都**不落终态快照**；同 ID 再执行从已落快照续跑（已完成工作不重做）；快照序号严格递增 | `workflow/engine.go:385`、`workflow/engine.go:442`、`workflow/state.go:131` | `cluster/worker.go:518`、`cluster/worker.go:528`、`agentloop/loop.go:300` | 一致 |
 | S3 | 取消（执行中断） | 中断后两侧快照都停在**非终态 running**，工作可续跑 | `workflow/exec.go:65`、`workflow/exec.go:66` | `cluster/worker.go:532`、`cluster/worker.go:536` | 一致 |
-| S3b | 取消（中断的读面与事件面） | workflow 读面 `interrupted` 且**不出**终态事件；cluster 读面 `failed` 且**出** `agent.session_status{failed}` | `workflow/exec.go:68`、`workflow/exec.go:71` | `agentloop/loop.go:431`、`agentloop/loop.go:432`、`cluster/cluster.go:624` | **分立** |
+| S3b | 取消（中断的读面与事件面） | workflow 读面 `interrupted` 且**不出**终态事件；cluster 读面 `failed` 且**出** `agent.session_status{failed}` | `workflow/exec.go:68`、`workflow/exec.go:71` | `agentloop/loop.go:431`、`agentloop/loop.go:432`、`cluster/cluster.go:735` | **分立** |
 | S3c | 取消（会话级显式取消） | 控制面 cancel 信号**只有 cluster 面有**，落 `cancelled` 终态 | `workflow/engine.go:53` | `agentloop/control_loop.go:26`、`agentloop/control_loop.go:91`、`cluster/worker.go:369` | **分立** |
 | S4 | 挂起与审批 | 挂起是**非终态**（`waiting_approval`）；恢复锚点必须精确匹配；挂起 ≠ 完成（任务归还不 Complete） | `workflow/exec.go:258`、`workflow/exec.go:295`、`workflow/gate.go:149` | `cluster/worker.go:410`、`cluster/worker.go:427`、`cluster/approve.go:46`、`agentloop/approval.go:118` | 一致 |
 | S5 | 陈旧拒绝 | 陈旧锚点 **fail-closed**：不落决策、不施加副作用、原挂起仍可恢复；并发决策单赢家 | `workflow/gate.go:131`、`workflow/gate.go:127` | `agentloop/approval.go:142`、`cluster/approve.go:60`、`cluster/approve.go:93` | 一致 |
-| S6 | 事件读面 | 每个事件载荷都带 `run_id`；收尾事件都带 `status`，取值同出自 contract 词表 | `workflow/events.go:53`、`workflow/events.go:74`、`workflow/exec.go:53` | `cluster/cluster.go:138`、`cluster/cluster.go:668`、`agentloop/events.go:48` | 一致 |
+| S6 | 事件读面 | 每个事件载荷都带 `run_id`；收尾事件都带 `status`，取值同出自 contract 词表 | `workflow/events.go:53`、`workflow/events.go:74`、`workflow/exec.go:53` | `cluster/cluster.go:137`、`cluster/cluster.go:668`、`agentloop/events.go:48` | 一致 |
 | S6b | 事件读面（类型词表） | 事件类型族不共享：`workflow_*` vs `agent.*` | `workflow/events.go:16` | `agentloop/loop.go:74` | **分立** |
 | S7 | 产物失效 | 只有 workflow 面有产物失效读面（K-03 失效传播，投影 kernel `sop.Invalidate`） | `workflow/artifact.go:39`、`workflow/artifact.go:65`、`workflow/artifact.go:36` | `cluster/worker.go:158` | **分立** |
 | S8 | 终态口径 | 同一输入形状，两侧收口到**同一个状态词**，且同属 contract 的终态类 | `workflow/exec.go:53`、`workflow/exec.go:74`、`workflow/engine.go:449` | `agentloop/loop.go:511`、`agentloop/loop.go:431`、`cluster/cluster.go:632` | 一致 |
@@ -73,7 +73,7 @@ cluster 形态的**执行引擎**是 `agentloop.Loop`（`cluster/worker.go:158`
   终态（ctx 已取消时不提交）。
 - **边界**：**持久面共享**（两侧快照都停在非终态，见 S3）；**读面与事件面分立**。
   cluster 侧的执行中断**没有结果事件**——等待方 `Cluster.Wait`
-  （`cluster/cluster.go:565`）会等到超时（`cluster/cluster.go:624`），
+  （`cluster/cluster.go:565`）会等到超时（`cluster/cluster.go:735`），
   因为那不是「这次执行失败了」，而是「这次执行没跑完，别的副本会接手」。
 
 ### S3c 会话级显式取消（分立）
@@ -93,7 +93,7 @@ cluster 形态的**执行引擎**是 `agentloop.Loop`（`cluster/worker.go:158`
 - **分立点**：事件**类型名**。
 - workflow 面用 `workflow_*` 族（`workflow/events.go:16`），cluster 面的执行
   引擎用 `agent.*` 族（`agentloop/loop.go:74`），cluster 另有结果事件
-  `session.result`（`cluster/cluster.go:138`）。
+  `session.result`（`cluster/cluster.go:137`）。
 - **边界**：**载荷键共享**（`run_id`、`status`，见 S6）；**类型词表分立**——
   这是 ADR-0011 的既定分立，不合并。
 
@@ -137,11 +137,11 @@ S1|一致|workflow/engine.go:200,workflow/state.go:72,workflow/events.go:53|clus
 S1b|分立|workflow/events.go:53,workflow/engine.go:200|agentloop/events.go:24,agentloop/loop.go:370|TestSharedRunIdentitySameAcrossFaces|./cluster/|内存|执行身份取源分立：workflow 复用稳定 runID，cluster 每次执行新铸（Trace 的 Session→Run 两级锚点）；会话身份仍共享
 S2|一致|workflow/engine.go:385,workflow/engine.go:442,workflow/state.go:131|cluster/worker.go:518,cluster/worker.go:528,agentloop/loop.go:300|TestSharedCheckpointResumeSameAcrossFaces|./cluster/|内存|打断不落终态快照、同 ID 续跑不重做已完成工作、快照序号严格递增，三点两侧同款
 S3|一致|workflow/exec.go:65,workflow/exec.go:66|cluster/worker.go:532,cluster/worker.go:536|TestSharedCancelLeavesWorkResumableOnBothFaces|./cluster/|内存|执行中断两侧都只保留可续跑状态、不落终态
-S3b|分立|workflow/exec.go:68,workflow/exec.go:71|agentloop/loop.go:431,agentloop/loop.go:432,cluster/cluster.go:624|TestSharedCancelReadFaceDiverges|./cluster/|内存|读面状态词与终态事件分立：workflow 是 interrupted 且不出终态事件；cluster 是 failed 且出 session_status failed；cluster 侧中断不出结果事件，等待方按超时收口
+S3b|分立|workflow/exec.go:68,workflow/exec.go:71|agentloop/loop.go:431,agentloop/loop.go:432,cluster/cluster.go:735|TestSharedCancelReadFaceDiverges|./cluster/|内存|读面状态词与终态事件分立：workflow 是 interrupted 且不出终态事件；cluster 是 failed 且出 session_status failed；cluster 侧中断不出结果事件，等待方按超时收口
 S3c|分立|workflow/engine.go:53|agentloop/control_loop.go:26,agentloop/control_loop.go:91,cluster/worker.go:369|TestSharedSessionLevelCancelOnlyOnClusterFace|./cluster/|内存|控制面取消只有 cluster 面有并落 cancelled 终态；workflow 装配面无控制面接缝，中断永远停在 running
 S4|一致|workflow/exec.go:258,workflow/exec.go:295,workflow/gate.go:149|cluster/worker.go:410,cluster/worker.go:427,cluster/approve.go:46,agentloop/approval.go:118|TestSharedSuspensionApprovalSameAcrossFaces,TestPGSharedSuspensionAndStaleDecisionAcrossFaces|./cluster/|内存+PG|挂起是非终态、恢复锚点精确匹配、挂起不等于完成（任务归还不 Complete），两侧同款
 S5|一致|workflow/gate.go:131,workflow/gate.go:127|agentloop/approval.go:142,cluster/approve.go:60,cluster/approve.go:93|TestSharedStaleDecisionRejectedOnBothFaces,TestPGSharedSuspensionAndStaleDecisionAcrossFaces,TestPGSharedConcurrentDecisionSingleWinnerAcrossFaces|./cluster/|内存+PG|陈旧锚点 fail-closed：不落决策、不施加副作用、原挂起仍可恢复；并发决策单赢家（workflow 靠快照序号、cluster 靠任务认领）
-S6|一致|workflow/events.go:53,workflow/events.go:74,workflow/exec.go:53|cluster/cluster.go:138,cluster/cluster.go:668,agentloop/events.go:48|TestSharedEventShapeCarriesRunIdentity|./cluster/|内存|载荷共享 run_id 与 status 键；收尾事件都带 status 且同取 contract 词表
+S6|一致|workflow/events.go:53,workflow/events.go:74,workflow/exec.go:53|cluster/cluster.go:137,cluster/cluster.go:668,agentloop/events.go:48|TestSharedEventShapeCarriesRunIdentity|./cluster/|内存|载荷共享 run_id 与 status 键；收尾事件都带 status 且同取 contract 词表
 S6b|分立|workflow/events.go:16|agentloop/loop.go:74|TestSharedEventShapeCarriesRunIdentity|./cluster/|内存|事件类型族不共享：workflow_ 族对 agent. 族（ADR-0011 既定分立，不合并）
 S7|分立|workflow/artifact.go:39,workflow/artifact.go:65,workflow/artifact.go:36|cluster/worker.go:158|TestSharedArtifactInvalidationOnlyOnWorkflowFace|./cluster/|内存|产物失效是 workflow 执行模型独有能力（投影 kernel sop.Invalidate）；cluster 执行引擎装配面无产物接缝，无对应判据与重开面
 S8|一致|workflow/exec.go:53,workflow/exec.go:74,workflow/engine.go:449|agentloop/loop.go:511,agentloop/loop.go:431,cluster/cluster.go:632|TestSharedTerminalStatusVocabulary|./cluster/|内存|同一输入形状两侧收口到同一状态词，且同属 contract 的终态类

@@ -4,10 +4,10 @@ import (
 	"encoding/json"
 	"fmt"
 	"slices"
-	"strings"
 	"time"
 
 	"github.com/oekit/pkg/encoding"
+	"github.com/oekit/pkg/envx"
 	"github.com/oekit/pkg/errors"
 
 	"github.com/oagentkit/guardx/sandbox"
@@ -403,53 +403,31 @@ func (s Spec) sessionSpec(resolved []string) (containerbackend.SessionSpec, erro
 	return spec, nil
 }
 
-// validateEnv 判环境变量声明：每条 K=V、键非空且无首尾空白、键不重复
-// （K=V 形态判据单源在 internal/ident）。错误文案只报键与序号——值可能是
-// 宿主误放进去的机密。
+// validateEnv 判环境变量声明：每条 K=V、键非空且无首尾空白、键不重复。
+// 判据单源 envx.ValidateKVList（oekit/pkg#722，原 internal/ident.CheckKVEntry
+// 上层的清单纪律）；哨兵映射回本包 ErrInvalidSpec，文案只报键与序号——值
+// 可能是宿主误放进去的机密（envx 同判据）。
 func validateEnv(entries []string) error {
-	seen := make(map[string]bool, len(entries))
-	for i, kv := range entries {
-		k, ok := ident.CheckKVEntry(kv)
-		if !ok {
-			return errors.Wrap(ErrInvalidSpec, fmt.Sprintf(
-				"workspace: 第 %d 条环境变量不是合法的 K=V 形态", i+1))
-		}
-		if seen[k] {
-			return errors.Wrap(ErrInvalidSpec, fmt.Sprintf(
-				"workspace: 环境变量键 %q 重复（不静默覆盖）", k))
-		}
-		seen[k] = true
+	if err := envx.ValidateKVList("workspace", entries); err != nil {
+		return errors.Wrap(ErrInvalidSpec, err.Error())
 	}
 	return nil
 }
 
 // mergeEnv 合并声明环境与凭证解析环境：键冲突即拒绝（不静默覆盖），返回
-// 按整条排序的确定性结果。错误文案不携带值。
+// 按整条排序的确定性结果——判据单源 envx.MergeKVNoOverride（oekit/pkg#722）；
+// 哨兵映射回本包（冲突 ⇒ ErrEnvConflict，形态 ⇒ ErrInvalidSpec），文案不携值。
 func mergeEnv(base, resolved []string) ([]string, error) {
 	if err := validateEnv(base); err != nil {
 		return nil, err
 	}
-	seen := make(map[string]bool, len(base)+len(resolved))
-	for _, kv := range base {
-		k, _, _ := strings.Cut(kv, "=")
-		seen[k] = true
-	}
-	out := make([]string, 0, len(base)+len(resolved))
-	out = append(out, base...)
-	for i, kv := range resolved {
-		if _, ok := ident.CheckKVEntry(kv); !ok {
-			return nil, errors.Wrap(ErrInvalidSpec, fmt.Sprintf(
-				"workspace: 凭证解析出的第 %d 条环境变量不是合法的 K=V 形态", i+1))
+	out, err := envx.MergeKVNoOverride(base, resolved)
+	if err != nil {
+		if errors.Is(err, envx.ErrDuplicateKey) {
+			return nil, errors.Wrap(ErrEnvConflict, err.Error())
 		}
-		k, _, _ := strings.Cut(kv, "=")
-		if seen[k] {
-			return nil, errors.Wrap(ErrEnvConflict, fmt.Sprintf(
-				"workspace: 凭证与声明都提供了环境变量键 %q（不静默覆盖）", k))
-		}
-		seen[k] = true
-		out = append(out, kv)
+		return nil, errors.Wrap(ErrInvalidSpec, err.Error())
 	}
-	slices.Sort(out)
 	return out, nil
 }
 

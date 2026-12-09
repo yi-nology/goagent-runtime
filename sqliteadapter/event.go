@@ -97,21 +97,14 @@ func (s *Store) Events() *EventStore { return &EventStore{exec: s.execBase()} }
 // （unixepoch('subsec')，跨进程共享的事实），零值由 INSERT 的 COALESCE 落到
 // 存储时钟上。输入侧 ID 一律清零（游标由水位行铸造）。
 func normalizeEvent(ev eventbus.Event) eventbus.Event {
-	if ev.Level == "" {
-		ev.Level = "info"
-	}
-	if ev.Payload == nil {
-		ev.Payload = map[string]any{}
-	}
-	return ev
+	// 存储落库口径单源 eventbus.Normalize（yi-nology/goagent-kernel#653，
+	// 与 DurablePublisher.Publish 同款判据——词表主人出结论，适配器不再留副本）。
+	return eventbus.Normalize(ev)
 }
 
 // stepIDArg Event.StepID（*uint64）→ INTEGER 参数（NULL 走 nil）。
 func stepIDArg(p *uint64) any {
-	if p == nil {
-		return nil
-	}
-	return int64(*p)
+	return eventbus.StepIDArg(p)
 }
 
 // encodeEventPayload 载荷序列化成 JSON 文本（列是 TEXT NOT NULL）。

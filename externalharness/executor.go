@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"github.com/oekit/pkg/errors"
+	"github.com/oekit/pkg/slicex"
 
 	"github.com/yi-nology/goagent-kernel/delegate"
 )
@@ -278,12 +279,7 @@ func applyProcessFacts(out RunOutput, receipt *delegate.Receipt, result *delegat
 }
 
 func appendOnce(items []string, item string) []string {
-	for _, existing := range items {
-		if existing == item {
-			return items
-		}
-	}
-	return append(items, item)
+	return slicex.AppendIfAbsent(items, item)
 }
 
 func joinReason(parts ...string) string {

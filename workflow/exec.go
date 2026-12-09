@@ -10,6 +10,7 @@ import (
 
 	"github.com/yi-nology/goagent-kernel/checkpoint"
 	"github.com/yi-nology/goagent-kernel/contract"
+	"github.com/yi-nology/goagent-kernel/sop"
 )
 
 // errGateSuspended 内部控制流：人工闸已提交挂起快照，本次执行到此为止。
@@ -457,12 +458,25 @@ func (e *Engine) abortOrSkip(ctx context.Context, st *runState, n Node, attempt 
 }
 
 // recordNodeFailure 记录节点失败并返回是否按 skip 策略收口。
+//
+// 失败处置判据单源 kernel sop.DecideFailure（#656 三节 F）：本地
+// ErrorPolicy 词表与 sop.FailurePolicy 同词（abort/skip，字面量对译），
+// 在重试额度用尽的时刻把「按策略收口」的裁决交给词表主人。语义分歧
+// （有意保留，godoc 记录）：workflow 执行器对**任何策略**都先重试满
+// MaxAttempts 额度再收口，sop 的 FailRetry 才重试——收编的是处置判据
+// 与词表，不是重试触发判据（后者是本引擎的执行器力学）。
 func (e *Engine) recordNodeFailure(ctx context.Context, st *runState, n Node, attempt int, cause error) bool {
-	policy := n.OnError
-	if policy == "" {
-		policy = PolicyAbort
+	decision, derr := sop.DecideFailure(sop.Step{
+		ID:            sop.StepID(n.ID),
+		FailurePolicy: sop.FailurePolicy(n.OnError), // 词表对译：abort/skip 同字面量
+		MaxAttempts:   attempt,                      // 额度已在 runAttempts 用尽（attemptsUsed=已用次数）
+	}, attempt)
+	if derr != nil {
+		// 策略词表已在 validateNode 挡住（abort/skip），这里防御：判据失败
+		// 保守回落 abort（与 sop 策略零值口径一致），不静默吞。
+		decision = sop.FailureDecision{Action: sop.ActionAbort, Reason: "判据失败保守回落 abort"}
 	}
-	skip := policy == PolicySkip
+	skip := decision.Action == sop.ActionSkip
 
 	st.mu.Lock()
 	st.attempts[n.ID] = attempt

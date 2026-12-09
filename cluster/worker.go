@@ -456,14 +456,15 @@ func (env *execEnv) reserveQuota(ctx context.Context, task taskboard.Task) (func
 const maxLeaseCleanupTimeout = 5 * time.Second
 
 // cleanupContext 构造收场阶段的有界上下文：脱离父 ctx 的取消信号（停机/租约
-// 失格后仍须完成收场），经 async.DetachedContext 保留 values 并触发全局
-// ContextEnricher（对齐 kernel v0.89.0），同时绑定明确截止上界（kernel v0.87.0 #614）。
+// 失格后仍须完成收场），保留 values 与观测富化、并绑定明确截止上界——
+// 判据单源 async.DetachedWithTimeout（oekit/concurrency#459，收场两步拼装
+// 的单源化；TTL 钳制策略由本调用方定：以 min(ttl, maxLeaseCleanupTimeout) 为界）。
 func cleanupContext(ctx context.Context, ttl time.Duration) (context.Context, context.CancelFunc) {
 	timeout := maxLeaseCleanupTimeout
 	if ttl > 0 && ttl < timeout {
 		timeout = ttl
 	}
-	return context.WithTimeout(async.DetachedContext(ctx), timeout)
+	return async.DetachedWithTimeout(ctx, timeout)
 }
 
 func closeLease(ctx context.Context, lease kw.LeaseSession, ttl time.Duration) {

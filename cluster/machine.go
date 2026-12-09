@@ -568,22 +568,12 @@ func (e *RemoteExecutor) CloseGraceful(ctx context.Context) error {
 	// 排空信号：执行槽不再领新活，在途的执行自然收场后退出循环。
 	// 心跳槽也随它退（排空中的执行机马上要下线，续不续心跳无意义）。
 	close(e.drainCh)
-	drained := make(chan struct{})
-	async.GoSafeLabeled("cluster.remote_graceful_drain", func() {
-		e.slotWg.Wait()
-		close(drained)
-	})
-	var drainErr error
-	select {
-	case <-drained:
-	case <-ctx.Done():
-		// 超时回落取消语义：在途封口（与 Close 同路径），任务留待接管。
-		drainErr = errors.Wrap(ctx.Err(), "cluster: 执行机优雅收尾超时，已回落取消语义（在途封口，任务待接管）")
-		if e.cancel != nil {
-			e.cancel()
-		}
-		<-drained
-	}
+	drainErr := awaitGracefulDrain(ctx, "cluster.remote_graceful_drain", "cluster: 执行机",
+		&e.slotWg, func() {
+			if e.cancel != nil {
+				e.cancel()
+			}
+		})
 	if e.cancel != nil {
 		e.cancel()
 	}

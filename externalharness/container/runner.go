@@ -2,11 +2,11 @@ package container
 
 import (
 	"context"
-	"os"
 	"strings"
 	"time"
 
 	"github.com/oekit/pkg/encoding"
+	"github.com/oekit/pkg/envx"
 	"github.com/oekit/pkg/errors"
 
 	"github.com/oagentkit/guardx/sandbox"
@@ -138,29 +138,13 @@ func (r *Runner) Run(ctx context.Context, inv externalharness.Invocation) (exter
 	return out, nil
 }
 
-// resolveEnv Adapter Env 白名单 → 字面 K=V。
+// resolveEnv Adapter Env 白名单 → 字面 K=V——判据单源 envx.ResolveWhitelist
+//（oekit/pkg#722：含 = 视为具形条目原样透传，取不到静默跳过）。
 func (r *Runner) resolveEnv(ctx context.Context, inv externalharness.Invocation) ([]string, error) {
 	if r.cfg.ResolveEnv != nil {
 		return r.cfg.ResolveEnv(ctx, inv)
 	}
-	host := make(map[string]string)
-	for _, kv := range os.Environ() {
-		k, v, ok := strings.Cut(kv, "=")
-		if ok {
-			host[k] = v
-		}
-	}
-	out := make([]string, 0, len(inv.Env))
-	for _, entry := range inv.Env {
-		if strings.Contains(entry, "=") {
-			out = append(out, entry)
-			continue
-		}
-		if v, ok := host[entry]; ok {
-			out = append(out, entry+"="+v)
-		}
-	}
-	return out, nil
+	return envx.ResolveWhitelist(inv.Env), nil
 }
 
 // stableExecutionID 委派身份 → 合法标签值（容器资源名/幂等键用）。

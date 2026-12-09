@@ -11,3 +11,4 @@
 docs/acceptance-paths.yaml    # 指向 kernel 仓（README.md 正文已写明「kernel 的」）
 docs/api-compat.md            # 指向 kernel 仓（ADR-0006 正文已写明「kernel 的」）
 chat/openai                   # ADR-0003 里的假设包名（「在本仓加 chat/openai 这类包」）
+docs/api-surface-v1.0.md      # 尚未生成的 1.0 符号面快照（#183 §4 晋级评审产出物，届时落盘）

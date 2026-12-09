@@ -10,6 +10,13 @@
 #   - Stable：只允许 additive；Deprecated：须给替代符号。
 #
 # 纪律：新增生产包 ⇒ 本清单同步登记 + 包注释打标记（双向判据，缺一即红）。
+#
+# Stable 晋级路线（runtime#183）：晋级判据、40 包评估与首批候选、1.0-RC
+# 冻结清单（包面/符号面/数据面三档）与 Deprecated 政策见
+# docs/API-STABILIZATION.md——改 level 前先过那份判据（P1~P4），晋级
+# commit 必须引用判据编号。Deprecated 必须给替代符号（verifier 已强制
+# 非空），删除窗口 = 一个 minor；替代符号存在性判据登记在 matrix-tools
+# verifier 侧跟进（执行面归判据主人，本仓不复制一份）。
 
 version: 1
 

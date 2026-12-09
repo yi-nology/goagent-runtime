@@ -3,6 +3,7 @@ package externalharness
 import (
 	"encoding/json"
 	"fmt"
+	"strconv"
 	"strings"
 
 	"github.com/oekit/pkg/errors"
@@ -25,7 +26,9 @@ type codexEventSummary struct {
 // parseCodexOutput 把 Codex 的进程结果解释成 kernel 契约的结果三轴。
 //
 // 输出是不可信数据：JSONL 逐行解析；无法解析的行只有在**没有任何有效事件**
-// 时才判失败（单行警告不该把一次成功执行判红）。进程退出码与 error 事件
+// 时才判失败（单行警告不该把一次成功执行判红）。但有事件也有坏行时**不许
+// 冒充完整成功**：完整性降级为 partial 并列出缺失项（issue #177 §4 第 4 条
+// ——协议解析失败必须钉死为 partial + 显式缺失项）。进程退出码与 error 事件
 // 都归到 failed；执行失败前已产出消息/用量时标 partial（kernel v0.81.1 起
 // Completeness 与 Lifecycle 正交）。
 func parseCodexOutput(opts CodexOptions, _ Invocation, out RunOutput) (delegate.Receipt, delegate.Result, error) {
@@ -44,6 +47,12 @@ func parseCodexOutput(opts CodexOptions, _ Invocation, out RunOutput) (delegate.
 		if strings.TrimSpace(ev.Message) != "" || ev.Usage {
 			completeness = delegate.CompletenessPartial
 			missing = []string{"执行失败前的产出不完整"}
+		}
+		if len(ev.BadLines) > 0 {
+			// 协议解析失败：即便执行失败，也不能冒充「产出完整」。
+			completeness = delegate.CompletenessPartial
+			missing = append(missing, "codex JSONL 有 "+strconv.Itoa(len(ev.BadLines))+
+				" 行无法解析（已丢弃）："+ev.BadLines[0])
 		}
 		return delegate.Receipt{Status: delegate.StatusFailed, Failure: failure},
 			delegate.Result{
@@ -69,11 +78,21 @@ func parseCodexOutput(opts CodexOptions, _ Invocation, out RunOutput) (delegate.
 		return delegate.Receipt{}, delegate.Result{},
 			errors.Newf("externalharness: codex 结构化输出不是合法 JSON（schema=%s）", opts.SchemaPath)
 	}
+	// 坏行 = 协议解析失败：执行仍然算完成（不因一行噪声判红），但完整性
+	// 必须降级并说清缺了什么——「不报错」不等于「产出完整」。
+	completeness := delegate.CompletenessFull
+	var missing []string
+	if len(ev.BadLines) > 0 {
+		completeness = delegate.CompletenessPartial
+		missing = []string{"codex JSONL 有 " + strconv.Itoa(len(ev.BadLines)) +
+			" 行无法解析（已丢弃）：" + ev.BadLines[0]}
+	}
 	return delegate.Receipt{Status: delegate.StatusCompleted, Summary: ev.Message},
 		delegate.Result{
 			Lifecycle:       delegate.LifecycleCompleted,
-			Completeness:    delegate.CompletenessFull,
+			Completeness:    completeness,
 			Certainty:       delegate.CertaintyKnown,
+			Missing:         missing,
 			ExternalSession: ev.Session,
 			UsageReporting:  ev.Usage,
 		}, nil

@@ -2,6 +2,108 @@
 
 > 本文件由 `matrix-tools/scripts/gen_changelogs.py` 从 git 历史生成，按 tag 切段、取每段内的 conventional commit 渲染。
 
+## [v0.16.0] — 2026-12-09
+
+### 新增(workflow)：滚动升级兼容矩阵成文 + 矩阵门禁入 CI
+
+按 issue #177 §4 的五条验收标准落地：
+1. 升级矩阵成文：新增 docs/UPGRADE-MATRIX.md（行 = 升级场景，列 =
+   Run / Resume / ReturnTo / Approve / 事件消费；每格 = 预期行为 + 真实
+   用例指针，没有判据的格显式写「未支持」，不留空）。
+2. 端到端滚动升级用例：workflow/upgrade_test.go（内存形态 6 个用例：旧
+   版本写入快照与事件 → 新代码接手续跑与恢复；版本身份升级显式拒绝；同名
+   版本内容变化显式拒绝）+ workflow/upgrade_pg_test.go（PG 形态，按
+   GAK_PGREF_DSN 惯例，无库时显式 skip 不伪造结果）。
+3. 挂起中换版：旧版本实例按原版本恢复、新版本实例走新版本、两者互不串
+   （TestUpgradePendingGateOldVersionResumesOldRun /
+   TestUpgradePendingGateReturnToRejectedByNewVersion）。
+4. 协议解析失败降级：Codex JSONL 有坏行 ⇒ partial + 显式缺失项；解析失败
+   合成的结果同样不报 full（externalharness 两处最小生产改动 + 用例断言）。
+5. 兼容纪律清单：快照格式 / 事件形状 / 存储表结构三类面，逐条写明哪些
+   格式变更会显式拒绝、哪些会静默错（禁止）。
+另：仓内门禁 scripts/check-upgrade-matrix.sh（抽矩阵 → 逐格查指针 → 核
+指针指向的测试函数真实存在，缺一即红）接入 .github/workflows/ci.yml 的
+test 作业；PG 形态用例接入 integration 作业；站点生成页同步重生成。
+
+### 新增(runtime)：共享语义跨执行面对照矩阵 + 机核门禁（issue #176）
+
+把 README 的「共享的是 Run / Step / Checkpoint / Event / Cancellation 语义与读面」
+从声明落成**逐项可判**的对照表，并给每项配跨执行面对账用例。
+新增：
+- docs/SHARED-SEMANTICS.md：12 项共享语义矩阵（7 一致 / 5 分立），每项带
+  workflow 侧与 cluster 侧 file:line 证据、一致性断言用例名与判定；分立项
+  逐条写明边界（执行身份取源 / 中断读面与事件面 / 会话级显式取消 /
+  事件类型词表 / 产物失效）。
+- cluster/shared_semantics_test.go：内存形态跨面对账用例 10 条（Run 身份、
+  Checkpoint 恢复、取消、挂起与审批、陈旧拒绝、事件读面、终态口径，以及
+  4 条分立边界的钉桩）。
+- cluster/shared_semantics_pg_test.go：真 PG 形态跨面对账用例 2 条（挂起与
+  陈旧决策、并发决策单赢家）——落在 cluster 包下，CI 的 integration 作业
+  真会跑到。
+- scripts/check-shared-semantics.sh：机核门禁，逐条核对登记的 file:line
+  真实存在、用例名真实存在、一致项必有对账用例、分立项必写裁决要点、
+  PG 形态的运行包真被 CI integration 作业跑到、一致项数量 >= 5。
+修改：
+- .github/workflows/ci.yml：test 作业接入共享语义对照门禁。
+- README.md：追加一行对照矩阵指针（不重排既有段落）。
+- site/src/reference/gates.md：站点生成页随 ci.yml 同步（生成物纪律）。
+真不一致的裁决：5 项分立（不改公共 API 签名、不动生产代码行为）：
+- S1b 执行身份：workflow 复用调用方给的稳定 runID；cluster 每次执行新铸
+  runID（Trace 的 Session→Run 两级锚点）——会话身份仍共享。
+- S3b 中断读面/事件面：workflow 读面 interrupted 且不出终态事件；cluster
+  读面 failed 且出 agent.session_status{failed}（快照仍不落终态）。
+- S3c 会话级显式取消：控制面 cancel 只有 cluster 面有并落 cancelled 终态；
+  workflow 无控制面接缝。
+- S6b 事件类型词表：workflow_* 对 agent.*（ADR-0011 既定分立）。
+- S7 产物失效：只有 workflow 面有 Stale 读面（投影 kernel sop.Invalidate）；
+  cluster 执行引擎装配面无产物接缝。
+零回归：既有 workflow/pg_test.go 与 cluster/pg_cluster_failure_test.go 未改动。
+本地校验全绿：go vet / build / go test ./... / 六个样例 go run / 六个门禁
+脚本 / scripts/run-pg-integration.sh（真 PG 跑通 pgstore + cluster）/
+api-lifecycle 定级门禁（matrix-tools @ c4da65c）/ 站点生成页同步 + 链接门禁
++ 站点构建 / go test -race ./cluster/ ./workflow/。
+
+### 重构(cluster)：execEnv 装配双份收敛为单源 newExecEnv
+
+Cluster.New 与 NewRemoteExecutor 各持一份逐字段的 execEnv 字面量装配
+（15 个字段 × 2，含 takeoverGate 钩子转换与 finisher/workerErrors 接线）
+——新增执行面字段要改两处，漏一处即静默漂移（与 loopSpec 同一条
+「装配点只写一份」纪律的补全）。
+改法：worker.go 新增 execEnvOpts（入参面）+ newExecEnv（单源装配，
+finisher 与 store 同源、reconcileTakeover 统一收成布尔闸），两个装配
+点改为传 execEnvOpts。公开 Config/RemoteConfig 字段布局零变化。
+* chore(repo): .gitignore 忽略 .v2c 会话产物；站点投影随 cluster 行数追平
+rebase 到 kernel v0.90.0 地板（#169）之后，CHANGELOG v0.15.0 缺行已由
+main 侧补齐，本提交只剩：.v2c/ 会话产物忽略 + packages/llms 投影随本分支
+cluster 包新增 execEnvOpts/newExecEnv 的行数变化追平。
+
+- 构建：kernel 地板追平 v0.90.0（含 CHANGELOG v0.15.0 缺行补齐与站点页同步）
+
+- 杂务(config)：迁移收尾——去矩阵框架措辞，站点地址 oagentkit.github.io → yi-nology.github.io
+
+goagent-kernel / goagent-runtime 已从 oagentkit 模块矩阵注销（matrix-tools#325），
+两仓只归属 yi-nology org。本单清偿迁移遗留配置：
+- AGENTS.md / README：去「矩阵分层 tier 5 / 矩阵内仓」框架措辞，保留装配层定位
+  与上游依赖事实（agent/guardx 在 oagentkit、goagent-kernel 在 yi-nology）。
+- 站点地址死链修正：oagentkit.github.io/goagent-runtime/ 实测 404（Pages API 确认
+  真地址为 yi-nology.github.io/goagent-runtime/）——README 站点链接、site README
+  llms 徽标、生成器 site 常量与 goagent-kernel llms 链接一并换真域名；
+  指向 oagentkit 家族站的链接（仍真实存在）保留。
+验证：gen_reference_pages --selftest 17/17、--check 25 产物同步、check-links 42 页
+全绿；全仓 grep oagentkit.github.io/goagent 零残留。
+
+
+- 文档(changelog)：预写 v0.16.0 待发版段（共享语义对照矩阵 #176 + 滚动升级兼容矩阵 #177）
+
+issue #176（PR #184）与 #177（PR #185）已合入 main，本 PR 补版本节并同步
+生成物。
+改动：
+- CHANGELOG.md：**只增** v0.16.0 段（旧版本段一字未动，手写发布说明保留）；
+- site/src/reference/releases.md + site/src/.vuepress/public/llms.txt：
+  由 site/scripts/gen_reference_pages.mjs 按仓内事实重生成（--check 已绿）。
+验证：gen_reference_pages.mjs --check OK（25 个生成产物同步）；CHANGELOG 覆盖级
+判据由 CI changelog 作业复核（gen_changelogs.py --check，两级覆盖口径）。
+
 ## [v0.15.0] — 2026-12-09
 
 ### 新增(runtime)：升级 oekit/oagentkit/kernel v0.89.0 并深度演进结构与红利收编

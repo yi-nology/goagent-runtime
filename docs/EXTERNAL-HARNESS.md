@@ -86,7 +86,7 @@
 | 远程失联→接管→对账 | `TestRemoteTakeoverReconciliationGate` / `TestJournalTakeoverGate` |
 | 陈旧代次拒绝 | taskboard 租约代次 + `TestStaleReplicaResultRejected`（PG） |
 | 取消/超时/部分完成 | `externalharness` 共享套件（delegatetest 8 场景 + schema 校验） |
-| 事件断连补读 | `cluster.DeltaBridge.Read(cursor)`（PR #108） |
+| 事件断连补读 | `cluster.DeltaBridge.Read(cursor)`（PR #108）；长连接推送参考传输 `cluster.DeltaStreamServer/Client`（SSE 先补后推 + 断线自动降级补读，at-least-once 去重，runtime#178）——宿主自建传输的最小判据：补读起点 = 消费方已确认游标；重复投递按（sessionID, 事件 id）幂等去重；游标持久化走 `pgstore.TailCursors` 形态 |
 | Docker/K8s 隔离实测 | **Docker 真引擎已实测**：`TestDockerRealIsolation`（`GAK_DOCKER_E2E_IMAGE` + `GAK_DOCKER_E2E_ENDPOINT`，network=none 下无 eth0）；K8s 真集群用例存在但本机无 kind/镜像仓库 |
 | 凭证隔离/资源回收/Workspace 作用域 | `workspace` 套件（`TestCredentialsAreRefsNotValues` / `TestTTLGC` / 五种 scope） |
 | 独立发版、零 replace | runtime v0.13.0 + kernel v0.85.0，`go.mod` 无 replace |

@@ -2,6 +2,107 @@
 
 > 本文件由 `matrix-tools/scripts/gen_changelogs.py` 从 git 历史生成，按 tag 切段、取每段内的 conventional commit 渲染。
 
+
+## [v0.18.0] — 2026-12-10
+
+### 新增(deploy)：cluster 多副本的 Kubernetes 部署参考实现（runtime#180）
+
+参考实现非能力包（沿 examples/worker-runtime 口径）：机制面在 cluster
+（认领/租约/接管/排空判据全部来自 kernel taskboard），本目录演示「这套
+正确机制在 k8s 上怎么部署」：
+- examples/cluster-k8s：参考节点——SIGTERM ⇒ CloseGraceful 排空（预算内
+  退出 0 / 超预算如实退出非 0）、/healthz//readyz（排空翻 503）/metrics-lite
+  （任务板可领数 = HPA 伸缩信号取数样例）；goroutine 走 async.GoSafeLabeled
+  （裸 go func 内 panic 无法 recover，门禁判据同款）；
+- deploy/：Deployment（terminationGracePeriodSeconds 90 ≥ 排空预算 60s +
+  余量）+ preStop 摘流 + PDB（minAvailable）+ HPA（External metric
+  gak_ready_tasks）+ kind 三节点配置 + Dockerfile（非 root uid 10001）；
+- deploy/README.md：CloseGraceful 对接三处、kind 复跑步骤、伸缩信号口径、
+  节点池 ↔ RemoteConfig 能力映射、实测记录（§2.1）。
+kind 实测（记录见 deploy/README.md §2.1）抓出并修复两个 pgstore 真缺陷：
+1. **并发首发竞态**：2 副本同时起进程、并发 EnsureSchema 撞 PostgreSQL
+   并发 DDL（pg_type 唯一索引冲突 23505，IF NOT EXISTS 挡「表已存在」
+   挡不住「正在建」）⇒ schema 级咨询锁（pg_advisory_xact_lock，锁键含
+   schema 名：CI 并行用例各建各的互不阻塞）；
+2. **自定义 schema 无人预建**：EnsureSchema 原契约要求 schema 已存在
+   （3F000 no schema has been selected）——k8s 部署自定义 GAK_SCHEMA
+   没有人先跑 NewSchema ⇒ 契约改为「缺 schema 就地补建」（幂等，锁内）。
+回归：pgstore.TestEnsureSchemaConcurrentFirstBoot（8 路并发对不存在
+schema 全部成功 + 收口可用性探针）；真 PG 全套 + 全仓 test 双形态绿；
+api-lifecycle 登记 examples/cluster-k8s（Experimental，教学面）。
+
+### 新增(cluster)：SSE 增量推送参考传输——先补后推 + 断线降级补读（runtime#178）
+
+跨网段增量传输此前显式留白（deltabridge/machine：长连接归宿主）。宿主各写
+一套推送必然各判一套——「从哪个游标起补、补读与实时流怎么衔接、重复投递
+怎么去重」是判定语义，收一份参考实现：
+- DeltaStreamServer：SSE 端点，同一个 PG 事件面的长连接视图——从消费方
+  已确认游标起先补后推（同一 id 序，顺序有界）；
+- DeltaStreamClient：幂等去重（sessionID, 事件 id）+ 游标持久化回调
+  （pgstore.TailCursors 形态）+ 断线自动重连与降级补读（与长连接同一源）；
+- 拉取式派发仍是主路径：长连接只是共享事件面的视图，不可用即降级，派发面
+  零变化。
+真 PG 判据（不丢不重）× 变异反向验证三条全红：
+- 无损续跑（先补 3 片 + 后推 3 片 = 恰好各一次）；
+- 确认单次故障 ⇒ 重连重放不丢片不重投——本用例抓出并钉死一个真 bug：
+  游标曾写成 id+1（「下一个未读」）而 DeltaBridge.Read 是排他读
+  （id > cursor，「最后已见」）⇒ 重连窗口静默跳过一片；
+- 消费回调单次失败 ⇒ 未送达的片撤销去重标记、重连必须再投（否则被去重吞）；
+- 对端重放同帧 ⇒ 去重恰一次（手写 SSE 桩构造重复帧，变异可红）。
+文档指路四处收口（deltabridge/machine/README/EXTERNAL-HARNESS）：宿主自建
+传输的最小判据清单成文，参考实现可整体替换。
+* chore(site): gen:reference 重生成——cluster 包行数随 deltapush 传输参考同步（#178）
+
+### 修复(api-lifecycle)：examples/cluster-k8s 的 since 改 v0.18.0——原值指向已发布版本
+
+原值 v0.16.0 是本 PR 起草时的「下一个待发版版本」；v0.16.0 与 v0.17.0 现已发布，
+而 examples/cluster-k8s 首个随 v0.18.0 发出 ⇒ since 留在 v0.16.0 会对外谎报
+「该包自 v0.16.0 起存在」（消费方按 manifest 回查 v0.16.0 的树根本找不到它）。
+包注释里的定级版本同步改 v0.18.0（判据只认级别，版本是给人读的真相）。
+
+- 杂务(site)：gen:reference 重生成——pgstore 行数随 EnsureSchema 咨询锁同步（#180）
+
+- 文档(changelog)：补 v0.18.0 待发版段（cluster k8s 部署参考实现 + SSE 增量推送）
+
+v0.18.0 发版前的版本节预写（生成器口径）：gen_changelogs.py --next-version v0.18.0
+取 v0.17.0 之后的全部提交渲染，v0.17.0 及更早的段**逐字保留**（含手写
+「本版概览」与逐条说明——生成器的规范渲染里没有这些手写行，整体覆盖会把
+已发布版本的发布说明洗掉）。
+本段收进：
+- 新增(deploy)：cluster 多副本的 Kubernetes 部署参考实现（runtime#180）——
+  examples/cluster-k8s 参考节点 + deploy/ 清单（Deployment/PDB/HPA/kind），
+  连带 kind 实测抓出的两个 pgstore 真缺陷修复（并发 EnsureSchema 咨询锁 /
+  缺 schema 就地补建）。
+- 新增(cluster)：SSE 增量推送参考传输——先补后推 + 断线降级补读（runtime#178）。
+- 修复(api-lifecycle)：examples/cluster-k8s 的 since 改 v0.18.0。
+- 文档(api)：Stable 晋级路线与 1.0-RC 冻结清单（runtime#183）。
+站点同步：site/src/reference/releases.md 版本表加 v0.18.0 行；
+site/src/.vuepress/public/llms.txt「已发布版本 29→30，最新 v0.18.0」
+（npm run gen:reference 重生成，25 个产物与仓库事实同步 ✅）。
+本地验证：gen_changelogs.py --repo goagent-runtime --next-version v0.18.0
+--check ✅ 覆盖完整（内容不缺，允许有手写补充）；
+gen_reference_pages.mjs --check ✅ 25 个生成产物同步。
+
+- 文档(api)：Stable 晋级路线与 1.0-RC 冻结清单（#183）
+
+* docs(api): Stable 晋级路线与 1.0-RC 冻结清单（runtime#183）
+- docs/API-STABILIZATION.md：
+  - 晋级判据四条（P1 语义收敛窗口 / P2 契约套件 / P3 真实消费面≥2 /
+    P4 定级理由改写为承诺面）——机械形态逐条给出，缺一即暂缓
+  - 40 包逐包评估：首批候选（artifactstore SPI/storage/pgstore/sqliteadapter，
+    P2/P3 已备）+ 暂缓包全部给不晋级理由（workflow/agentloop/cluster/
+    runtime 语义收敛窗口未起算等）
+  - RC 冻结清单三档：包面（examples/internal 不进）/ 符号面（go doc
+    快照入档，Stable 删改导出即红）/ 数据面（快照格式/PG schema/事件
+    载荷键——与包面判据分立，各自兼容测试钉住）
+  - 发布判据：1.0-RC checklist + GA 一个 minor 等待窗口
+  - Deprecated 政策：替代符号必填（给不出 = 死代码直接删）、一个 minor
+    删除窗口、替代符号存在性判据登记 matrix-tools verifier 侧跟进
+    （执行面归判据主人，本仓不复制）
+- api-lifecycle.yaml 注释登记晋级路线指针（schema 不动，verifier 兼容）
+- 本文件的机器对账点写明：包集对账归 verifier；政策文不受机器管（改前手算）
+* docs(gates): doc-path 豁免登记 docs/api-surface-v1.0.md（#183 §4 晋级评审产出物，落盘前指路合法）
+
 ## [v0.17.0] — 2026-12-09
 **本版概览**：本版收进本轮巡检闭环的 7 张 issue（#172 / #173 / #174 / #175 / #179 / #181 / #182）。核心是「把宿主各自拼的正确性机制变成默认即正确」：
 

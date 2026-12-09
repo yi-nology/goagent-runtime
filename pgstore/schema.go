@@ -91,7 +91,10 @@ CREATE TABLE IF NOT EXISTS pgref_board_task (
     --   not_before 最早可执行时刻（NULL = 立即可领）。只有批量领取面消费
     --   这两列；单条 Claim 不读它们（缺省零值时两路行为完全一致）。
     priority   INT         NOT NULL DEFAULT 0,
-    not_before TIMESTAMPTZ
+    not_before TIMESTAMPTZ,
+    -- 末次写入时刻（issue #181）：保留期判据的机械依据（「终态后 N 天」从
+    -- 这里起算）。旧行迁移时取迁移时刻 ⇒ 旧行不会被立刻判为过期（方向安全）。
+    updated_at TIMESTAMPTZ NOT NULL DEFAULT now()
 );
 
 -- 工具调用账本（invocation.Store 的落点，P0-09/P0-10 闭合）。
@@ -118,7 +121,34 @@ CREATE TABLE IF NOT EXISTS pgref_snapshot (
     seq    BIGINT NOT NULL,
     status TEXT   NOT NULL DEFAULT '',
     done   TEXT[] NOT NULL DEFAULT '{}',
-    fields TEXT   NOT NULL DEFAULT ''
+    fields TEXT   NOT NULL DEFAULT '',
+    -- 末次写入时刻（issue #181）：快照面保留期（「终态后随会话归档」）的
+    -- 机械依据。迁移取迁移时刻 ⇒ 旧行不会被立刻判为过期。
+    updated_at TIMESTAMPTZ NOT NULL DEFAULT now()
+);
+
+-- 归档游标（issue #181）：按游标增量导出的续读点，形态与 eventbus 的
+-- 尾随游标同款（pgref_tail_cursor）——持久化、单调不减、可重复执行。
+--   - cursor_pos：数值游标（事件面用，= 事件 id）；
+--   - cursor_key：键游标（快照面 / 任务面用，= 主键，字典序即单调序）。
+-- 两个游标各司其职：数值与字典序混在一列会让 GREATEST 的比较语义错位
+-- （'9' > '10' 在字典序下成立 ⇒ 游标会倒退）。
+CREATE TABLE IF NOT EXISTS pgref_archive_cursor (
+    surface    TEXT PRIMARY KEY,
+    cursor_pos BIGINT      NOT NULL DEFAULT 0,
+    cursor_key TEXT        NOT NULL DEFAULT '',
+    updated_at TIMESTAMPTZ NOT NULL DEFAULT clock_timestamp()
+);
+
+-- 归档墓碑（issue #181）：删除走「墓碑」而不是物理消失——行被清掉，但内容
+-- 留一份可回查的墓碑（对账、复盘、争议回查都靠它）。
+CREATE TABLE IF NOT EXISTS pgref_archive_tombstone (
+    surface     TEXT   NOT NULL,
+    key         TEXT   NOT NULL,
+    tenant      TEXT   NOT NULL DEFAULT '',
+    payload     BYTEA  NOT NULL,
+    archived_at TIMESTAMPTZ NOT NULL DEFAULT clock_timestamp(),
+    PRIMARY KEY (surface, key)
 );
 
 -- 事件面（issue #264 + #275）：Outbox 形态的两张表。**每个租户一行水位**
@@ -402,6 +432,14 @@ CREATE INDEX IF NOT EXISTS pgref_board_task_takeover_idx
     WHERE state = 'claimed';`
 		if _, err := tx.Exec(ctx, schedulingDDL); err != nil {
 			return errors.Wrapf(err, "pgstore: 调度维度迁移失败（schema %s）", schema)
+		}
+		// 保留期时戳列（issue #181）：任务行与快照行的「末次写入时刻」。
+		// 幂等补列；新表已在 CREATE TABLE 里带了这列。
+		const retentionDDL = `
+ALTER TABLE pgref_board_task ADD COLUMN IF NOT EXISTS updated_at TIMESTAMPTZ NOT NULL DEFAULT now();
+ALTER TABLE pgref_snapshot ADD COLUMN IF NOT EXISTS updated_at TIMESTAMPTZ NOT NULL DEFAULT now();`
+		if _, err := tx.Exec(ctx, retentionDDL); err != nil {
+			return errors.Wrapf(err, "pgstore: 保留期时戳列迁移失败（schema %s）", schema)
 		}
 		return nil
 	})

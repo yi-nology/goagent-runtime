@@ -36,10 +36,11 @@ import (
 
 // Store 本地文件系统产物存储。
 type Store struct {
-	root    string
-	objects string
-	tmp     string
-	now     func() time.Time
+	root       string
+	objects    string
+	tombstones string
+	tmp        string
+	now        func() time.Time
 }
 
 // Open 打开/创建根目录下的产物存储。
@@ -52,12 +53,13 @@ func Open(root string) (*Store, error) {
 		return nil, errors.Wrap(err, "artifactstore/localfs: 解析根目录")
 	}
 	s := &Store{
-		root:    abs,
-		objects: filepath.Join(abs, "objects"),
-		tmp:     filepath.Join(abs, "tmp"),
-		now:     time.Now,
+		root:       abs,
+		objects:    filepath.Join(abs, "objects"),
+		tombstones: filepath.Join(abs, "tombstones"),
+		tmp:        filepath.Join(abs, "tmp"),
+		now:        time.Now,
 	}
-	for _, dir := range []string{s.objects, s.tmp} {
+	for _, dir := range []string{s.objects, s.tombstones, s.tmp} {
 		if err := os.MkdirAll(dir, 0o750); err != nil {
 			return nil, errors.Wrap(err, "artifactstore/localfs: 创建目录 "+dir)
 		}
@@ -325,6 +327,133 @@ func (s *Store) Derived(ctx context.Context, input artifact.Ref) ([]artifact.Ref
 	sort.Slice(out, func(i, j int) bool { return out[i].ID < out[j].ID })
 	return out, nil
 }
+
+// ── 墓碑面（issue #181）─────────────────────────────────────────────────
+
+// TombstoneInfo 墓碑回查视图（对账用）。
+type TombstoneInfo struct {
+	// Ref 墓碑对应的不可变引用。
+	Ref artifact.Ref
+	// Size 内容字节数（墓碑留的是登记信息，不是字节副本）。
+	Size int64
+	// Meta 登记时的元数据。
+	Meta artifactstore.Meta
+	// Producer 生产者身份。
+	Producer artifact.Producer
+	// Inputs 输入产物引用。
+	Inputs []artifact.Ref
+	// TombstonedAt 墓碑时刻。
+	TombstonedAt time.Time
+}
+
+// Tombstone 墓碑化一个产物（artifactstore.Tombstoner）。
+//
+// 形态：登记信息（引用 + 摘要 + 生产者 + 输入 + 大小）搬进墓碑区并留下墓碑
+// 标记；**内容字节被回收**（墓碑留的是「回查依据」，不是字节副本——要留字节
+// 由宿主把内容搬进自己的归档桶）。
+//
+// ⇒ 墓碑化之后：Get / Stat 报 ErrNotFound（内容已回收，读面不假装还在）；
+// TombstoneRecord 仍能回查登记信息（对账可查，不物理消失）。
+//
+// 幂等：同一产物重复墓碑化 ⇒ 墓碑覆盖写、内容删除幂等（第二次删不存在的
+// 目录不算失败）。
+func (s *Store) Tombstone(ctx context.Context, ref artifact.Ref) error {
+	if err := ref.Validate(); err != nil {
+		return err
+	}
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+	rec, err := s.readRecord(ref.ID)
+	if err != nil {
+		return err
+	}
+	if err := artifact.CheckCurrent(rec.ref(), ref); err != nil {
+		return err
+	}
+	dir := s.tombstoneDir(ref.ID)
+	if err := os.MkdirAll(dir, 0o750); err != nil {
+		return errors.Wrap(err, "artifactstore/localfs: 创建墓碑目录")
+	}
+	tomb := tombstoneRecord{
+		record:       rec,
+		TombstonedAt: s.now().UTC().Format(time.RFC3339Nano),
+	}
+	raw, err := json.Marshal(tomb)
+	if err != nil {
+		return errors.Wrap(err, "artifactstore/localfs: 编码墓碑")
+	}
+	if err := os.WriteFile(filepath.Join(dir, "tombstone.json"), raw, 0o640); err != nil {
+		return errors.Wrap(err, "artifactstore/localfs: 写墓碑")
+	}
+	// 墓碑写成功**之后**才删对象目录（顺序反了会丢登记信息）。
+	if err := os.RemoveAll(s.objectDir(ref.ID)); err != nil {
+		return errors.Wrap(err, "artifactstore/localfs: 回收产物内容")
+	}
+	return nil
+}
+
+// TombstoneRecord 读回墓碑（对账可回查）。
+//
+// 没有墓碑 ⇒ ErrNotFound（读面不假装有）。
+func (s *Store) TombstoneRecord(ctx context.Context, ref artifact.Ref) (TombstoneInfo, error) {
+	if err := ref.Validate(); err != nil {
+		return TombstoneInfo{}, err
+	}
+	if err := ctx.Err(); err != nil {
+		return TombstoneInfo{}, err
+	}
+	raw, err := os.ReadFile(filepath.Join(s.tombstoneDir(ref.ID), "tombstone.json"))
+	if err != nil {
+		if os.IsNotExist(err) {
+			return TombstoneInfo{}, errors.Wrapf(artifactstore.ErrNotFound,
+				"artifactstore/localfs: 产物 %s 没有墓碑", ref.ID)
+		}
+		return TombstoneInfo{}, errors.Wrap(err, "artifactstore/localfs: 读墓碑")
+	}
+	var tomb tombstoneRecord
+	if err := json.Unmarshal(raw, &tomb); err != nil {
+		return TombstoneInfo{}, errors.Wrapf(err, "artifactstore/localfs: 墓碑损坏（%s）", ref.ID)
+	}
+	if !tomb.ref().Digest.Equal(ref.Digest) {
+		return TombstoneInfo{}, errors.Wrapf(artifact.ErrStaleRef,
+			"artifactstore/localfs: 产物 %s 的墓碑摘要与引用不符", ref.ID)
+	}
+	at, err := time.Parse(time.RFC3339Nano, tomb.TombstonedAt)
+	if err != nil {
+		return TombstoneInfo{}, errors.Wrap(err, "artifactstore/localfs: 解析墓碑时刻")
+	}
+	inputs := make([]artifact.Ref, 0, len(tomb.Inputs))
+	for _, in := range tomb.Inputs {
+		inputs = append(inputs, artifact.Ref{
+			ID:     in.ID,
+			Digest: artifact.Digest{Algorithm: in.Digest.Algorithm, Value: in.Digest.Value},
+		})
+	}
+	return TombstoneInfo{
+		Ref:          tomb.ref(),
+		Size:         tomb.Size,
+		Meta:         artifactstore.Meta{Kind: tomb.Meta.Kind, Title: tomb.Meta.Title, MIME: tomb.Meta.MIME},
+		Producer:     artifact.Producer{ExecutionID: tomb.Producer.ExecutionID, AttemptID: tomb.Producer.AttemptID},
+		Inputs:       inputs,
+		TombstonedAt: at,
+	}, nil
+}
+
+// tombstoneDir 墓碑目录（与 objects 同构：sha256(id) 分片，ID 不进路径）。
+func (s *Store) tombstoneDir(id string) string {
+	key := encoding.Sha256Hex([]byte(id))
+	return filepath.Join(s.tombstones, key[:2], key)
+}
+
+// tombstoneRecord 墓碑文件形态（登记信息 + 墓碑时刻）。
+type tombstoneRecord struct {
+	record
+	TombstonedAt string `json:"tombstoned_at"`
+}
+
+// 编译期锚点：本地适配器满足产物墓碑面。
+var _ artifactstore.Tombstoner = (*Store)(nil)
 
 // scan 遍历全部对象登记（本地参考实现的 O(n) 查询；生产适配器应自建索引）。
 func (s *Store) scan(ctx context.Context) ([]record, error) {

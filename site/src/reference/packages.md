@@ -33,7 +33,7 @@ title: 机器事实（包 × 依赖 × 能力）
 | `cluster` | 10 | 2636 | `github.com/jackc/pgx/v5`、`github.com/oagentkit/agent`、`github.com/oekit/concurrency`、`github.com/oekit/pkg`、`github.com/yi-nology/goagent-kernel` | 多副本模板装配（PG + worker 池：认领/租约/接管代次、跨副本事件面；远程执行机类型化能力匹配 + Journal 接管对账闸 + QuotaStore 预占/周期回收 + DeltaBridge 增量补读） | README 包表 |
 | `containerbackend` | 22 | 5238 | `github.com/oagentkit/guardx`、`github.com/oekit/concurrency`、`github.com/oekit/pkg`、`github.com/yi-nology/goagent-kernel` | 容器执行后端参考实现（Docker / K8s Job / OpenSandbox）——**宿主抄它，不 import 它** | README 包表 |
 | `control` | 5 | 842 | `github.com/oekit/concurrency`、`github.com/oekit/pkg`、`github.com/yi-nology/goagent-kernel` | 会话控制面（kernel `controlplane` 九类指令 + 能力协商 + 双条件 CAS 单赢家 + 会话队列 + 安全点 Pause/Resume/Cancel/Steer/Queue；持久化 Store 支持重启恢复，ADR-0017） | README 包表 |
-| `externalharness` | 9 | 1013 | `github.com/oagentkit/tools/acpx/codexparse`、`github.com/oekit/pkg`、`github.com/yi-nology/goagent-kernel` | 外部 Coding Harness 执行装配面（kernel `delegate.Executor` 契约）：Adapter 描述命令/协议，Executor 做进程组托管、超时/取消/截断归并与结果三轴校验；started/finished 生命周期回调、执行器/机器身份、可选 Token 用量解析（UsageReporter；不进入 agentloop，ADR-0010）。接入指南与版本兼容矩阵见 `docs/EXTERNAL-HARNESS.md`；滚动升级与协议降级纪律见 `docs/UPGRADE-MATRIX.md` | README 包表 |
+| `externalharness` | 9 | 1013 | `github.com/oagentkit/tools`、`github.com/oekit/pkg`、`github.com/yi-nology/goagent-kernel` | 外部 Coding Harness 执行装配面（kernel `delegate.Executor` 契约）：Adapter 描述命令/协议，Executor 做进程组托管、超时/取消/截断归并与结果三轴校验；started/finished 生命周期回调、执行器/机器身份、可选 Token 用量解析（UsageReporter；不进入 agentloop，ADR-0010）。接入指南与版本兼容矩阵见 `docs/EXTERNAL-HARNESS.md`；滚动升级与协议降级纪律见 `docs/UPGRADE-MATRIX.md` | README 包表 |
 | `externalharness/container` | 2 | 192 | `github.com/oagentkit/guardx`、`github.com/oekit/pkg`、`github.com/yi-nology/goagent-kernel` | 外部 Harness 的容器执行后端装配（`Runner` 接口 + `containerbackend.SessionBackend`）：argv 跑进驻留环境，超时/取消/截断仍按进程事实覆盖；镜像/挂载/预算由宿主 Spec 工厂给 | README 包表 |
 | `internal/eventutil` | 1 | 21 | `github.com/yi-nology/goagent-kernel` | —— 进程内 eventbus → Emitter 的共享装配（原 goagent-runtime | 包文档注释 |
 | `internal/ident` | 1 | 40 | 无 | —— 身份串与环境变量键值判据的仓内单源（workspace 与 profile | 包文档注释 |
@@ -91,13 +91,14 @@ title: 机器事实（包 × 依赖 × 能力）
 
 ## 依赖（go.mod）
 
-直接依赖 8 个，间接依赖 16 个。
+直接依赖 9 个，间接依赖 16 个。
 
 | 模块 | 版本 | 直接 / 间接 |
 |---|---|---|
 | `github.com/jackc/pgx/v5` | `v5.13.0` | 直接 |
 | `github.com/oagentkit/agent` | `v0.17.1` | 直接 |
 | `github.com/oagentkit/guardx` | `v0.31.0` | 直接 |
+| `github.com/oagentkit/tools` | `v0.18.0` | 直接 |
 | `github.com/oekit/concurrency` | `v0.45.0` | 直接 |
 | `github.com/oekit/pkg` | `v0.76.0` | 直接 |
 | `github.com/oekit/workflow` | `v0.11.6` | 直接 |

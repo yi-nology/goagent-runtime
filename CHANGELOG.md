@@ -189,6 +189,9 @@ cluster（可选启用，零值=零回归）：
 - artifactstore: localfs/s3 三处 tee 摘要收编 encoding.Sha256Tee
 - pgstore/sqliteadapter: mintToken 委托 taskboard.MintLeaseToken
 
+- 杂务(site)：gen:reference 重生成（rebase 到 #179/#194 后的依赖面投影）
+- 杂务(deps)：新增 oagentkit/tools v0.18.0（codexparse 单源件的地板面）
+
 - 杂务(site)：重生成 releases.md 与 llms.txt——v0.17.0 版本段入版本表
 
 CI 的「生成页同步校验」判红：site/src/reference/releases.md 的版本表缺 v0.17.0 段
@@ -238,6 +241,7 @@ Co-Authored-By: Claude Opus 4.8 (1M context) <noreply@anthropic.com>
 
 - 杂务(deps)：pkg v0.76.0 + concurrency v0.45.0 地板（kernel v0.92.0 随 tag 跟进）
 
+- 文档(semantics)：S3b 锚点修正——#179 重定位落在了空行 749，同语义真位置 767
 - 文档(semantics)：共享语义矩阵两锚点随 CloseGraceful 单源化重定位（S3b 排空回落 cancel→735 / S6 ResultEventType→137，门禁恢复逐条可核）
 
 - pgstore/sqliteadapter: 事件归一与租户裁决收编 kernel 本尊

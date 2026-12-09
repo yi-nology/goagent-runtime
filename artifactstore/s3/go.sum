@@ -38,7 +38,7 @@ github.com/oekit/concurrency v0.45.0 h1:/IDHhvsAZ733MBhfr7pqg+tb7duZzgGjfY61DijR
 github.com/oekit/concurrency v0.45.0/go.mod h1:wx3eZcA0a0vvgnk+SRN5P8QbYsQiG56exl3vHaHRWlM=
 github.com/oekit/pkg v0.76.0 h1:t7LGZRz7WKg+MKlMDNA3gVBujJGNeDceYjTb4VYxFVA=
 github.com/oekit/pkg v0.76.0/go.mod h1:Cr6sJpBX2a0gAIgLa32+NY69h/UZtuN6L1ZdXtP9upo=
-github.com/yi-nology/goagent-kernel v0.89.0 h1:YZ8mf7aDzbgJi+FemS6/PWhPwHzP5jMDcOEBTSmU6L0=
-github.com/yi-nology/goagent-kernel v0.89.0/go.mod h1:wfmzb50nghYaJ3YpRvk37B3RptPQILskGmOAOiUVaj4=
+github.com/yi-nology/goagent-kernel v0.92.0 h1:dKj14DIfm7PDrR+Slhq+7JwxOTH/O5vUeLfYnZcvpTE=
+github.com/yi-nology/goagent-kernel v0.92.0/go.mod h1:AeKYRS4srhe/ZBYifA2Bk7/xX7TI3mfkoVjBvpsPzys=
 github.com/yi-nology/goagent-runtime v0.12.0 h1:TBLdpn8bogxY2HdCffF7owCPpmx1emgDjHeEef05wqc=
 github.com/yi-nology/goagent-runtime v0.12.0/go.mod h1:UEYAd6xGZFa9WxYkt5QfMA9EJYCgUloLpbbKBBL9qhc=

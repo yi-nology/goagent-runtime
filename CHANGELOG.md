@@ -2,6 +2,7 @@
 
 > 本文件由 `matrix-tools/scripts/gen_changelogs.py` 从 git 历史生成，按 tag 切段、取每段内的 conventional commit 渲染。
 
+
 ## [v0.18.0] — 2026-12-10
 
 ### 新增(deploy)：cluster 多副本的 Kubernetes 部署参考实现（runtime#180）
@@ -60,6 +61,27 @@ api-lifecycle 登记 examples/cluster-k8s（Experimental，教学面）。
 包注释里的定级版本同步改 v0.18.0（判据只认级别，版本是给人读的真相）。
 
 - 杂务(site)：gen:reference 重生成——pgstore 行数随 EnsureSchema 咨询锁同步（#180）
+
+- 文档(changelog)：补 v0.18.0 待发版段（cluster k8s 部署参考实现 + SSE 增量推送）
+
+v0.18.0 发版前的版本节预写（生成器口径）：gen_changelogs.py --next-version v0.18.0
+取 v0.17.0 之后的全部提交渲染，v0.17.0 及更早的段**逐字保留**（含手写
+「本版概览」与逐条说明——生成器的规范渲染里没有这些手写行，整体覆盖会把
+已发布版本的发布说明洗掉）。
+本段收进：
+- 新增(deploy)：cluster 多副本的 Kubernetes 部署参考实现（runtime#180）——
+  examples/cluster-k8s 参考节点 + deploy/ 清单（Deployment/PDB/HPA/kind），
+  连带 kind 实测抓出的两个 pgstore 真缺陷修复（并发 EnsureSchema 咨询锁 /
+  缺 schema 就地补建）。
+- 新增(cluster)：SSE 增量推送参考传输——先补后推 + 断线降级补读（runtime#178）。
+- 修复(api-lifecycle)：examples/cluster-k8s 的 since 改 v0.18.0。
+- 文档(api)：Stable 晋级路线与 1.0-RC 冻结清单（runtime#183）。
+站点同步：site/src/reference/releases.md 版本表加 v0.18.0 行；
+site/src/.vuepress/public/llms.txt「已发布版本 29→30，最新 v0.18.0」
+（npm run gen:reference 重生成，25 个产物与仓库事实同步 ✅）。
+本地验证：gen_changelogs.py --repo goagent-runtime --next-version v0.18.0
+--check ✅ 覆盖完整（内容不缺，允许有手写补充）；
+gen_reference_pages.mjs --check ✅ 25 个生成产物同步。
 
 - 文档(api)：Stable 晋级路线与 1.0-RC 冻结清单（#183）
 

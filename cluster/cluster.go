@@ -262,6 +262,21 @@ type Config struct {
 	// QuotaSweepInterval 配额回收扫描周期；<=0 = DefaultQuotaSweepInterval。
 	// 仅 Quota 非 nil 时启用。
 	QuotaSweepInterval time.Duration
+	// TenantQuotaLimit 租户维度并发上限（runtime#179，可选；nil = 不启用
+	// 租户限流——既有单租户配额路径逐字不变）。键：租户标识（任务自带
+	// Task.Tenant，开放键）；返回值：该租户在 QuotaResource 上的并发预占
+	// 上限，<=0 = 该租户不受限。两级判据顺序确定：先全局池后租户池，
+	// 任一不足整单归还任务且原因可判（OnQuotaRejected / 全局 vs 租户）。
+	TenantQuotaLimit func(tenant string) int64
+	// OnQuotaRejected 配额拒绝观测（可选；nil = 只归还任务不回调）。
+	// reason 可判：QuotaRejectGlobal（该扩容）vs QuotaRejectTenant（调租户
+	// 限额或等下一拍）。
+	OnQuotaRejected func(task taskboard.Task, tenant string, reason QuotaRejectReason)
+	// TenantFair 租户公平消费（runtime#179，可选；默认关）。开启时批量
+	// 认领的候选按租户欠账排序消费（kernel FairPicker，权重同份）——低频
+	// 租户不被饿死。欠账是副本本地计数；跨副本公平由宿主持久化 Served
+	//（FairPicker.Served 快照语义）。无租户声明的任务不参与公平序。
+	TenantFair bool
 	// OnQuotaError 配额回收扫描失败回调（可选；nil = 只跳过本拍）。
 	OnQuotaError func(error)
 	// OnWorkerError worker 路径失败观测回调（可选；nil = 不回调）。
@@ -400,6 +415,9 @@ func New(ctx context.Context, cfg Config, dsn string) (*Cluster, error) {
 			quotaAmount:       cfg.QuotaAmount,
 			quotaTTL:          cfg.QuotaTTL,
 			quotaOwner:        string(agentID),
+			tenantQuotaLimit:  cfg.TenantQuotaLimit,
+			onQuotaRejected:   cfg.OnQuotaRejected,
+			tenantFair:        cfg.TenantFair,
 			onWorkerError:     cfg.OnWorkerError,
 		}),
 		baselines: map[string][]uint64{},

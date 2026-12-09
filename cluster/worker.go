@@ -2,6 +2,7 @@ package cluster
 
 import (
 	"context"
+	"sync"
 	"strconv"
 	"time"
 
@@ -60,6 +61,13 @@ type execEnv struct {
 	quotaAmount   int64
 	quotaTTL      time.Duration
 	quotaOwner    string
+	// 租户维度（runtime#179）：租户限流上限、拒绝观测、公平消费欠账
+	//（副本本地计数，进程内互斥保护）。
+	tenantQuotaLimit func(tenant string) int64
+	onQuotaRejected  func(task taskboard.Task, tenant string, reason QuotaRejectReason)
+	tenantFair       bool
+	tenantMu         sync.Mutex
+	tenantServed     map[string]uint64
 	// workerErrors 失败观测出口 + 节流器（可选；nil = 不观测）。
 	//
 	// 口径：worker 路径上被吞掉的失败（任务板 List 失败、结果收场 Finish
@@ -85,6 +93,9 @@ type execEnvOpts struct {
 	quotaAmount       int64
 	quotaTTL          time.Duration
 	quotaOwner        string
+	tenantQuotaLimit  func(tenant string) int64
+	onQuotaRejected   func(task taskboard.Task, tenant string, reason QuotaRejectReason)
+	tenantFair        bool
 	onWorkerError     func(err error, phase string)
 }
 
@@ -106,6 +117,10 @@ func newExecEnv(o execEnvOpts) *execEnv {
 		quotaAmount:       o.quotaAmount,
 		quotaTTL:          o.quotaTTL,
 		quotaOwner:        o.quotaOwner,
+		tenantQuotaLimit:  o.tenantQuotaLimit,
+		onQuotaRejected:   o.onQuotaRejected,
+		tenantFair:        o.tenantFair,
+		tenantServed:      map[string]uint64{},
 		workerErrors:      newWorkerErrorSink(o.onWorkerError, workerErrorBackoff),
 	}
 }
@@ -309,6 +324,9 @@ func (c *Cluster) claimNextBatch(ctx context.Context, w *executor) (taskboard.Ta
 	if len(batch) == 0 {
 		return taskboard.Task{}, false
 	}
+	// 租户公平序（可选 TenantFair）：候选按租户欠账排序消费，低频租户不被
+	// 饿死（认领已在本副本名下，排序只决定消费顺序）。
+	batch = c.env.orderTenantFair(batch)
 	// 首个通过过滤的候选即本拍的任务；其余当场归还。
 	for i := range batch {
 		if c.batchCandidateRunnable(ctx, batch[i]) {
@@ -504,24 +522,11 @@ func publishSuspended(ctx context.Context, env *execEnv, task taskboard.Task, to
 	}
 }
 
-// reserveQuota 在任务执行前预占配额；返回释放函数（nil = 未配置配额）。
-func (env *execEnv) reserveQuota(ctx context.Context, task taskboard.Task) (func(), error) {
-	if env.quota == nil {
-		return nil, nil
-	}
-	lease, err := env.quota.ReserveLease(ctx, scheduling.QuotaRequest{
-		Resource: env.quotaResource,
-		Amount:   env.quotaAmount,
-		TaskID:   string(task.ID),
-		Owner:    env.quotaOwner,
-		TTL:      env.quotaTTL,
-	})
-	if err != nil {
-		return nil, errors.Wrap(err, "cluster: 配额预占失败", "task", string(task.ID))
-	}
-	return func() {
-		_ = env.quota.Release(async.DetachedContext(ctx), lease)
-	}, nil
+// reserveQuota 在任务执行前预占配额（runtime#179 两级判据）：先全局池后
+// 租户池，任一不足整单归还且拒绝原因可判（QuotaRejectReason）；拒绝不是
+// 错误——错误只留给基础设施故障。
+func (env *execEnv) reserveQuota(ctx context.Context, task taskboard.Task) (func(), QuotaRejectReason, error) {
+	return env.reserveQuotaTwoLevel(ctx, task)
 }
 
 const maxLeaseCleanupTimeout = 5 * time.Second
@@ -568,14 +573,24 @@ func runClaimedTask(ctx context.Context, env *execEnv, loop *agentloop.Loop, tas
 	// 配额预占：先占额度再执行；余额不足就归还任务、不跑（不超卖）。
 	// 预占与 Release 都凭存储铸造的 Token；正常收场显式归还，崩溃/失联由
 	// TTL + 宿主 SweepExpired 回收。
-	releaseQuota, qerr := env.reserveQuota(ctx, task)
+	releaseQuota, reject, qerr := env.reserveQuota(ctx, task)
 	if qerr != nil {
+		releaseTask(ctx, env.board, env.leaseTTL, task.ID, lease.Token())
+		return
+	}
+	if reject != "" {
+		// 配额拒绝：任务归还（不超卖），拒绝原因进观测面（全局 vs 租户
+		// 是两个不同的处置方向：扩容 vs 调限额）。
+		if env.onQuotaRejected != nil {
+			env.onQuotaRejected(task, string(task.Tenant), reject)
+		}
 		releaseTask(ctx, env.board, env.leaseTTL, task.ID, lease.Token())
 		return
 	}
 	if releaseQuota != nil {
 		defer releaseQuota()
 	}
+	env.recordTenantServed(string(task.Tenant))
 
 	// 会话 ID = 任务 ID；本次用户输入 = 任务标题（Task.Title）。
 	// 身份注入（#63）：GateIdentity 把 Task.Tenant 恢复进 ctx——闸与工具

@@ -32,7 +32,7 @@ cluster 形态的**执行引擎**是 `agentloop.Loop`（`cluster/worker.go:158`
 | S1b | Run 身份（执行身份取源） | workflow 的执行身份 = 调用方给的稳定 runID；cluster 的执行身份 = **每次执行新铸** | `workflow/events.go:53`、`workflow/engine.go:200` | `agentloop/events.go:24`、`agentloop/loop.go:370` | **分立** |
 | S2 | Checkpoint 恢复 | 打断后两侧都**不落终态快照**；同 ID 再执行从已落快照续跑（已完成工作不重做）；快照序号严格递增 | `workflow/engine.go:385`、`workflow/engine.go:442`、`workflow/state.go:131` | `cluster/worker.go:589`、`cluster/worker.go:599`、`agentloop/loop.go:300` | 一致 |
 | S3 | 取消（执行中断） | 中断后两侧快照都停在**非终态 running**，工作可续跑 | `workflow/exec.go:65`、`workflow/exec.go:66` | `cluster/worker.go:603`、`cluster/worker.go:607` | 一致 |
-| S3b | 取消（中断的读面与事件面） | workflow 读面 `interrupted` 且**不出**终态事件；cluster 读面 `failed` 且**出** `agent.session_status{failed}` | `workflow/exec.go:68`、`workflow/exec.go:71` | `agentloop/loop.go:431`、`agentloop/loop.go:432`、`cluster/cluster.go:749` | **分立** |
+| S3b | 取消（中断的读面与事件面） | workflow 读面 `interrupted` 且**不出**终态事件；cluster 读面 `failed` 且**出** `agent.session_status{failed}` | `workflow/exec.go:68`、`workflow/exec.go:71` | `agentloop/loop.go:431`、`agentloop/loop.go:432`、`cluster/cluster.go:767` | **分立** |
 | S3c | 取消（会话级显式取消） | 控制面 cancel 信号**只有 cluster 面有**，落 `cancelled` 终态 | `workflow/engine.go:53` | `agentloop/control_loop.go:26`、`agentloop/control_loop.go:91`、`cluster/worker.go:440` | **分立** |
 | S4 | 挂起与审批 | 挂起是**非终态**（`waiting_approval`）；恢复锚点必须精确匹配；挂起 ≠ 完成（任务归还不 Complete） | `workflow/exec.go:258`、`workflow/exec.go:295`、`workflow/gate.go:149` | `cluster/worker.go:481`、`cluster/worker.go:498`、`cluster/approve.go:46`、`agentloop/approval.go:118` | 一致 |
 | S5 | 陈旧拒绝 | 陈旧锚点 **fail-closed**：不落决策、不施加副作用、原挂起仍可恢复；并发决策单赢家 | `workflow/gate.go:131`、`workflow/gate.go:127` | `agentloop/approval.go:142`、`cluster/approve.go:60`、`cluster/approve.go:93` | 一致 |
@@ -73,7 +73,7 @@ cluster 形态的**执行引擎**是 `agentloop.Loop`（`cluster/worker.go:158`
   终态（ctx 已取消时不提交）。
 - **边界**：**持久面共享**（两侧快照都停在非终态，见 S3）；**读面与事件面分立**。
   cluster 侧的执行中断**没有结果事件**——等待方 `Cluster.Wait`
-  （`cluster/cluster.go:565`）会等到超时（`cluster/cluster.go:749`），
+  （`cluster/cluster.go:565`）会等到超时（`cluster/cluster.go:767`），
   因为那不是「这次执行失败了」，而是「这次执行没跑完，别的副本会接手」。
 
 ### S3c 会话级显式取消（分立）
@@ -137,7 +137,7 @@ S1|一致|workflow/engine.go:200,workflow/state.go:72,workflow/events.go:53|clus
 S1b|分立|workflow/events.go:53,workflow/engine.go:200|agentloop/events.go:24,agentloop/loop.go:370|TestSharedRunIdentitySameAcrossFaces|./cluster/|内存|执行身份取源分立：workflow 复用稳定 runID，cluster 每次执行新铸（Trace 的 Session→Run 两级锚点）；会话身份仍共享
 S2|一致|workflow/engine.go:385,workflow/engine.go:442,workflow/state.go:131|cluster/worker.go:589,cluster/worker.go:599,agentloop/loop.go:300|TestSharedCheckpointResumeSameAcrossFaces|./cluster/|内存|打断不落终态快照、同 ID 续跑不重做已完成工作、快照序号严格递增，三点两侧同款
 S3|一致|workflow/exec.go:65,workflow/exec.go:66|cluster/worker.go:603,cluster/worker.go:607|TestSharedCancelLeavesWorkResumableOnBothFaces|./cluster/|内存|执行中断两侧都只保留可续跑状态、不落终态
-S3b|分立|workflow/exec.go:68,workflow/exec.go:71|agentloop/loop.go:431,agentloop/loop.go:432,cluster/cluster.go:749|TestSharedCancelReadFaceDiverges|./cluster/|内存|读面状态词与终态事件分立：workflow 是 interrupted 且不出终态事件；cluster 是 failed 且出 session_status failed；cluster 侧中断不出结果事件，等待方按超时收口
+S3b|分立|workflow/exec.go:68,workflow/exec.go:71|agentloop/loop.go:431,agentloop/loop.go:432,cluster/cluster.go:767|TestSharedCancelReadFaceDiverges|./cluster/|内存|读面状态词与终态事件分立：workflow 是 interrupted 且不出终态事件；cluster 是 failed 且出 session_status failed；cluster 侧中断不出结果事件，等待方按超时收口
 S3c|分立|workflow/engine.go:53|agentloop/control_loop.go:26,agentloop/control_loop.go:91,cluster/worker.go:440|TestSharedSessionLevelCancelOnlyOnClusterFace|./cluster/|内存|控制面取消只有 cluster 面有并落 cancelled 终态；workflow 装配面无控制面接缝，中断永远停在 running
 S4|一致|workflow/exec.go:258,workflow/exec.go:295,workflow/gate.go:149|cluster/worker.go:481,cluster/worker.go:498,cluster/approve.go:46,agentloop/approval.go:118|TestSharedSuspensionApprovalSameAcrossFaces,TestPGSharedSuspensionAndStaleDecisionAcrossFaces|./cluster/|内存+PG|挂起是非终态、恢复锚点精确匹配、挂起不等于完成（任务归还不 Complete），两侧同款
 S5|一致|workflow/gate.go:131,workflow/gate.go:127|agentloop/approval.go:142,cluster/approve.go:60,cluster/approve.go:93|TestSharedStaleDecisionRejectedOnBothFaces,TestPGSharedSuspensionAndStaleDecisionAcrossFaces,TestPGSharedConcurrentDecisionSingleWinnerAcrossFaces|./cluster/|内存+PG|陈旧锚点 fail-closed：不落决策、不施加副作用、原挂起仍可恢复；并发决策单赢家（workflow 靠快照序号、cluster 靠任务认领）

@@ -1,6 +1,6 @@
 // Package main —— cluster 多副本在 Kubernetes 上的**参考节点**（runtime#180）。
 //
-// 生命周期: Experimental（v0.16.0 定级）——本包仍会改、删、拆，不承诺任何
+// 生命周期: Experimental（v0.18.0 定级）——本包仍会改、删、拆，不承诺任何
 // 兼容，升级风险自负；定级理由见 api-lifecycle.yaml，分级规则见
 // docs/api-compat.md。
 //

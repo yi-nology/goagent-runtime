@@ -39,6 +39,8 @@ jobs:
         run: bash scripts/check-workflow-versions.sh
       - name: 仓内卫生门禁（.PHONY 覆盖全部目标 + .go 文件带尾换行）
         run: bash scripts/check-repo-hygiene.sh
+      - name: 共享语义对照门禁（矩阵登记的 file:line 与用例名逐条可核）
+        run: bash scripts/check-shared-semantics.sh
 
   race:
     name: race（并发面竞态检测）

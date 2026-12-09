@@ -262,6 +262,7 @@ res, err := eng.Run(ctx, "run-1", workflow.Values{"order": workflow.String(raw)}
 ```
 
 推导与拒收面见 [ADR-0010](docs/adr/ADR-0010-执行接口两模型分立共享语义不成模型.md) 与 [ADR-0014](docs/adr/ADR-0014-定步执行器装配与workflow命名裁决.md)；真实样例 `examples/workflow`。
+共享语义（Run / Step / Checkpoint / Event / Cancellation 语义与读面）逐项的双面**对照矩阵**——哪些两侧同款、哪些显式分立及其边界——见 [共享语义对照矩阵](docs/SHARED-SEMANTICS.md)（登记的 file:line 与用例名由 `scripts/check-shared-semantics.sh` 机核）。
 
 ## 运行时可观测（Trace）
 

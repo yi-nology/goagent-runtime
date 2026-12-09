@@ -31,7 +31,8 @@
 //   - cluster（多副本）形态走 cluster 包的认领层（同一判据的分布式形态），
 //     本面不重复装配。
 //
-// 生命周期: Experimental（runtime 包 additive，随 v0.16.0；runtime#182）
+// 本文件是 runtime 包 additive 面（runtime#182）；包级定级标记在 runtime.go
+// （一包恰好一处）。
 package runtime
 
 import (

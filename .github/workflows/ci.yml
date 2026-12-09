@@ -46,6 +46,12 @@ jobs:
         # 矩阵 → 逐格查「有指针或显式未支持」→ 核指针指向的测试函数真实存在。
         # 指针腐烂（用例被删/改名）时矩阵读起来仍完全正常 ⇒ 判据必须机械。
         run: bash scripts/check-upgrade-matrix.sh
+      - name: 外部 Harness 验收矩阵门禁（六维度 × 四执行体逐格判证据）
+        # 判据本体在 scripts/check-harness-matrix.sh：抽 docs/EXTERNAL-HARNESS.md 的
+        # 验收矩阵 → 逐格查「有用例指针且标了证据等级」或「显式 Unsupported（带原因）」
+        # → 核指针指向的测试函数真实存在。矩阵腐烂（用例被删/改名、证据等级被抹掉）
+        # 时读起来仍完全正常 ⇒ 判据必须机械。
+        run: bash scripts/check-harness-matrix.sh
 
   race:
     name: race（并发面竞态检测）

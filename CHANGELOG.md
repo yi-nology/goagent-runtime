@@ -2,6 +2,53 @@
 
 > 本文件由 `matrix-tools/scripts/gen_changelogs.py` 从 git 历史生成，按 tag 切段、取每段内的 conventional commit 渲染。
 
+## [v0.19.0] — 2026-12-10
+
+### 新增(externalharness)：真二进制验收矩阵 + 门禁（runtime#174）
+
+把「纸面兼容矩阵」推进为**可机械校验的六维度验收矩阵**：执行 / 流式 /
+续跑 / 取消 / 沙箱 / 对账 × 通用 CLI / Codex / Claude Code / OpenCode。
+矩阵（docs/EXTERNAL-HARNESS.md §4）每格只有两种形态：
+- 用例指针（必须同时标证据等级：真二进制 / 真进程 / 协议面 / 接缝面）；
+- 显式 Unsupported（必须写原因）。
+**证据等级就是裁决**——没有真二进制证据的格子不许升 ✅，协议面 / 接缝面
+与真二进制在表里一眼可分，纸面支持无处藏。
+新增交付物：
+- externalharness/claude_real_test.go：Claude Code 真二进制健康探测。
+  未安装即 t.Skip 并打印起法（不伪造「已验证」）；只跑版本 / 健康探测，
+  **不发模型请求**；协议未验证 ⇒ Build/Parse 一律报错，绝不伪造解析成功。
+- scripts/check-harness-matrix.sh：矩阵门禁。逐格判「指针 + 证据等级」或
+  「Unsupported + 原因」→ 核指针指向的测试函数真实存在 → 核真机起法写进
+  文档；判据跑不起来（文档缺失 / 表解析不出）同样判红。带 --selftest：
+  造好样例与 5 个坏样例（空格子 / 假指针 / Unsupported 缺原因 / 缺证据
+  等级 / 缺维度行）自证判红，临时文件落在 mktemp 目录、跑完即删、仓内零残留。
+- .github/workflows/ci.yml：接到既有 test 作业尾部（**加 step 不加 job**，
+  避免 required checks 自锁）。
+矩阵里的真实结论（不拿合成事件冒充真机）：
+- 通用 CLI 执行格是唯一「真二进制」格（sh + python3 真子进程）；
+- Codex / Claude Code 的真二进制验收目前只有版本与健康探测过了真机；真实
+  模型调用（执行 / 流式 / 续跑 / 取消）需宿主凭证与外网 ⇒ 本仓 CI 不做，
+  相应格如实标 Unsupported；
+- OpenCode 本机无真二进制、无协议适配器 ⇒ 整行 Unsupported；
+- 取消 / 对账 / 沙箱 的语义属 Executor 与容器 Runner 面（与执行体无关），
+  按此标注证据等级，不把接缝面说成真机。
+main（commit fb70888，issue 已关闭）：四格（每格真 PG + 内存对照）——
+Gate 恢复 × workspace Reattach 竞争耗尽 / 控制面 RerunFrom × 产物记录读
+失败 fail-closed / Rerun × 控制指令陈旧 rejected_stale / 三者同拍叠加，
+每格断言终态 + 事件面 + 快照可续跑，并负向断言无 goroutine 泄漏、无静默
+成功。本分支基于 main，天然含该成果，不重复实现。
+
+- 杂务(site)：gen:reference 重生成（ci.yml 加门禁 step + 修 #192 遗留的生成页漂移）
+
+两处变化，都是生成器的机械投影，不手改：
+- site/src/reference/gates.md：test 作业多了一个 step（外部 Harness 验收
+  矩阵门禁），作业清单随之变化。
+- site/src/reference/packages.md 与 site/src/.vuepress/public/llms.txt：
+  runtime 包生产行数 948 → 949。**这处漂移是 origin/main 上已有的**
+  （PR #192 合并后没重跑生成器），不修的话 site 作业在 main 上本来就是红的。
+生成器口径：node site/scripts/gen_reference_pages.mjs --check → 25 个产物
+与仓库事实同步。
+
 
 ## [v0.18.0] — 2026-12-10
 
@@ -103,7 +150,10 @@ gen_reference_pages.mjs --check ✅ 25 个生成产物同步。
 - 本文件的机器对账点写明：包集对账归 verifier；政策文不受机器管（改前手算）
 * docs(gates): doc-path 豁免登记 docs/api-surface-v1.0.md（#183 §4 晋级评审产出物，落盘前指路合法）
 
+
 ## [v0.17.0] — 2026-12-09
+
+
 **本版概览**：本版收进本轮巡检闭环的 7 张 issue（#172 / #173 / #174 / #175 / #179 / #181 / #182）。核心是「把宿主各自拼的正确性机制变成默认即正确」：
 
 - **执行所有权串行化**（#172）：同一 runID 的控制面入口此前只靠 `doc.go` 的宿主义务段约束 —— 宿主忘了做时症状是「先提交者说了算，后来的推进被当作陈旧丢掉」（**静默丢推进，无事件、无错误可观测**）。现由 `RunOwner` 装配面默认接管，租约判据单源在 kernel taskboard；
@@ -292,7 +342,6 @@ cluster（可选启用，零值=零回归）：
 
 - 杂务(site)：gen:reference 重生成（rebase 到 #179/#194 后的依赖面投影）
 - 杂务(deps)：新增 oagentkit/tools v0.18.0（codexparse 单源件的地板面）
-
 - 杂务(site)：重生成 releases.md 与 llms.txt——v0.17.0 版本段入版本表
 
 CI 的「生成页同步校验」判红：site/src/reference/releases.md 的版本表缺 v0.17.0 段

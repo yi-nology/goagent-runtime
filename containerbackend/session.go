@@ -65,6 +65,7 @@ import (
 	"context"
 
 	"github.com/oekit/pkg/errors"
+	"github.com/oekit/pkg/contextx"
 
 	"github.com/oagentkit/guardx/sandbox"
 	"github.com/yi-nology/goagent-kernel/backend"
@@ -251,10 +252,11 @@ func sessionDetail(idKind, id, callID string) map[string]any {
 	return d
 }
 
-// aliveCtx 校验 context 在调用前还活着（执行通道没有「取消之后还能跑」
-// 的语义——取消的 ctx 只会产出收场路，不如在入口响亮拒绝）。
+// aliveCtx 校验 context 在调用前还活着——入口守卫判据单源 contextx.Alive
+//（oekit/pkg#724：与 IsCanceled/IsTimeout 的出口分类相对的入口形态）；
+// 本包错误文化保留前缀，errors.Is 仍可判到 Canceled/DeadlineExceeded。
 func aliveCtx(ctx context.Context) error {
-	if err := ctx.Err(); err != nil {
+	if err := contextx.Alive(ctx); err != nil {
 		return errors.New("containerbackend: 会话调用的 context 已取消: " + err.Error())
 	}
 	return nil

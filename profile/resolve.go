@@ -7,12 +7,12 @@ import (
 	"strings"
 	"time"
 
+	"github.com/oekit/pkg/envx"
 	"github.com/oekit/pkg/errors"
 
 	"github.com/oagentkit/agent/roundguard"
 	"github.com/yi-nology/goagent-kernel/runner"
 
-	"github.com/yi-nology/goagent-runtime/internal/ident"
 )
 
 // Validator 输出契约校验器（宿主实现）。
@@ -180,6 +180,9 @@ func (s Settings) OutputValidator() func(ctx context.Context, content string) er
 }
 
 // resolveCredentials 解析全部凭证引用并按环境变量键去重（错误不携带值）。
+// 清单纪律单源 envx（oekit/pkg#722：逐条 K=V 校验 + 键冲突即拒不静默覆盖 +
+// 确定性排序）；哨兵映射回本包（冲突 ⇒ ErrCredentialConflict，形态 ⇒
+// ErrInvalidProfile）。
 func resolveCredentials(ctx context.Context, refs []CredentialRef, resolver CredentialResolver) ([]string, error) {
 	if len(refs) == 0 {
 		return nil, nil
@@ -187,7 +190,6 @@ func resolveCredentials(ctx context.Context, refs []CredentialRef, resolver Cred
 	if resolver == nil {
 		return nil, ErrNoCredentialResolver
 	}
-	seen := make(map[string]bool)
 	var out []string
 	for _, ref := range refs {
 		entries, err := resolver.Resolve(ctx, ref)
@@ -195,21 +197,17 @@ func resolveCredentials(ctx context.Context, refs []CredentialRef, resolver Cred
 			return nil, errors.Wrap(err, fmt.Sprintf(
 				"profile: 凭证 %q 解析失败", ref.Ref))
 		}
-		for i, kv := range entries {
-			if _, ok := ident.CheckKVEntry(kv); !ok {
-				return nil, errors.Wrap(ErrInvalidProfile, fmt.Sprintf(
-					"profile: 凭证 %q 解析出的第 %d 条不是合法 K=V", ref.Ref, i+1))
-			}
-			k, _, _ := strings.Cut(kv, "=")
-			if seen[k] {
+		merged, err := envx.MergeKVNoOverride(out, entries)
+		if err != nil {
+			if errors.Is(err, envx.ErrDuplicateKey) {
 				return nil, errors.Wrap(ErrCredentialConflict, fmt.Sprintf(
-					"profile: 凭证解析出的环境变量键 %q 重复（不静默覆盖）", k))
+					"profile: 凭证 %q: %s", ref.Ref, err.Error()))
 			}
-			seen[k] = true
-			out = append(out, kv)
+			return nil, errors.Wrap(ErrInvalidProfile, fmt.Sprintf(
+				"profile: 凭证 %q: %s", ref.Ref, err.Error()))
 		}
+		out = merged
 	}
-	slices.Sort(out)
 	return out, nil
 }
 

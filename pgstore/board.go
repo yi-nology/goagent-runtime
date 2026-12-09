@@ -80,7 +80,7 @@ func (b *BoardStore) SubmitScheduled(ctx context.Context, t taskboard.Task, s Sc
 			     priority = EXCLUDED.priority,
 			     not_before = EXCLUDED.not_before,
 			     owner = NULL, token = NULL, until = NULL,
-			     seq = pgref_board_task.seq + 1
+			     seq = pgref_board_task.seq + 1, updated_at = clock_timestamp()
 			 WHERE pgref_board_task.state IN ('done', 'failed')`,
 			string(t.ID), t.Title, depIDs(t.Deps), t.Tenant, s.Priority, nullableTime(s.NotBefore))
 		if err != nil {
@@ -186,7 +186,7 @@ func (b *BoardStore) Seed(tasks ...taskboard.Task) {
 				 ON CONFLICT (id) DO UPDATE SET
 				     title = EXCLUDED.title, deps = EXCLUDED.deps, state = EXCLUDED.state,
 				     tenant = EXCLUDED.tenant,
-				     owner = NULL, token = NULL, until = NULL, seq = pgref_board_task.seq + 1`,
+				     owner = NULL, token = NULL, until = NULL, seq = pgref_board_task.seq + 1, updated_at = clock_timestamp()`,
 				string(t.ID), t.Title, depIDs(t.Deps), string(t.State), t.Tenant); err != nil {
 				return errors.Wrap(err, "pgstore: 摆任务失败", "task", string(t.ID))
 			}
@@ -225,8 +225,8 @@ type boardRow struct {
 	tenant string
 	// 调度维度（runtime#173）：pgstore 本地投递元数据，不进 kernel Task
 	//（契约不变）——只有批量领取面消费。
-	priority   int32
-	notBefore  *time.Time
+	priority  int32
+	notBefore *time.Time
 }
 
 // held 该任务当前是否仍被活持有（零值到期 = 不限期，当成已过期会让
@@ -379,7 +379,7 @@ func (b *BoardStore) Claim(ctx context.Context, id taskboard.TaskID, agent taskb
 		r.until = until
 		r.seq++
 		if _, err := tx.Exec(ctx,
-			`UPDATE pgref_board_task SET state = $2, owner = $3, token = $4, fence = $5, until = $6, seq = $7 WHERE id = $1`,
+			`UPDATE pgref_board_task SET state = $2, owner = $3, token = $4, fence = $5, until = $6, seq = $7, updated_at = clock_timestamp() WHERE id = $1`,
 			string(id), r.state, r.owner, r.token, r.fence, r.until, r.seq); err != nil {
 			return taskboard.Task{}, errors.Wrap(err, "pgstore: 认领写回失败", "task", string(id))
 		}
@@ -419,7 +419,7 @@ func depsDone(ctx context.Context, tx pgx.Tx, deps []string) error {
 }
 
 // mintToken 铸一枚随机令牌——形态契约单源 taskboard.MintLeaseToken
-//（yi-nology/goagent-kernel#655，tok- 前缀 + 16 字节 hex 由词表主人铸造）。
+// （yi-nology/goagent-kernel#655，tok- 前缀 + 16 字节 hex 由词表主人铸造）。
 func mintToken() (string, error) {
 	return taskboard.MintLeaseToken()
 }
@@ -530,7 +530,7 @@ func (b *BoardStore) ClaimReady(ctx context.Context, agent taskboard.AgentID, n 
 			newFence := r.fence + 1
 			newSeq := r.seq + 1
 			if _, err := tx.Exec(ctx,
-				`UPDATE pgref_board_task SET state = $2, owner = $3, token = $4, fence = $5, until = $6, seq = $7 WHERE id = $1`,
+				`UPDATE pgref_board_task SET state = $2, owner = $3, token = $4, fence = $5, until = $6, seq = $7, updated_at = clock_timestamp() WHERE id = $1`,
 				r.id, newState, string(agent), token, newFence, until, newSeq); err != nil {
 				return nil, errors.Wrap(err, "pgstore: 批量认领写回失败", "task", r.id)
 			}
@@ -585,7 +585,8 @@ func (b *BoardStore) Complete(ctx context.Context, id taskboard.TaskID, token st
 		}
 		tag, err := tx.Exec(ctx,
 			`UPDATE pgref_board_task
-			    SET state = $2, owner = NULL, token = NULL, until = NULL, seq = seq + 1
+			    SET state = $2, owner = NULL, token = NULL, until = NULL, seq = seq + 1,
+			        updated_at = clock_timestamp()
 			  WHERE id = $1`,
 			string(id), string(taskboard.StateDone))
 		if err != nil {
@@ -603,7 +604,8 @@ func (b *BoardStore) Complete(ctx context.Context, id taskboard.TaskID, token st
 func releaseOrComplete(ctx context.Context, tx pgx.Tx, id taskboard.TaskID, token, state string) error {
 	tag, err := tx.Exec(ctx,
 		`UPDATE pgref_board_task
-		    SET state = $3, owner = NULL, token = NULL, until = NULL, seq = seq + 1
+		    SET state = $3, owner = NULL, token = NULL, until = NULL, seq = seq + 1,
+		        updated_at = clock_timestamp()
 		  WHERE id = $1 AND token = $2 AND state = $4`,
 		string(id), token, state, string(taskboard.StateClaimed))
 	if err != nil {
@@ -656,7 +658,7 @@ func (b *BoardStore) Renew(ctx context.Context, id taskboard.TaskID, token strin
 		}
 		r.seq++
 		if _, err := tx.Exec(ctx,
-			`UPDATE pgref_board_task SET until = $2, seq = $3 WHERE id = $1`,
+			`UPDATE pgref_board_task SET until = $2, seq = $3, updated_at = clock_timestamp() WHERE id = $1`,
 			string(id), r.until, r.seq); err != nil {
 			return taskboard.Task{}, errors.Wrap(err, "pgstore: 续期写回失败", "task", string(id))
 		}

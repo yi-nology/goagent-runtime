@@ -82,7 +82,8 @@ func (s *SnapStore) SaveIfNewer(ctx context.Context, snap checkpoint.Snapshot) e
 			 VALUES ($1, $2, $3, $4, $5)
 			 ON CONFLICT (run_id) DO UPDATE SET
 			     seq = EXCLUDED.seq, status = EXCLUDED.status,
-			     done = EXCLUDED.done, fields = EXCLUDED.fields
+			     done = EXCLUDED.done, fields = EXCLUDED.fields,
+			     updated_at = clock_timestamp()
 			 WHERE pgref_snapshot.seq < EXCLUDED.seq`,
 			snap.RunID, int64(snap.Seq), snap.Status, done, fields)
 		if err != nil {

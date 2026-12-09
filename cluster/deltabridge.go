@@ -17,7 +17,9 @@ import (
 //
 // 这不是新事件系统——事件类型复用 agentloop.EventContentDelta，存储复用
 // pgstore.EventStore（与 session.result 同一条 PG 事件面）。断连补读用
-// 游标（Read 返回 next），长连接仍归宿主。
+// 游标（Read 返回 next）。长连接面（SSE 推送 + 断线降级补读的参考传输）
+// 见 deltapush.go 的 DeltaStreamServer/DeltaStreamClient——读的就是本桥接
+// 的同一个源（runtime#178）。
 type DeltaBridge struct {
 	events  *pgstore.EventStore
 	onError func(error)

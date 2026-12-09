@@ -107,7 +107,8 @@ type RemoteConfig struct {
 	// 同名同义：闸与工具读到的请求身份面同源，#63）。
 	GateIdentity func(ctx context.Context, t taskboard.Task) context.Context
 	// DeltaSink 流式增量的宿主通道（与 Cluster.Config 同名同义，#61）。
-	// 回调发生在**执行机**上；跨网段传输归宿主（本期无长连接面）。
+	// 回调发生在**执行机**上；跨网段传输有参考实现（deltapush.go 的
+	// DeltaStreamServer/Client，SSE 推送 + 断线降级补读），宿主可整体替换。
 	DeltaSink func(ctx context.Context, sessionID string, payload map[string]any)
 	// LeaseTTL 任务认领租约有效期；零值 = DefaultLeaseTTL（与 Cluster
 	// 同一口径）。

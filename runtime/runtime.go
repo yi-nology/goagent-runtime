@@ -14,6 +14,8 @@
 //
 // # 模板
 //
+// Loop 面（会话执行）：
+//
 //   - NewEmbedded：内存存储，单进程，零外部依赖（测试/内嵌场景）；
 //   - NewStandalone：SQLite 单文件持久化（本机服务场景）；
 //   - cluster（PG + worker 池，另见本仓 cluster 包）：多副本形态——多个副本
@@ -21,6 +23,10 @@
 //     接管代次，走 kernel taskboard 判据）；副本崩了别的副本接管重跑，已
 //     施加的副作用不重复施加（前提是宿主声明业务幂等键，见
 //     pipeline.Tool.IdempotencyKey）。
+//
+// Workflow 面（定步流程，runtime#182）：NewWorkflow + Bind(graph) ——
+// 存储（内存/SQLite/PG）、执行所有权串行化（默认开）、事件/观测读面一次
+// 装对，见 workflow.go。
 //
 // 生命周期: Experimental（v0.9.0 定级基线；ADR-004 波次接入 api-lifecycle 清单）
 package runtime

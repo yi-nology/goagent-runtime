@@ -61,7 +61,7 @@ cluster 的前置是 kernel 侧两项 P0 已修复并发布（控制面权威介
 - **失败模式矩阵**（`cluster/pg_cluster_failure_test.go`，真 PG，runtime#40）：长任务租约续期（执行 > 2×TTL 期间竞争认领恒被拒）；双活窗口（旧持有者带过期令牌回来收场被拒、其结论不得对外可见）；工具结果未知（`Uncertain` 经事件面回传等待方）；取消 vs 在途（封口有界返回、任务不悬空、接管后成功施加恰一次）；优雅关闭排空与超时回落。
 - **收尾语义**：`Close` = 立即取消在途（封口）→ 在途任务留待租约到期后被接管；`CloseGraceful(ctx)` = 停止认领新任务、在途**自然收场**后再关池，ctx 到期回落取消语义并**如实返回错误**（没排干净不许静默成成功）。两者幂等、可混用。已知边界：取消路径上 Safe 失败的副作用闸回收要等 `SideEffectTTL`（默认 30s，可配）才回到可认领——根治在 kernel 侧（清理 ctx 必须 cancel-proof），安全不变量（不重复施加）不破。
 
-- **为何不整段换 kernel/worker.Loop（runtime#24 裁定，2026-11-26）**：Loop 同样走 List 全量（治不了列表量随任务数单调涨的 O(n)），且 `NewLoop` 强制要 Registry——cluster 架构里 worker 存活只靠租约过期推断，多副本 PG Registry 不存在，换 Loop 是语义扩容不是重构。家族先例（kernel#507）已裁「同形不抽、各自成文」，第三套池沿同一口径。已落地的改进：**单次 Claim 形态**（claimNext 筛出首个可领候选后只 Claim 一次，消掉竞争下的认领风暴，对齐 kernel/worker.Loop）；O(n) List 的根治是 pgstore 实现 `taskboard.ReadyBoard.ClaimReady`（带就绪索引的单查询），另行排期。
+- **为何不整段换 kernel/worker.Loop（runtime#24 裁定，2026-11-26）**：Loop 同样走 List 全量（治不了列表量随任务数单调涨的 O(n)），且 `NewLoop` 强制要 Registry——cluster 架构里 worker 存活只靠租约过期推断，多副本 PG Registry 不存在，换 Loop 是语义扩容不是重构。家族先例（kernel#507）已裁「同形不抽、各自成文」，第三套池沿同一口径。已落地的改进：**单次 Claim 形态**（claimNext 筛出首个可领候选后只 Claim 一次，消掉竞争下的认领风暴，对齐 kernel/worker.Loop）；O(n) List 的根治已落地（runtime#173）：pgstore 实现 `taskboard.ReadyBoard.ClaimReady`（就绪索引 + 单查询 + `FOR UPDATE SKIP LOCKED`），`Config.ReadyBatch > 0` 时 worker 认领改走批量领取——空转副本不再全表扫（EXPLAIN 佐证见 `pgstore/board_ready_test.go`；1 万行表上空转一拍 ≈ 4.9ms，旧 List 路径 ≈ 14.9ms 且随任务量线性放大）。缺省零值 = 认领路径逐字不变；与 `ReconcileTakeover` 互斥（对账闸要求认领前问宿主），两者并存装配期拒绝。
 
 ## 最小接入
 

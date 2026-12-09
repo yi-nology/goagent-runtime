@@ -34,7 +34,7 @@ import (
 const dsnEnv = "GAK_PGREF_DSN"
 
 // requireDSN 返回测试用 DSN。缺失即显式跳过（原因 + 起法写在跳过信息里）。
-func requireDSN(t *testing.T) string {
+func requireDSN(t testing.TB) string {
 	t.Helper()
 	dsn := os.Getenv(dsnEnv)
 	if dsn == "" {
@@ -47,7 +47,7 @@ func requireDSN(t *testing.T) string {
 }
 
 // basePool 全测试共用的管理连接（建/删 schema 用）。
-func basePool(t *testing.T, dsn string) *pgxpool.Pool {
+func basePool(t testing.TB, dsn string) *pgxpool.Pool {
 	t.Helper()
 	pool, err := pgxpool.New(context.Background(), dsn)
 	if err != nil {
@@ -68,7 +68,7 @@ func basePool(t *testing.T, dsn string) *pgxpool.Pool {
 //
 // sidetest / boardtest 的 factory 每个子测试调一次、要求全新实现——
 // 在共享数据库里「全新」的落法就是独立 schema。
-func freshStores(t *testing.T, dsn string) (eff *EffectStore, sink *Downstream, board *BoardStore, snaps *SnapStore) {
+func freshStores(t testing.TB, dsn string) (eff *EffectStore, sink *Downstream, board *BoardStore, snaps *SnapStore) {
 	t.Helper()
 	ctx := context.Background()
 	admin := basePool(t, dsn)
@@ -85,7 +85,7 @@ func freshStores(t *testing.T, dsn string) (eff *EffectStore, sink *Downstream, 
 }
 
 // schemaPool 为指定 schema 开一个独立连接池（search_path 已指好）。
-func schemaPool(t *testing.T, dsn, schema string) *pgxpool.Pool {
+func schemaPool(t testing.TB, dsn, schema string) *pgxpool.Pool {
 	t.Helper()
 	cfg, err := pgxpool.ParseConfig(dsn)
 	if err != nil {

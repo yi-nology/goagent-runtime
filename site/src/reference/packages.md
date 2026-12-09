@@ -30,7 +30,7 @@ title: 机器事实（包 × 依赖 × 能力）
 | `bridge/einotool` | 1 | 76 | `github.com/cloudwego/eino/components/tool`、`github.com/oekit/pkg` | 家族钦定适配器：eino `tool.InvokableTool` → `pipeline.Tool`（副作用闸字段不猜，宿主按业务补） | README 包表 |
 | `bridge/llmchat` | 1 | 186 | `github.com/cloudwego/eino/components/model`、`github.com/cloudwego/eino/schema`、`github.com/oagentkit/llm`、`github.com/oekit/pkg` | 家族钦定适配器：`oagentkit/llm`（eino 栈）→ `chat.Model`（**嵌套模块**——LLM SDK 边只在 bridge 内，主 module 零 LLM SDK import 的声明面不变） | README 包表 |
 | `chat` | 2 | 225 | 无 | 供应商中立的模型窄接口与消息类型 | README 包表 |
-| `cluster` | 9 | 2327 | `github.com/jackc/pgx/v5`、`github.com/oagentkit/agent`、`github.com/oekit/concurrency`、`github.com/oekit/pkg`、`github.com/yi-nology/goagent-kernel` | 多副本模板装配（PG + worker 池：认领/租约/接管代次、跨副本事件面；远程执行机类型化能力匹配 + Journal 接管对账闸 + QuotaStore 预占/周期回收 + DeltaBridge 增量补读） | README 包表 |
+| `cluster` | 9 | 2413 | `github.com/jackc/pgx/v5`、`github.com/oagentkit/agent`、`github.com/oekit/concurrency`、`github.com/oekit/pkg`、`github.com/yi-nology/goagent-kernel` | 多副本模板装配（PG + worker 池：认领/租约/接管代次、跨副本事件面；远程执行机类型化能力匹配 + Journal 接管对账闸 + QuotaStore 预占/周期回收 + DeltaBridge 增量补读） | README 包表 |
 | `containerbackend` | 22 | 5238 | `github.com/oagentkit/guardx`、`github.com/oekit/concurrency`、`github.com/oekit/pkg`、`github.com/yi-nology/goagent-kernel` | 容器执行后端参考实现（Docker / K8s Job / OpenSandbox）——**宿主抄它，不 import 它** | README 包表 |
 | `control` | 5 | 842 | `github.com/oekit/concurrency`、`github.com/oekit/pkg`、`github.com/yi-nology/goagent-kernel` | 会话控制面（kernel `controlplane` 九类指令 + 能力协商 + 双条件 CAS 单赢家 + 会话队列 + 安全点 Pause/Resume/Cancel/Steer/Queue；持久化 Store 支持重启恢复，ADR-0017） | README 包表 |
 | `externalharness` | 9 | 1194 | `github.com/oekit/pkg`、`github.com/yi-nology/goagent-kernel` | 外部 Coding Harness 执行装配面（kernel `delegate.Executor` 契约）：Adapter 描述命令/协议，Executor 做进程组托管、超时/取消/截断归并与结果三轴校验；started/finished 生命周期回调、执行器/机器身份、可选 Token 用量解析（UsageReporter；不进入 agentloop，ADR-0010）。接入指南与版本兼容矩阵见 `docs/EXTERNAL-HARNESS.md`；滚动升级与协议降级纪律见 `docs/UPGRADE-MATRIX.md` | README 包表 |
@@ -38,7 +38,7 @@ title: 机器事实（包 × 依赖 × 能力）
 | `internal/eventutil` | 1 | 21 | `github.com/yi-nology/goagent-kernel` | —— 进程内 eventbus → Emitter 的共享装配（原 goagent-runtime | 包文档注释 |
 | `internal/ident` | 1 | 40 | 无 | —— 身份串与环境变量键值判据的仓内单源（workspace 与 profile | 包文档注释 |
 | `observe` | 2 | 77 | `github.com/oagentkit/guardx`、`github.com/oekit/concurrency`、`github.com/yi-nology/goagent-kernel` | eventbus → 宿主回调（薄转发，不 Interpret 语义） | README 包表 |
-| `pgstore` | 22 | 4392 | `github.com/jackc/pgx/v5`、`github.com/oekit/pkg`、`github.com/yi-nology/goagent-kernel` | PostgreSQL 参考实现：11 面统一门面 + 执行机类型化能力声明/`runner.Select`/`SelectFair` 加权公平 + 任务租约 oracle（配额回收）+ SIGKILL 故障恢复 e2e（自 kernel 迁入） | README 包表 |
+| `pgstore` | 22 | 4546 | `github.com/jackc/pgx/v5`、`github.com/oekit/pkg`、`github.com/yi-nology/goagent-kernel` | PostgreSQL 参考实现：11 面统一门面 + 执行机类型化能力声明/`runner.Select`/`SelectFair` 加权公平 + 任务租约 oracle（配额回收）+ SIGKILL 故障恢复 e2e（自 kernel 迁入） | README 包表 |
 | `pipeline` | 1 | 257 | `github.com/oekit/pkg`、`github.com/yi-nology/goagent-kernel` | 工具注册与副作用施加（幂等键/资源/重试安全性映射） | README 包表 |
 | `preset` | 1 | 184 | `github.com/oagentkit/agent`、`github.com/oekit/pkg` | 五形态标准装配（ADR-004 (a) 路径：Simple/ReAct/Workflow 步骤/MultiAgent/Longrunning——真装配非转发，与 `examples/` 五形态样例互为锚） | README 包表 |
 | `profile` | 4 | 635 | `github.com/oagentkit/agent`、`github.com/oekit/pkg`、`github.com/yi-nology/goagent-kernel` | Agent Execution Profile 契约与装配（版本化声明 + 工作区/权限一致性 + 凭证只引用 + K-05 能力匹配 + 输出 schema 终答校验；一份 `Settings` 喂 Runtime/SessionOptions/Cluster/Remote，ADR-0018） | README 包表 |

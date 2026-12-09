@@ -26,6 +26,9 @@ const (
 	phaseWorkerList = "list"
 	// phaseWorkerFinish 结果收场 Finish 失败（写事件 + 完成任务整批回滚）。
 	phaseWorkerFinish = "finish"
+	// phaseWorkerRelease 批量领取落选候选的归还失败（runtime#173）：租约会
+	// 到期兜底、任务不悬空，但这是被吞掉的失败，走观测出口可见。
+	phaseWorkerRelease = "release"
 )
 
 // workerErrorBackoff 连续失败的退避窗口（同一会话同一阶段）。

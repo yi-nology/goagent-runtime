@@ -278,7 +278,78 @@ func (c *Cluster) runWorker(ctx context.Context, w *executor) {
 
 // claimNext 领下一个可执行的任务（判据与单次 Claim 形态见 claimReadyTask）。
 func (c *Cluster) claimNext(ctx context.Context, w *executor) (taskboard.Task, bool) {
+	if c.cfg.ReadyBatch > 0 {
+		return c.claimNextBatch(ctx, w)
+	}
 	return claimReadyTask(ctx, c.env, taskboard.AgentID(w.id), c.env.leaseTTL)
+}
+
+// claimNextBatch 批量领取形态（runtime#173，ReadyBatch > 0 时启用）：
+// 一条 ClaimReady SQL 领一批就绪候选（就绪索引 + FOR UPDATE SKIP LOCKED），
+// 宿主过滤在认领**之后**跑——落选的认领当场归还（认领/归还都是无副作用
+// 的簿记动作，不会执行会话；挂起等审批的会话由此保持「少领一拍」的原口径，
+// 只多一次认领+归还往返）。
+//
+// 过期接管的候选在本形态下**不过对账闸**——闸要求认领前问宿主，批量认领
+// 做不到先问后领，故装配期拒绝两者并存（见 Config.ReadyBatch）。要闸的宿主
+// 维持 ReadyBatch=0 的逐条路径。
+func (c *Cluster) claimNextBatch(ctx context.Context, w *executor) (taskboard.Task, bool) {
+	ready, ok := c.env.board.(taskboard.ReadyBoard)
+	if !ok {
+		// 装配面承诺之外的后备（Cluster.New 的板恒为 pgstore 实现，实现
+		// 了 ReadyBoard）——真发生时按观测出口上报，不静默回落全量 List。
+		c.env.reportWorkerError(errors.New("ReadyBatch 已配置但任务板未实现 ReadyBoard"), phaseWorkerList, "")
+		return claimReadyTask(ctx, c.env, taskboard.AgentID(w.id), c.env.leaseTTL)
+	}
+	batch, err := ready.ClaimReady(ctx, taskboard.AgentID(w.id), c.cfg.ReadyBatch, taskboard.ClaimRequest{TTL: c.env.leaseTTL})
+	if err != nil {
+		c.env.reportWorkerError(err, phaseWorkerList, "")
+		return taskboard.Task{}, false
+	}
+	if len(batch) == 0 {
+		return taskboard.Task{}, false
+	}
+	// 首个通过过滤的候选即本拍的任务；其余当场归还。
+	for i := range batch {
+		if c.batchCandidateRunnable(ctx, batch[i]) {
+			for j := range batch {
+				if j == i {
+					continue
+				}
+				if rerr := c.env.board.Release(ctx, batch[j].ID, batch[j].Lease.Token); rerr != nil {
+					// 归还失败 ≠ 丢任务：租约到期后自会回到就绪集（接管
+					// 语义兜底），但这是被吞掉的失败，走观测出口。
+					c.env.reportWorkerError(rerr, phaseWorkerRelease, string(batch[j].ID))
+				}
+			}
+			return batch[i], true
+		}
+	}
+	// 整批落选（全是挂起/暂停/不匹配）：全部归还，本拍收工。
+	for j := range batch {
+		if rerr := c.env.board.Release(ctx, batch[j].ID, batch[j].Lease.Token); rerr != nil {
+			c.env.reportWorkerError(rerr, phaseWorkerRelease, string(batch[j].ID))
+		}
+	}
+	return taskboard.Task{}, false
+}
+
+// batchCandidateRunnable 批量候选的宿主过滤（与逐条路径同一批判据，只是
+// 执行时点从「认领前」移到「认领后、执行前」）：
+//   - 挂起等审批（未被取消）不跑：等待决策是非终态但不推进的状态；
+//   - 暂停收敛的会话不跑：等宿主投递 Resume 后控制面不再返回 Pause；
+//   - 能力不匹配不跑：留给能匹配的执行机（认领已在本机名下，落选归还）。
+func (c *Cluster) batchCandidateRunnable(ctx context.Context, t taskboard.Task) bool {
+	if awaitingApproval(ctx, c.env.store, t.ID) && !cancelledSession(ctx, c.env.control, t.ID) {
+		return false
+	}
+	if pausedSession(ctx, c.env.control, t.ID) {
+		return false
+	}
+	if c.env.matchTask != nil && !c.env.matchTask(ctx, t) {
+		return false
+	}
+	return true
 }
 
 // claimReadyTask 领下一个可执行的任务（进程内 worker 与远程执行机共用）。

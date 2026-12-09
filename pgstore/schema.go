@@ -85,7 +85,13 @@ CREATE TABLE IF NOT EXISTS pgref_board_task (
     run_id TEXT        NOT NULL DEFAULT '',
     -- 宿主身份携带面（#63）：Task.Tenant 是内核开放键（内核不解释语义），
     -- 这里只是把它持久化——投递时编码、执行前经 GateIdentity 恢复进 ctx。
-    tenant TEXT        NOT NULL DEFAULT ''
+    tenant TEXT        NOT NULL DEFAULT '',
+    -- 调度维度（runtime#173，SubmitScheduled 投递面）：
+    --   priority   越大越先被 ClaimReady 挑中（缺省 0 = 旧行为逐字不变）；
+    --   not_before 最早可执行时刻（NULL = 立即可领）。只有批量领取面消费
+    --   这两列；单条 Claim 不读它们（缺省零值时两路行为完全一致）。
+    priority   INT         NOT NULL DEFAULT 0,
+    not_before TIMESTAMPTZ
 );
 
 -- 工具调用账本（invocation.Store 的落点，P0-09/P0-10 闭合）。
@@ -379,6 +385,23 @@ ALTER TABLE pgref_effect_action ADD COLUMN IF NOT EXISTS id_payload_hash TEXT;`
 		const machineDDL = `ALTER TABLE pgref_machine ADD COLUMN IF NOT EXISTS descriptor JSONB;`
 		if _, err := tx.Exec(ctx, machineDDL); err != nil {
 			return errors.Wrapf(err, "pgstore: 执行机能力列迁移失败（schema %s）", schema)
+		}
+		// 调度维度列 + 就绪索引（runtime#173）：旧库幂等补列补索引，新库上
+		// 是无操作。两个部分索引各护一路就绪候选：
+		//   - pgref_board_task_ready_idx：open/failed（常规就绪集，占绝大多数）；
+		//   - pgref_board_task_takeover_idx：claimed 的到期时刻（接管扫描只
+		//     看 until <= now 的行）。空转副本的批量领取沿索引走，不再全表扫。
+		const schedulingDDL = `
+ALTER TABLE pgref_board_task ADD COLUMN IF NOT EXISTS priority INT NOT NULL DEFAULT 0;
+ALTER TABLE pgref_board_task ADD COLUMN IF NOT EXISTS not_before TIMESTAMPTZ;
+CREATE INDEX IF NOT EXISTS pgref_board_task_ready_idx
+    ON pgref_board_task (priority DESC, id)
+    WHERE state IN ('open', 'failed');
+CREATE INDEX IF NOT EXISTS pgref_board_task_takeover_idx
+    ON pgref_board_task (until)
+    WHERE state = 'claimed';`
+		if _, err := tx.Exec(ctx, schedulingDDL); err != nil {
+			return errors.Wrapf(err, "pgstore: 调度维度迁移失败（schema %s）", schema)
 		}
 		return nil
 	})

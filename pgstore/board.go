@@ -48,6 +48,16 @@ import (
 //   - 同 id 且已排队   ⇒ 幂等无操作（重复投递不报错；内容也不改：改动
 //     （open）            会与已排队的那次提问不一致）。
 func (b *BoardStore) Submit(ctx context.Context, t taskboard.Task) error {
+	// 零值调度 = 旧行为逐字不变（runtime#173 的缺省零值纪律）。
+	return b.SubmitScheduled(ctx, t, Schedule{})
+}
+
+// SubmitScheduled 带调度维度的投递面（runtime#173，additive）。
+//
+// priority 越大越先被 ClaimReady 挑中；NotBefore 之前批量领取不认（任务
+// 仍在队列里，只是「还没到可执行时刻」）。零值 Schedule 与 Submit 完全同路。
+// 单条 Claim 不读这两列——显式认领是宿主的意志，不做延迟拦截。
+func (b *BoardStore) SubmitScheduled(ctx context.Context, t taskboard.Task, s Schedule) error {
 	if t.ID == "" {
 		return errors.New("pgstore: 投递任务缺 ID（空 ID = 无处安放）")
 	}
@@ -60,17 +70,19 @@ func (b *BoardStore) Submit(ctx context.Context, t taskboard.Task) error {
 	}
 	err := runTx(ctx, b.pool, func(tx pgx.Tx) error {
 		tag, err := tx.Exec(ctx,
-			`INSERT INTO pgref_board_task (id, title, deps, state, seq, tenant)
-			 VALUES ($1, $2, $3, 'open', 1, $4)
+			`INSERT INTO pgref_board_task (id, title, deps, state, seq, tenant, priority, not_before)
+			 VALUES ($1, $2, $3, 'open', 1, $4, $5, $6)
 			 ON CONFLICT (id) DO UPDATE SET
 			     title = EXCLUDED.title,
 			     deps = EXCLUDED.deps,
 			     state = 'open',
 			     tenant = EXCLUDED.tenant,
+			     priority = EXCLUDED.priority,
+			     not_before = EXCLUDED.not_before,
 			     owner = NULL, token = NULL, until = NULL,
 			     seq = pgref_board_task.seq + 1
 			 WHERE pgref_board_task.state IN ('done', 'failed')`,
-			string(t.ID), t.Title, depIDs(t.Deps), t.Tenant)
+			string(t.ID), t.Title, depIDs(t.Deps), t.Tenant, s.Priority, nullableTime(s.NotBefore))
 		if err != nil {
 			return errors.Wrap(err, "pgstore: 投递任务失败", "task", string(t.ID))
 		}
@@ -211,6 +223,10 @@ type boardRow struct {
 	runID string
 	// tenant 宿主身份携带面（#63，开放键内核不解释语义）。
 	tenant string
+	// 调度维度（runtime#173）：pgstore 本地投递元数据，不进 kernel Task
+	//（契约不变）——只有批量领取面消费。
+	priority   int32
+	notBefore  *time.Time
 }
 
 // held 该任务当前是否仍被活持有（零值到期 = 不限期，当成已过期会让
@@ -220,11 +236,11 @@ func (r *boardRow) held(now time.Time) bool {
 		(r.until == nil || r.until.After(now))
 }
 
-const boardCols = `id, title, deps, state, owner, token, fence, until, seq, run_id, tenant`
+const boardCols = `id, title, deps, state, owner, token, fence, until, seq, run_id, tenant, priority, not_before`
 
 func scanBoardRow(row pgx.Row) (*boardRow, error) {
 	var r boardRow
-	if err := row.Scan(&r.id, &r.title, &r.deps, &r.state, &r.owner, &r.token, &r.fence, &r.until, &r.seq, &r.runID, &r.tenant); err != nil {
+	if err := row.Scan(&r.id, &r.title, &r.deps, &r.state, &r.owner, &r.token, &r.fence, &r.until, &r.seq, &r.runID, &r.tenant, &r.priority, &r.notBefore); err != nil {
 		return nil, err
 	}
 	return &r, nil
@@ -409,6 +425,127 @@ func mintToken() (string, error) {
 }
 
 func ptr[T any](v T) *T { return &v }
+
+// Schedule 投递的调度维度（runtime#173，pgstore 本地投递元数据——kernel
+// Task 契约不变，两列不进 Task）。
+type Schedule struct {
+	// Priority 越大越先被 ClaimReady 挑中。零值 = 与既有投递同序（全 0 时
+	// 退化为按任务 id 序，行为逐字不变）。
+	Priority int32
+	// NotBefore 最早可执行时刻：之前批量领取不认。零值 = 立即可领。
+	NotBefore time.Time
+}
+
+// 编译期契约断言：BoardStore 满足批量领取面（runtime#173，README「O(n) List
+// 根治」排期的兑现）。
+var _ taskboard.ReadyBoard = (*BoardStore)(nil)
+
+// claimReadySQL 批量领取的单条 SQL（runtime#173）。
+//
+// 就绪判据逐条对齐 kernel ready.go 的契约（并把 coord 参考实现的候选筛选
+// 翻译成 SQL，判定语义不另写一套）：
+//
+//   - 状态：open / failed（可重做）可领；claimed 仅在租约**已过期**时可领
+//     （接管语义，until <= now）；done 是终态；**词表外状态不进候选**
+//     （kernel State.Claimable 的 SQL 投影——白名单字面量是 PG 侧唯一
+//     形态，pgstore/board_ready_test.go 用 kernel AllStates 出口逐态钉住
+//     「SQL 白名单 ⇔ 内核词表」的对齐）；
+//   - 依赖：全部 done 才可领（不存在的依赖 = 未完成，与 depsDone 同口径——
+//     NOT EXISTS 翻译顺带覆盖 deps 数组重复元素的病态形态）；
+//   - not_before：未到时刻的候选不领（NULL = 无约束）；
+//   - ORDER BY priority DESC, id ASC：高优先级先出队；同优先级按 id 序
+//     （与 coord 参考实现的候选排序同口径，全 0 优先级时行为与旧路一致）；
+//   - FOR UPDATE OF t SKIP LOCKED：锁候选行、跳过被并发认领者锁住的行——
+//     「同一任务至多一个赢家」由行锁保证，「不排队等锁」让并发副本各领各的。
+const claimReadySQL = `
+SELECT ` + boardCols + `
+FROM pgref_board_task t
+WHERE (
+          t.state IN ('open', 'failed')
+          OR (t.state = 'claimed' AND t.until IS NOT NULL AND t.until <= $2)
+      )
+  AND (t.not_before IS NULL OR t.not_before <= $2)
+  AND NOT EXISTS (
+          SELECT 1
+          FROM unnest(t.deps) AS dep
+          WHERE NOT EXISTS (
+                  SELECT 1
+                  FROM pgref_board_task d
+                  WHERE d.id = dep
+                    AND d.state = 'done'
+              )
+      )
+ORDER BY t.priority DESC, t.id ASC
+LIMIT $1
+FOR UPDATE OF t SKIP LOCKED`
+
+// ClaimReady 实现 taskboard.ReadyBoard（runtime#173）：一条 SQL 完成「筛就绪
+// 候选 + 行锁 + 令牌/代次铸造 + 状态翻转」，判定与提交落在同一事务——
+// 没有判定—提交窗口。就绪任务不足 n 时返回实际领到的（可为空），不报错。
+func (b *BoardStore) ClaimReady(ctx context.Context, agent taskboard.AgentID, n int, req taskboard.ClaimRequest) ([]taskboard.Task, error) {
+	if agent == "" {
+		return nil, errors.New("pgstore: 批量领取缺执行者身份（空 agent 无法辨认知领者）")
+	}
+	if n <= 0 {
+		return nil, errors.Wrap(taskboard.ErrInvalidBatch,
+			"pgstore: 批量领取数量必须为正", "n", n)
+	}
+	return withinTx(ctx, b.pool, func(tx pgx.Tx) ([]taskboard.Task, error) {
+		// 判定时刻：行锁之内取（与单条 Claim 的 nowIn 调用位置同一要求）。
+		now, err := b.nowIn(ctx, tx)
+		if err != nil {
+			return nil, err
+		}
+		rows, err := tx.Query(ctx, claimReadySQL, n, now)
+		if err != nil {
+			return nil, errors.Wrap(err, "pgstore: 批量领取查询失败")
+		}
+		var locked []*boardRow
+		for rows.Next() {
+			r, err := scanBoardRow(rows)
+			if err != nil {
+				rows.Close()
+				return nil, errors.Wrap(err, "pgstore: 解析任务行失败")
+			}
+			locked = append(locked, r)
+		}
+		if err := rows.Err(); err != nil {
+			rows.Close()
+			return nil, errors.Wrap(err, "pgstore: 批量领取读行失败")
+		}
+		rows.Close()
+
+		out := make([]taskboard.Task, 0, len(locked))
+		for _, r := range locked {
+			token, err := mintToken()
+			if err != nil {
+				return nil, err
+			}
+			var until *time.Time
+			if req.TTL > 0 {
+				u := now.Add(req.TTL)
+				until = &u
+			}
+			newState := string(taskboard.StateClaimed)
+			newFence := r.fence + 1
+			newSeq := r.seq + 1
+			if _, err := tx.Exec(ctx,
+				`UPDATE pgref_board_task SET state = $2, owner = $3, token = $4, fence = $5, until = $6, seq = $7 WHERE id = $1`,
+				r.id, newState, string(agent), token, newFence, until, newSeq); err != nil {
+				return nil, errors.Wrap(err, "pgstore: 批量认领写回失败", "task", r.id)
+			}
+			claimed := *r
+			claimed.state = newState
+			claimed.owner = ptr(string(agent))
+			claimed.token = ptr(token)
+			claimed.fence = newFence
+			claimed.until = until
+			claimed.seq = newSeq
+			out = append(out, claimed.task())
+		}
+		return out, nil
+	})
+}
 
 // Release 归还认领（凭令牌）：非持有者释放一律被拒，不许静默成功。
 func (b *BoardStore) Release(ctx context.Context, id taskboard.TaskID, token string) error {

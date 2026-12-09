@@ -197,6 +197,14 @@ type Config struct {
 	LeaseRenewTimeout time.Duration
 	// PollInterval worker 空闲轮询间隔；零值 = DefaultPollInterval。
 	PollInterval time.Duration
+	// ReadyBatch 批量领取档位（runtime#173，可选；零值 = 关闭，认领路径
+	// 逐字不变）。> 0 时 worker 认领改走 pgstore 的 ReadyBoard.ClaimReady
+	//（就绪索引 + 单查询 + FOR UPDATE SKIP LOCKED）——空转副本不再全表扫，
+	// 列表量不随任务总量线性放大。宿主过滤（挂起等审批/暂停/能力匹配）
+	// 在批量认领**之后**执行，落选的认领当场归还。约束：与
+	// ReconcileTakeover 互斥（对账闸要在认领**前**问宿主，批量认领做不到
+	// 先问后领）——两者同时声明在装配期 fail-fast 拒绝。
+	ReadyBatch int
 	// WaitTimeout Wait 的默认超时；零值 = DefaultWaitTimeout。
 	WaitTimeout time.Duration
 	// SideEffectTTL 工具副作用闸的租约有效期；零值 = DefaultSideEffectTTL。
@@ -342,6 +350,12 @@ func New(ctx context.Context, cfg Config, dsn string) (*Cluster, error) {
 	cfg = withDefaults(cfg)
 	if cfg.Quota != nil && cfg.QuotaResource == "" {
 		return nil, errors.New("cluster: 配置了配额但没给 QuotaResource（空资源键无法记账）")
+	}
+	if cfg.ReadyBatch < 0 {
+		return nil, errors.New("cluster: ReadyBatch 不能为负（零值 = 关闭批量领取）")
+	}
+	if cfg.ReadyBatch > 0 && cfg.ReconcileTakeover != nil {
+		return nil, errors.New("cluster: ReadyBatch 与 ReconcileTakeover 互斥（对账闸要求认领前问宿主，批量认领做不到先问后领）")
 	}
 
 	// 连接池级指定 search_path：**建表与读写必须在同一个 schema**——

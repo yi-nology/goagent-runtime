@@ -7,8 +7,8 @@ import (
 	"time"
 
 	"github.com/oekit/pkg/errors"
-	"github.com/oekit/pkg/stringx"
 	"github.com/oekit/pkg/procx"
+	"github.com/oekit/pkg/stringx"
 
 	"github.com/yi-nology/goagent-kernel/delegate"
 )

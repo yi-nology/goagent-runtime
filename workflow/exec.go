@@ -192,6 +192,12 @@ func collectSubOutput(fn func(*Result) Values, res *Result) (out Values, err err
 
 // runAttempts 带重试地执行节点（每次尝试一个尝试号，事件按尝试发）。
 func (e *Engine) runAttempts(ctx context.Context, st *runState, n Node, in Input) error {
+	// 起跑物化（G①：节点状态写统一过 kernel statemachine 转移表）：
+	// created→running 首跑；checkpoint 恢复重入时已是 running 则幂等跳过。
+	st.mu.Lock()
+	st.enterRunningLocked(n.ID)
+	st.mu.Unlock()
+
 	maxAttempts := n.MaxAttempts
 	if maxAttempts < 1 {
 		maxAttempts = 1
@@ -286,7 +292,7 @@ func (e *Engine) suspendGate(ctx context.Context, st *runState, n Node, in Input
 	st.pendingTry = attempt
 	st.pendingDigest = digest
 	st.pendingDeadline = deadline
-	st.nodeStatus[n.ID] = contract.StatusWaitingApproval
+	st.transitionNodeLocked(n.ID, contract.StatusWaitingApproval)
 	st.mu.Unlock()
 	e.emit(ctx, st, EventGatePending, map[string]any{
 		"node_id": n.ID, "pending_token": token,
@@ -324,7 +330,7 @@ func (e *Engine) invokeSub(ctx context.Context, st *runState, n Node, in Input, 
 		st.pendingTarget = subRunID
 		st.pendingPrompt = res.PendingPrompt
 		st.pendingTry = attempt
-		st.nodeStatus[n.ID] = contract.StatusWaitingApproval
+		st.transitionNodeLocked(n.ID, contract.StatusWaitingApproval)
 		st.mu.Unlock()
 		e.emit(ctx, st, EventGatePending, map[string]any{
 			"node_id": n.ID, "pending_token": res.PendingToken,
@@ -421,7 +427,7 @@ func (e *Engine) nextAttempt(st *runState, n Node) int {
 func (e *Engine) recordSucceeded(ctx context.Context, st *runState, n Node, attempt int, out Values) {
 	st.mu.Lock()
 	st.outputs[n.ID] = out.Clone()
-	st.nodeStatus[n.ID] = contract.StatusSucceeded
+	st.transitionNodeLocked(n.ID, contract.StatusSucceeded)
 	st.attempts[n.ID] = attempt
 	delete(st.errs, n.ID)
 	st.markDone(n.ID)
@@ -487,7 +493,7 @@ func (e *Engine) recordNodeFailure(ctx context.Context, st *runState, n Node, at
 		status = contract.StatusSkipped
 		st.markDone(n.ID)
 	}
-	st.nodeStatus[n.ID] = status
+	st.transitionNodeLocked(n.ID, status)
 	st.mu.Unlock()
 
 	e.emit(ctx, st, EventStepFinished, map[string]any{

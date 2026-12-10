@@ -50,6 +50,8 @@ github.com/stretchr/testify v1.11.1 h1:7s2iGBzp5EwR7/aIZr8ao5+dra3wiQyKjjFuvgVKu
 github.com/stretchr/testify v1.11.1/go.mod h1:wZwfW3scLgRK+23gO65QZefKpKQRnfz6sD981Nm4B6U=
 github.com/yi-nology/goagent-kernel v0.92.0 h1:dKj14DIfm7PDrR+Slhq+7JwxOTH/O5vUeLfYnZcvpTE=
 github.com/yi-nology/goagent-kernel v0.92.0/go.mod h1:AeKYRS4srhe/ZBYifA2Bk7/xX7TI3mfkoVjBvpsPzys=
+github.com/yi-nology/goagent-kernel v0.95.0 h1:VEdSXcI+VUKr10gPbdsZfSBHBVVWiT8qpTde3io1EdE=
+github.com/yi-nology/goagent-kernel v0.95.0/go.mod h1:AeKYRS4srhe/ZBYifA2Bk7/xX7TI3mfkoVjBvpsPzys=
 golang.org/x/mod v0.42.0 h1:ICeL3t2L30ljSPHHxDnR4fqVcBt/zR2zJAb9juavmQg=
 golang.org/x/mod v0.42.0/go.mod h1:u5fzIrRInkL8MaO1cbRkUHT64v303YIT5KEqpNr7jRs=
 golang.org/x/sync v0.25.0 h1:dJnifr0nMV8/SBnBvdo4eSGGnrc3O4FFx6IqvtLcmRs=

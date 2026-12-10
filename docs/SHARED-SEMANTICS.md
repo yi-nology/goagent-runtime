@@ -28,7 +28,7 @@ cluster 形态的**执行引擎**是 `agentloop.Loop`（`cluster/worker.go:158`
 
 | 编号 | 共享语义项 | 一致性断言（同一输入形状 ⇒ 同终态口径 + 同事件形状） | workflow 侧证据 | cluster 侧证据 | 判定 |
 |---|---|---|---|---|---|
-| S1 | Run 身份（会话/快照身份） | 两侧都用**调用方给的 ID**当会话与快照身份；事件载荷都带 `run_id` | `workflow/engine.go:200`、`workflow/state.go:72`、`workflow/events.go:53` | `cluster/cluster.go:645`、`agentloop/history.go:94` | 一致 |
+| S1 | Run 身份（会话/快照身份） | 两侧都用**调用方给的 ID**当会话与快照身份；事件载荷都带 `run_id` | `workflow/engine.go:200`、`workflow/state.go:73`、`workflow/events.go:53` | `cluster/cluster.go:645`、`agentloop/history.go:94` | 一致 |
 | S1b | Run 身份（执行身份取源） | workflow 的执行身份 = 调用方给的稳定 runID；cluster 的执行身份 = **每次执行新铸** | `workflow/events.go:53`、`workflow/engine.go:200` | `agentloop/events.go:24`、`agentloop/loop.go:370` | **分立** |
 | S2 | Checkpoint 恢复 | 打断后两侧都**不落终态快照**；同 ID 再执行从已落快照续跑（已完成工作不重做）；快照序号严格递增 | `workflow/engine.go:385`、`workflow/engine.go:442`、`workflow/state.go:131` | `cluster/worker.go:589`、`cluster/worker.go:599`、`agentloop/loop.go:300` | 一致 |
 | S3 | 取消（执行中断） | 中断后两侧快照都停在**非终态 running**，工作可续跑 | `workflow/exec.go:65`、`workflow/exec.go:66` | `cluster/worker.go:603`、`cluster/worker.go:607` | 一致 |
@@ -133,7 +133,7 @@ cluster 形态的**执行引擎**是 `agentloop.Loop`（`cluster/worker.go:158`
 编号 | 判定 | workflow 侧证据 | cluster 侧证据 | 一致性断言用例名 | 运行包 | 形态 | 裁决要点）：
 
 ```shared-semantics
-S1|一致|workflow/engine.go:200,workflow/state.go:72,workflow/events.go:53|cluster/cluster.go:645,agentloop/history.go:94|TestSharedRunIdentitySameAcrossFaces|./cluster/|内存|会话与快照身份两侧同源：都等于调用方给的 ID，且都随事件载荷的 run_id 出去
+S1|一致|workflow/engine.go:200,workflow/state.go:73,workflow/events.go:53|cluster/cluster.go:645,agentloop/history.go:94|TestSharedRunIdentitySameAcrossFaces|./cluster/|内存|会话与快照身份两侧同源：都等于调用方给的 ID，且都随事件载荷的 run_id 出去
 S1b|分立|workflow/events.go:53,workflow/engine.go:200|agentloop/events.go:24,agentloop/loop.go:370|TestSharedRunIdentitySameAcrossFaces|./cluster/|内存|执行身份取源分立：workflow 复用稳定 runID，cluster 每次执行新铸（Trace 的 Session→Run 两级锚点）；会话身份仍共享
 S2|一致|workflow/engine.go:385,workflow/engine.go:442,workflow/state.go:131|cluster/worker.go:589,cluster/worker.go:599,agentloop/loop.go:300|TestSharedCheckpointResumeSameAcrossFaces|./cluster/|内存|打断不落终态快照、同 ID 续跑不重做已完成工作、快照序号严格递增，三点两侧同款
 S3|一致|workflow/exec.go:65,workflow/exec.go:66|cluster/worker.go:603,cluster/worker.go:607|TestSharedCancelLeavesWorkResumableOnBothFaces|./cluster/|内存|执行中断两侧都只保留可续跑状态、不落终态

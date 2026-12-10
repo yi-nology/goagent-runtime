@@ -25,6 +25,8 @@ github.com/oagentkit/agent v0.17.1 h1:q1eYE+SIETEFQBlgUNbyzxqnxJCaOGQZliDbbIlaXx
 github.com/oagentkit/agent v0.17.1/go.mod h1:Oc8B618hq0SJfrz6NJbKqCMY5rbAD2aIA/26e09jZWs=
 github.com/oagentkit/guardx v0.31.0 h1:LAmyehhPrMoWy/oKhR1H7ppNOpHM5EKE0gzl1+95zXg=
 github.com/oagentkit/guardx v0.31.0/go.mod h1:phsaNt8DrTBBPlne6oTwKahri9DwecH9mzNUTaTxoVU=
+github.com/oagentkit/obs v0.11.1 h1:78D4c5IzTu19XqFAVAl1DOY/0tvd4BPn0ow7dr4WKWk=
+github.com/oagentkit/obs v0.11.1/go.mod h1:8dJUtQTMew3qqaopkOtLoRTunNQnKmArZp0dbB+VnLY=
 github.com/oagentkit/tools v0.19.0 h1:/h5JEMQivjSCn7wTMvQOUz9E9T9gBssNUYWZ65QPkYI=
 github.com/oagentkit/tools v0.19.0/go.mod h1:kRlz3j0wHgVxqt2n5sddLgnWnkETPOxM7Rd+iBMB2BU=
 github.com/oekit/concurrency v0.45.0 h1:/IDHhvsAZ733MBhfr7pqg+tb7duZzgGjfY61DijRZ0k=

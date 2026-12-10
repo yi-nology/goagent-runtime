@@ -47,6 +47,26 @@ kind delete cluster --name gak-deploy
 **复跑口径**：`GAK_SCHEMA` 用一个不存在的名字即可复验「并发首发」（两个副本
 谁先拿到咨询锁谁建 schema + 表，另一路等锁后全部 `IF NOT EXISTS` 命中）。
 
+### 2.2 非 kind 真实集群复验（外部补充，2026-12-10）
+
+在独立的 ARM64 三节点 k3s v1.37.2 集群（非 kind，临时命名空间，事后清理）
+复验清单形态与宽限期量纲：
+
+| 项 | 结果 | 备注 |
+|---|---|---|
+| schema（`kubectl apply --dry-run=server`） | ✅ `cluster-node.yaml` / `pdb.yaml` / `hpa.yaml` / `postgres.yaml` 全部被 API server 接受 | 真 API server 的 schema + admission 面（kind 之外的第二形态） |
+| 滚动更新（stand-in 承载同款 `terminationGracePeriodSeconds: 90` / `preStop: sleep 5` / 应用侧 60s 排空） | ✅ 新副本 ~5s 内 Ready；旧副本走完 preStop + 60s 排空后 ~75s 自然退出 | 缺省 30s 宽限会在 30s 处 SIGKILL——`tgps ≥ 排空预算 + 余量` 在真集群兑现 |
+| 缩容 2→1（同上 stand-in） | ✅ 被缩副本走完整 graceful 路径（~71s 自然退出），无 SIGKILL 截断 | 应用侧无在途时排空预算仍应走完（示例进程固定 sleep 模拟预算耗尽路径） |
+
+**运维观察**：`kubectl rollout status` 在新副本 Ready 即报完成，**旧副本排空在
+后台继续**（本次实测 5s 报完成、旧副本 75s 才退净）——验收「滚动不丢在途」不能
+只看 rollout status，要同时盯 Terminating 副本的退净时间与宽限期上限。
+
+**未覆盖（沿用 §2.1 边界并收窄）**：应用级 `CloseGraceful` 在真 Pod 内与 PG 的
+租约接管未在本环境复验（需真实镜像 + 集群内 PG；判据本体已有单测与 PG 集成
+覆盖）；PDB 驱逐闸与 HPA 真实伸缩未验（需 node drain / custom metrics adapter，
+避免波及共享集群）。
+
 ## 3. 伸缩信号（HPA custom metrics 样例：hpa.yaml）
 
 | 信号 | 取数 | 口径 |

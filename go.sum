@@ -21,8 +21,8 @@ github.com/mattn/go-isatty v0.0.24 h1:tGZZoVgT/KiqK1c8ocVLeDS8BSWMRd47J3Lbz7vsRe
 github.com/mattn/go-isatty v0.0.24/go.mod h1:nMCL3Zebbrt45jsMDgnfIwz6ydEQApk5oEI3HqDio6A=
 github.com/ncruces/go-strftime v1.1.0 h1:vtPmPWMkb539RGV9WpWT9EwJGvrOCKvMNI4obWL47Hk=
 github.com/ncruces/go-strftime v1.1.0/go.mod h1:yVaq7iwCN09vHRrKBrrflXT0M9tTMG2KmZ9Fj7xeG/g=
-github.com/oagentkit/agent v0.17.1 h1:q1eYE+SIETEFQBlgUNbyzxqnxJCaOGQZliDbbIlaXx0=
-github.com/oagentkit/agent v0.17.1/go.mod h1:Oc8B618hq0SJfrz6NJbKqCMY5rbAD2aIA/26e09jZWs=
+github.com/oagentkit/agent v0.18.0 h1:yhlz7bb1n9O0bT2YFXsJ5wMDGrBRsFBmY32xJvEtkmE=
+github.com/oagentkit/agent v0.18.0/go.mod h1:ntag5C6Hzgy0CvzhB3fMtpG97f3v529HQ5oEBclwBn4=
 github.com/oagentkit/guardx v0.31.0 h1:LAmyehhPrMoWy/oKhR1H7ppNOpHM5EKE0gzl1+95zXg=
 github.com/oagentkit/guardx v0.31.0/go.mod h1:phsaNt8DrTBBPlne6oTwKahri9DwecH9mzNUTaTxoVU=
 github.com/oagentkit/guardx v0.32.0 h1:ZJQCRU/lvTHDSoSBXwjVnWyLhZYJ6c78NMpC6lKqdms=
@@ -35,8 +35,8 @@ github.com/oagentkit/tools v0.19.0 h1:/h5JEMQivjSCn7wTMvQOUz9E9T9gBssNUYWZ65QPkY
 github.com/oagentkit/tools v0.19.0/go.mod h1:kRlz3j0wHgVxqt2n5sddLgnWnkETPOxM7Rd+iBMB2BU=
 github.com/oekit/concurrency v0.45.0 h1:/IDHhvsAZ733MBhfr7pqg+tb7duZzgGjfY61DijRZ0k=
 github.com/oekit/concurrency v0.45.0/go.mod h1:wx3eZcA0a0vvgnk+SRN5P8QbYsQiG56exl3vHaHRWlM=
-github.com/oekit/logx v0.15.0 h1:JHlx2nsGFKoot5Lf54SEMnQ3jKbVBNSY6aGJwu99n64=
-github.com/oekit/logx v0.15.0/go.mod h1:aIxiaegg9jzyvXhGXNcjq7ljAdVC2ERUCHqGN+thui0=
+github.com/oekit/logx v0.15.1 h1:Z/VySW7bvXfi4QEHnIaiUUcChzcq2t2F8RIaHJPLu2U=
+github.com/oekit/logx v0.15.1/go.mod h1:aIxiaegg9jzyvXhGXNcjq7ljAdVC2ERUCHqGN+thui0=
 github.com/oekit/pkg v0.76.0 h1:t7LGZRz7WKg+MKlMDNA3gVBujJGNeDceYjTb4VYxFVA=
 github.com/oekit/pkg v0.76.0/go.mod h1:Cr6sJpBX2a0gAIgLa32+NY69h/UZtuN6L1ZdXtP9upo=
 github.com/oekit/workflow v0.11.6 h1:2xbcMGbjF+PDgs+T3yKhOV+OOuKoLPcnMpNvJB8InHk=

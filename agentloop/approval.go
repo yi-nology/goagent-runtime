@@ -17,6 +17,7 @@ import (
 	"github.com/yi-nology/goagent-kernel/contract"
 	"github.com/yi-nology/goagent-kernel/invocation"
 
+	"github.com/oagentkit/guardx/toolfail"
 	"github.com/yi-nology/goagent-runtime/chat"
 )
 
@@ -46,8 +47,11 @@ const (
 // 本轮失败上抛（闸失败 = 无法证明获准）。
 type ApprovalGateFunc func(ctx context.Context, sessionID string, call chat.ToolCall) (Approval, error)
 
-// denyObservation 拒绝时回喂模型的工具观察文本。
-const denyObservation = "工具调用被人工审批拒绝，副作用未施加；请调整方案或改用其他工具。"
+// denyObservation 拒绝时回喂模型的工具观察文本——判据单源
+// toolfail.Observation（guardx#237 收编件；措辞逐字不变，词表外不猜）。
+func denyObservation() string {
+	return toolfail.Observation(toolfail.NotAppliedApprovalDenied)
+}
 
 // pendingCallID 找第一个未答复的工具调用（挂起形态恒发生在最后一条
 // assistant 消息的调用批里——verifyHistory 的放行面保证了这一点）。
@@ -180,13 +184,13 @@ func (l *Loop) Approve(ctx context.Context, sessionID string, callID string, app
 			}
 			if err := l.journalAdvance(ctx, sessionID, pending,
 				invocation.StateRejected,
-				invocation.Update{Reason: denyObservation}); err != nil {
+				invocation.Update{Reason: denyObservation()}); err != nil {
 				return nil, err
 			}
 		}
 		st.messages = append(st.messages, chat.Message{
 			Role:       chat.RoleTool,
-			Content:    denyObservation,
+			Content:    denyObservation(),
 			ToolCallID: pending,
 		})
 		st.done = append(st.done, pending)

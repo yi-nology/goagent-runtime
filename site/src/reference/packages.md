@@ -21,7 +21,7 @@ title: 机器事实（包 × 依赖 × 能力）
 |---|---|---|---|---|---|
 | `adjudicate` | 1 | 239 | `github.com/oekit/pkg`、`github.com/yi-nology/goagent-kernel` | 副作用未知态的周期裁决（证据回查 → 三态判定 → 落裁决；#1） | README 包表 |
 | `agentiface` | 3 | 169 | `github.com/oagentkit/agent`、`github.com/oekit/pkg`、`github.com/yi-nology/goagent-kernel` | 三入口 → `oagentkit/agent/iface` 窄接口适配器（agentloop / contract 边界两形态；agent#174——接口本体在 Agent 层，只有装配层能同时看见三套语义） | README 包表 |
-| `agentloop` | 8 | 1807 | `github.com/oagentkit/agent`、`github.com/oekit/pkg`、`github.com/yi-nology/goagent-kernel` | 可恢复回合循环（预算守卫 + 检查点 + 事件） | README 包表 |
+| `agentloop` | 8 | 1820 | `github.com/oagentkit/agent`、`github.com/oagentkit/guardx`、`github.com/oagentkit/promptx`、`github.com/oekit/pkg`、`github.com/yi-nology/goagent-kernel` | 可恢复回合循环（预算守卫 + 检查点 + 事件） | README 包表 |
 | `artifactstore` | 2 | 423 | `github.com/oekit/pkg`、`github.com/yi-nology/goagent-kernel` | 产物存储 SPI：契约类型全部复用 kernel `artifact`（不可变引用 / 读前摘要校验 / 陈旧拒收 / 血缘双向查询）；本包只定义「存储必须兑现什么」，不存内容判据、不发布事件 | README 包表 |
 | `artifactstore/artifactstoretest` | 1 | 329 | `github.com/oekit/concurrency`、`github.com/oekit/pkg`、`github.com/yi-nology/goagent-kernel` | 产物存储 SPI 的共享契约套件（适配器接入即验收；含并发写与篡改内容负向用例，硬失败不跳过） | README 包表 |
 | `artifactstore/localfs` | 1 | 543 | `github.com/oekit/concurrency`、`github.com/oekit/pkg`、`github.com/yi-nology/goagent-kernel` | 本地文件系统参考适配器（临时目录 + 原子改名、ID 按 sha256 分片；ID 本身不进路径）；单机形态，不承诺对象存储语义 | README 包表 |
@@ -91,13 +91,13 @@ title: 机器事实（包 × 依赖 × 能力）
 
 ## 依赖（go.mod）
 
-直接依赖 10 个，间接依赖 16 个。
+直接依赖 10 个，间接依赖 17 个。
 
 | 模块 | 版本 | 直接 / 间接 |
 |---|---|---|
 | `github.com/jackc/pgx/v5` | `v5.13.0` | 直接 |
 | `github.com/oagentkit/agent` | `v0.17.1` | 直接 |
-| `github.com/oagentkit/guardx` | `v0.31.0` | 直接 |
+| `github.com/oagentkit/guardx` | `v0.32.0` | 直接 |
 | `github.com/oagentkit/obs` | `v0.11.1` | 直接 |
 | `github.com/oagentkit/tools` | `v0.19.0` | 直接 |
 | `github.com/oekit/concurrency` | `v0.45.0` | 直接 |
@@ -112,6 +112,7 @@ title: 机器事实（包 × 依赖 × 能力）
 | `github.com/jackc/puddle/v2` | `v2.2.3` | 间接 |
 | `github.com/mattn/go-isatty` | `v0.0.24` | 间接 |
 | `github.com/ncruces/go-strftime` | `v1.1.0` | 间接 |
+| `github.com/oagentkit/promptx` | `v0.12.0` | 间接 |
 | `github.com/oekit/logx` | `v0.15.0` | 间接 |
 | `github.com/remyoudompheng/bigfft` | `v0.0.0-20230129092748-24d4a6f8daec` | 间接 |
 | `golang.org/x/sync` | `v0.25.0` | 间接 |

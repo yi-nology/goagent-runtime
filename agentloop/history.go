@@ -198,5 +198,5 @@ func (l *Loop) forceFinalPrompt() string {
 	if l.cfg.ForceFinalPrompt != "" {
 		return l.cfg.ForceFinalPrompt
 	}
-	return defaultForceFinalPrompt
+	return defaultForceFinalPrompt()
 }

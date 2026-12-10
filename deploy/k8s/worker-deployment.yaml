@@ -1,0 +1,49 @@
+# 远程执行机 Deployment（runtime#180 参考清单）。
+#
+# 形态：跨网段执行机——主动出站建连 + 拉取式派发（注册/心跳 + 类型化能力
+# 匹配，#86）。执行机不可被控制面寻址，只出站；凭证经 secret 注入。
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: goagent-worker
+  labels:
+    app: goagent-worker
+spec:
+  replicas: 2
+  strategy:
+    type: RollingUpdate
+    rollingUpdate:
+      maxUnavailable: 1
+      maxSurge: 1
+  selector:
+    matchLabels:
+      app: goagent-worker
+  template:
+    metadata:
+      labels:
+        app: goagent-worker
+    spec:
+      terminationGracePeriodSeconds: 45   # > 心跳 TTL：失联判定走 TTL，缩容走 graceful
+      containers:
+        - name: app
+          image: placeholder/goagent-worker:placeholder   # 宿主镜像
+          env:
+            - name: GOAGENT_PG_DSN
+              valueFrom:
+                secretKeyRef:
+                  name: goagent-pg
+                  key: dsn
+            - name: GOAGENT_MACHINE_ID
+              valueFrom:
+                fieldRef:
+                  fieldPath: metadata.name
+            # 能力标签 → RemoteConfig.Labels（中性开放键；控制面 runner.Match
+            # 按任务 Requirements 过滤接单）。节点池语义在这里声明。
+            - name: GOAGENT_LABELS
+              value: "pool=general,arch=amd64"
+          resources:
+            requests:
+              cpu: "1"
+              memory: 1Gi
+            limits:
+              memory: 2Gi

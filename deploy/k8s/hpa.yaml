@@ -1,0 +1,45 @@
+# HPA（custom metrics）模板（runtime#180 参考清单）。
+#
+# 编排副本的伸缩依据是**队列深度与执行占用**（不是 CPU）：三指标任一超阈值
+# 即扩。指标由宿主 metrics 面暴露（框架不绑 Prometheus），经 custom.metrics
+# API 以 pods 类型按名取用；target 值为占位，宿主按容量标定。
+#
+# 缩容纪律：缩容必须走 graceful（terminationGracePeriodSeconds > 租约 TTL，
+# 见 cluster-deployment.yaml / README）——不为凑数硬杀。
+apiVersion: autoscaling/v2
+kind: HorizontalPodAutoscaler
+metadata:
+  name: goagent-cluster
+spec:
+  scaleTargetRef:
+    apiVersion: apps/v1
+    kind: Deployment
+    name: goagent-cluster
+  minReplicas: 2
+  maxReplicas: 10
+  behavior:
+    scaleDown:
+      # 缩容窗口放宽：给 graceful 排空留时间（默认 5 分钟够单副本排空在途）。
+      stabilizationWindowSeconds: 300
+  metrics:
+    - type: Pods
+      pods:
+        metric:
+          name: goagent_board_claimable
+        target:
+          type: AverageValue
+          averageValue: "20"        # 占位：可领深度阈值
+    - type: Pods
+      pods:
+        metric:
+          name: goagent_inflight
+        target:
+          type: AverageValue
+          averageValue: "8"         # 占位：在途执行阈值
+    - type: Pods
+      pods:
+        metric:
+          name: goagent_claim_wait_ms
+        target:
+          type: AverageValue
+          averageValue: "500"       # 占位：认领等待 p95 阈值

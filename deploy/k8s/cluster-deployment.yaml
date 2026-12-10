@@ -1,0 +1,56 @@
+# 控制面多副本 Deployment（runtime#180 参考清单）。
+#
+# 形态：cluster.New 共享 PG 的多副本控制面。判据归 cluster 包
+# （认领+租约+接管代次），本清单只给部署形态：
+#   - terminationGracePeriodSeconds 必须 > 租约 TTL（30s 缺省）——
+#     CloseGraceful 在途自然收场的上界；
+#   - readiness 探针由宿主自己的健康面提供（框架不绑端口/路径）；
+#   - 环境值全部占位，宿主按组合根填。
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: goagent-cluster
+  labels:
+    app: goagent-cluster
+spec:
+  replicas: 3
+  strategy:
+    type: RollingUpdate
+    rollingUpdate:
+      maxUnavailable: 1   # 与 pdb.yaml 的 minAvailable 配合：滚动期可用下限
+      maxSurge: 1
+  selector:
+    matchLabels:
+      app: goagent-cluster
+  template:
+    metadata:
+      labels:
+        app: goagent-cluster
+    spec:
+      terminationGracePeriodSeconds: 60   # > 租约 TTL(30s)：graceful 排空的上界
+      containers:
+        - name: app
+          image: placeholder/goagent-cluster:placeholder   # 宿主镜像
+          ports:
+            - name: http
+              containerPort: 8080
+          env:
+            - name: GOAGENT_PG_DSN
+              valueFrom:
+                secretKeyRef:
+                  name: goagent-pg
+                  key: dsn
+            - name: GOAGENT_SCHEMA
+              value: public
+          resources:
+            requests:
+              cpu: "500m"
+              memory: 512Mi
+            limits:
+              memory: 1Gi
+          lifecycle:
+            preStop:
+              # preStop 先于 SIGTERM 的宽限计时：给事件面/负载均衡一点摘流时间。
+              # CloseGraceful 本体由宿主 main 的 SIGTERM 处理器驱动（见 README）。
+              exec:
+                command: ["sleep", "5"]

@@ -1,0 +1,23 @@
+# PodDisruptionBudget（runtime#180 参考清单）。
+#
+# 缩容/驱逐不把可用副本打到租约接管窗口之下：控制面 3 副本 minAvailable=2
+# （滚动期任一时刻 ≥2 副本可领任务）；执行机 2 副本 minAvailable=1。
+apiVersion: policy/v1
+kind: PodDisruptionBudget
+metadata:
+  name: goagent-cluster-pdb
+spec:
+  minAvailable: 2
+  selector:
+    matchLabels:
+      app: goagent-cluster
+---
+apiVersion: policy/v1
+kind: PodDisruptionBudget
+metadata:
+  name: goagent-worker-pdb
+spec:
+  minAvailable: 1
+  selector:
+    matchLabels:
+      app: goagent-worker

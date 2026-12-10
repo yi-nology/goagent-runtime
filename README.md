@@ -146,7 +146,7 @@ res, err = app.Resume(ctx, "run-1", res.PendingToken, true, []byte("ok"))  // �
 
 | 包 | 职责 |
 |---|---|
-| `chat` | 供应商中立的模型窄接口与消息类型 |
+| `chat` | 供应商中立的模型窄接口（`chat.Model` 接缝判据不变）+ 中立消息类型的**别名接缝层**——数据面定义单源 `oagentkit/agent/msg`（ADR-0021 修订 ADR-0003/0009 类型面归属，agent#193） |
 | `pipeline` | 工具注册与副作用施加（幂等键/资源/重试安全性映射） |
 | `agentloop` | 可恢复回合循环（预算守卫 + 检查点 + 事件） |
 | `adjudicate` | 副作用未知态的周期裁决（证据回查 → 三态判定 → 落裁决；#1） |

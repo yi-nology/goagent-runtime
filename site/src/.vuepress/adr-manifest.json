@@ -88,5 +88,10 @@
     "file": "ADR-0020-kernel契约面清单随包面扩张修订.md",
     "id": "ADR-0020",
     "title": "kernel 契约面清单随包面扩张修订"
+  },
+  {
+    "file": "ADR-0021-中立消息面归agent仓与chat别名接缝层.md",
+    "id": "ADR-0021",
+    "title": "中立消息面归 agent 仓与 chat 别名接缝层"
   }
 ]

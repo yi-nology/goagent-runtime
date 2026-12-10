@@ -29,7 +29,7 @@ title: 机器事实（包 × 依赖 × 能力）
 | `bridge/einochat/convert` | 1 | 90 | `github.com/cloudwego/eino/schema`、`github.com/eino-contrib/jsonschema`、`github.com/oekit/pkg` | 提供 eino↔chat 的**纯形状映射**（消息 / 工具规格 / 工具调用）。 | 包文档注释 |
 | `bridge/einotool` | 1 | 76 | `github.com/cloudwego/eino/components/tool`、`github.com/oekit/pkg` | 家族钦定适配器：eino `tool.InvokableTool` → `pipeline.Tool`（副作用闸字段不猜，宿主按业务补） | README 包表 |
 | `bridge/llmchat` | 1 | 186 | `github.com/cloudwego/eino/components/model`、`github.com/cloudwego/eino/schema`、`github.com/oagentkit/llm`、`github.com/oekit/pkg` | 家族钦定适配器：`oagentkit/llm`（eino 栈）→ `chat.Model`（**嵌套模块**——LLM SDK 边只在 bridge 内，主 module 零 LLM SDK import 的声明面不变） | README 包表 |
-| `chat` | 2 | 225 | 无 | 供应商中立的模型窄接口与消息类型 | README 包表 |
+| `chat` | 2 | 225 | 无 | 供应商中立的模型窄接口（`chat.Model` 接缝判据不变）+ 中立消息类型的**别名接缝层**——数据面定义单源 `oagentkit/agent/msg`（ADR-0021 修订 ADR-0003/0009 类型面归属，agent#193） | README 包表 |
 | `cluster` | 11 | 2896 | `github.com/jackc/pgx/v5`、`github.com/oagentkit/agent`、`github.com/oekit/concurrency`、`github.com/oekit/pkg`、`github.com/yi-nology/goagent-kernel` | 多副本模板装配（PG + worker 池：认领/租约/接管代次、跨副本事件面；远程执行机类型化能力匹配 + Journal 接管对账闸 + QuotaStore 预占/周期回收 + DeltaBridge 增量补读 + SSE 增量推送参考传输（deltapush，断线降级游标补读）） | README 包表 |
 | `containerbackend` | 22 | 5238 | `github.com/oagentkit/guardx`、`github.com/oekit/concurrency`、`github.com/oekit/pkg`、`github.com/yi-nology/goagent-kernel` | 容器执行后端参考实现（Docker / K8s Job / OpenSandbox）——**宿主抄它，不 import 它** | README 包表 |
 | `control` | 5 | 842 | `github.com/oekit/concurrency`、`github.com/oekit/pkg`、`github.com/yi-nology/goagent-kernel` | 会话控制面（kernel `controlplane` 九类指令 + 能力协商 + 双条件 CAS 单赢家 + 会话队列 + 安全点 Pause/Resume/Cancel/Steer/Queue；持久化 Store 支持重启恢复，ADR-0017） | README 包表 |

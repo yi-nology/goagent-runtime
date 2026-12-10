@@ -27,6 +27,7 @@ import (
 
 	"github.com/yi-nology/goagent-kernel/sideeffect"
 
+	"github.com/oagentkit/guardx/toolfail"
 	"github.com/yi-nology/goagent-runtime/chat"
 )
 
@@ -56,9 +57,12 @@ const (
 	KindContended Kind = "contended"
 )
 
-// contendedObservation 资源竞争的回喂文本。措辞必须让模型无法误读为
-// 「已执行」：副作用**确定未施加**（连执行权都没拿到）。
-const contendedObservation = "工具未执行：资源正被其他执行者占用（本次未施加任何副作用），请稍后重试或改用其他方案。"
+// contendedObservation 资源竞争的回喂文本——判据单源
+// toolfail.Observation（guardx#237 收编件，措辞逐字冻结）。措辞必须让模型
+// 无法误读为「已执行」：副作用**确定未施加**（连执行权都没拿到）。
+func contendedObservation() string {
+	return toolfail.Observation(toolfail.NotAppliedContended)
+}
 
 // Handler 工具执行体。args 是模型给出的参数（JSON 文本的字节形态），
 // 返回要回填给模型的文本。
@@ -237,37 +241,34 @@ func (p *Pipeline) Execute(ctx context.Context, sessionID string, call chat.Tool
 		}
 		return sideeffect.Result{Payload: []byte(content)}, nil
 	})
-	switch outcome {
-	case sideeffect.OutcomeApplied:
-		return Outcome{Kind: KindApplied, Content: string(res.Payload)}
-	case sideeffect.OutcomeReplayed:
-		return Outcome{Kind: KindReplayed, Content: string(res.Payload)}
-	case sideeffect.OutcomeUncertain:
-		return Outcome{Kind: KindUncertain, Content: "工具执行结果未知（远端是否生效无法确认），必须先对账裁决，禁止盲目重试"}
-	case sideeffect.OutcomeContended:
-		// 闸判「没轮上我」。**必须分两种形态**：
-		//
-		//   - err == nil ⇒ 正常竞争（资源被他人活持有），副作用**确定未施加**。
-		//     落成 KindContended：可重试的暂不可执行，不是失败。
-		//   - err != nil ⇒ 闸本身出了状况（租约已易主 / 存储不可用等），
-		//     同样未施加，落成明确失败并把原因如实回填。
-		//
-		// ⚠️ 绝不能在这里无条件 err.Error()：kernel 的 contended 正常路径
-		// **不带 error**（sideeffect/runner.go 刻意如此），盲调即空指针 Panic
-		// ——而资源竞争在多副本下是常态路径。
-		if err == nil {
-			return Outcome{Kind: KindContended, Content: contendedObservation}
-		}
-		return Outcome{Kind: KindFailed, Content: "工具执行失败（未施加任何副作用）：" + err.Error()}
-	default:
-		// 存储侧返回了未定义的结论：显式失败，不猜。
-		//
-		// ⚠️ 这里同样不能盲调 err.Error()——未定义结论可能伴随 nil error
-		//（盲调即 Panic）。nil 一律落成显式失败文本。
+	// 分类单源 sideeffect.Classify（kernel v0.95.0 / #656-K 收编件）：
+	// contended 双形态（nil err = 正常竞争未施加 ≠ 闸故障失败）与「未定义
+	// 结论不盲调 err.Error()」两条 kernel 语义知识归词表主人；本函数只剩
+	// 分类 → Kind 与回喂文本的映射（文案是领域概念，留宿主）。
+	cls, known := sideeffect.Classify(outcome, err)
+	if !known {
+		// 存储侧返回了未定义的结论：显式失败，不猜。nil 落显式失败文本。
 		if err == nil {
 			return Outcome{Kind: KindFailed, Content: "工具执行失败：闸返回了未定义的判定（无错误详情）"}
 		}
-		// 明确失败（未施加）：把错误如实回填给模型，让它自己换说法或放弃。
 		return Outcome{Kind: KindFailed, Content: "工具执行失败：" + err.Error()}
 	}
+	switch cls {
+	case sideeffect.ClassApplied:
+		return Outcome{Kind: KindApplied, Content: string(res.Payload)}
+	case sideeffect.ClassReplayed:
+		return Outcome{Kind: KindReplayed, Content: string(res.Payload)}
+	case sideeffect.ClassUncertain:
+		return Outcome{Kind: KindUncertain, Content: "工具执行结果未知（远端是否生效无法确认），必须先对账裁决，禁止盲目重试"}
+	case sideeffect.ClassContendedClean:
+		// 正常竞争（资源被他人活持有）：副作用**确定未施加**——可重试的
+		// 暂不可执行，不是失败（多副本常态路径）。
+		return Outcome{Kind: KindContended, Content: contendedObservation()}
+	case sideeffect.ClassFailed:
+		if err == nil {
+			return Outcome{Kind: KindFailed, Content: "工具执行失败（未施加任何副作用）"}
+		}
+		return Outcome{Kind: KindFailed, Content: "工具执行失败（未施加任何副作用）：" + err.Error()}
+	}
+	return Outcome{Kind: KindFailed, Content: "工具执行失败：闸返回了未定义的判定"}
 }

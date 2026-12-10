@@ -77,7 +77,7 @@ func (e *Engine) expireIfNeeded(ctx context.Context, st *runState) (bool, error)
 		st.mu.Unlock()
 		return false, nil
 	}
-	st.nodeStatus[nodeID] = contract.StatusExpired
+	st.transitionNodeLocked(nodeID, contract.StatusExpired)
 	st.errs[nodeID] = "人工决策超时"
 	st.clearPending()
 	st.mu.Unlock()
@@ -200,7 +200,7 @@ func (e *Engine) ReturnTo(ctx context.Context, runID, token, targetNode string, 
 	st.returns[n.ID] = targetNode
 	st.removeDone(targetNode)
 	st.clearNodeProgress(targetNode)
-	st.nodeStatus[n.ID] = contract.StatusRejected
+	st.transitionNodeLocked(n.ID, contract.StatusRejected)
 	st.clearPending()
 	st.mu.Unlock()
 	e.emit(ctx, st, EventStepFinished, map[string]any{
@@ -322,7 +322,7 @@ func (e *Engine) applySubResult(ctx context.Context, st *runState, n Node, res *
 		st.mu.Lock()
 		st.pendingToken = res.PendingToken
 		st.pendingPrompt = res.PendingPrompt
-		st.nodeStatus[n.ID] = contract.StatusWaitingApproval
+		st.transitionNodeLocked(n.ID, contract.StatusWaitingApproval)
 		st.mu.Unlock()
 		e.emit(ctx, st, EventGatePending, map[string]any{
 			"node_id": n.ID, "pending_token": res.PendingToken,

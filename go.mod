@@ -12,7 +12,7 @@ require (
 	github.com/oekit/concurrency v0.45.0
 	github.com/oekit/pkg v0.76.0
 	github.com/oekit/workflow v0.11.6
-	github.com/yi-nology/goagent-kernel v0.92.0
+	github.com/yi-nology/goagent-kernel v0.95.0
 	modernc.org/sqlite v1.64.0
 )
 

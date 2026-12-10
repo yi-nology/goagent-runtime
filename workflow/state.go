@@ -11,6 +11,7 @@ import (
 	"github.com/yi-nology/goagent-kernel/checkpoint"
 	"github.com/yi-nology/goagent-kernel/contract"
 	"github.com/yi-nology/goagent-kernel/eventbus"
+	"github.com/yi-nology/goagent-kernel/statemachine"
 )
 
 // 快照 Fields 的键。内核不解释这些键（编排语义字段定死、领域字段走开放键），
@@ -448,4 +449,32 @@ func (e *Engine) commit(ctx context.Context, st *runState, status string) error 
 		return errors.Wrap(cerr, "工作流进度快照落库失败", "run_id", st.runID, "status", status)
 	}
 	return nil
+}
+
+// transitionNodeLocked 节点状态写统一过 kernel statemachine 转移表
+// （kernel#678/#656-K G① 收编——此前 9 个写点全部直写不过转移表）。
+// absent = created（节点未起跑即第一次写）；非法转移 fail loud
+// （MustTransition panic）——这是引擎自身的序列 bug，静默写会把状态面
+// 写脏，违背「状态只按迁移表走」判据（INVARIANTS state-transition）。
+//
+// 调用方必须已持有 st.mu（所有既有写点都在锁内）。
+func (st *runState) transitionNodeLocked(id string, to string) {
+	from := statemachine.StepStatus(st.nodeStatus[id])
+	if from == "" {
+		from = statemachine.StatusCreated
+	}
+	statemachine.MustTransition(statemachine.StepStatus(from), statemachine.StepStatus(to))
+	st.nodeStatus[id] = to
+}
+
+// enterRunningLocked 起跑物化：created→running（首跑）或 approved→running
+// （闸批准后的恢复推进）。已在 running 的恢复重入（checkpoint 恢复后重跑）
+// 是幂等读态——不写（running→running 不在转移表，自环即非法）。
+//
+// 调用方必须已持有 st.mu。
+func (st *runState) enterRunningLocked(id string) {
+	if st.nodeStatus[id] == contract.StatusRunning {
+		return
+	}
+	st.transitionNodeLocked(id, contract.StatusRunning)
 }

@@ -123,4 +123,3 @@ func scanCodexEvents(stdout string) codexEventSummary {
 // collectText / asMap / asString / truncateText 已随协议判定收编
 // acpx/codexparse（tools#225）删除——契约测试单源在 codexparse 包，
 // 本仓不再保留第二份。
-

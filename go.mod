@@ -7,7 +7,7 @@ require (
 	github.com/oagentkit/agent v0.17.1
 	github.com/oagentkit/guardx v0.31.0
 	github.com/oagentkit/obs v0.11.1
-	github.com/oagentkit/tools v0.18.0
+	github.com/oagentkit/tools v0.19.0
 	github.com/oekit/concurrency v0.45.0
 	github.com/oekit/pkg v0.76.0
 	github.com/oekit/workflow v0.11.6

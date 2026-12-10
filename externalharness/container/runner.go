@@ -139,7 +139,7 @@ func (r *Runner) Run(ctx context.Context, inv externalharness.Invocation) (exter
 }
 
 // resolveEnv Adapter Env 白名单 → 字面 K=V——判据单源 envx.ResolveWhitelist
-//（oekit/pkg#722：含 = 视为具形条目原样透传，取不到静默跳过）。
+// （oekit/pkg#722：含 = 视为具形条目原样透传，取不到静默跳过）。
 func (r *Runner) resolveEnv(ctx context.Context, inv externalharness.Invocation) ([]string, error) {
 	if r.cfg.ResolveEnv != nil {
 		return r.cfg.ResolveEnv(ctx, inv)

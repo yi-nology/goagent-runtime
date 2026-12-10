@@ -7,6 +7,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/oagentkit/tools/harness"
 	"github.com/oekit/pkg/errors"
 	"github.com/oekit/pkg/slicex"
 
@@ -206,26 +207,39 @@ func (e *Executor) finalize(inv Invocation, out RunOutput) (delegate.Receipt, de
 // （issue #177 §4 第 4 条：「解析不了」与「执行失败」是两件事，而「不知道
 // 产出是否完整」更不能写成完整成功）。
 func synthesize(out RunOutput, reason string) (delegate.Receipt, delegate.Result) {
-	reason = joinReason(reason, tail(out.Stderr))
-	if strings.TrimSpace(reason) == "" {
-		reason = "外部执行失败（无输出）"
+	// 判据单源 tools/harness.Synthesize（tools#226 收编件）：解析失败恒
+	// partial + 显式缺失面 + 进程事实收刀形态映射。本函数只剩骨架词 →
+	// delegate 词的一行映射。
+	d := harness.Synthesize(harnessFacts(out), reason)
+	return delegate.Receipt{Status: delegate.StatusFailed, Failure: d.Reason},
+		delegate.Result{
+			Lifecycle:    lifecycleOf(d.Lifecycle),
+			Completeness: completenessOf(d.Completeness),
+			Certainty:    delegate.CertaintyKnown,
+			Reason:       d.Reason,
+			Missing:      d.Missing,
+		}
+}
+
+// harnessFacts RunOutput → 中立进程事实面（tools#226）。
+func harnessFacts(out RunOutput) harness.Facts {
+	return harness.Facts{
+		TimedOut:        out.TimedOut,
+		Cancelled:       out.Cancelled,
+		ExitCode:        out.ExitCode,
+		StdoutTruncated: out.StdoutTruncated,
+		StderrTruncated: out.StderrTruncated,
+		Stderr:          out.Stderr,
 	}
-	result := delegate.Result{
-		Lifecycle:    delegate.LifecycleFailed,
-		Completeness: delegate.CompletenessPartial,
-		Certainty:    delegate.CertaintyKnown,
-		Reason:       reason,
-		Missing:      []string{"输出协议无法解析：无法确认执行产出是否完整"},
-	}
-	switch {
-	case out.TimedOut:
-		result.Lifecycle = delegate.LifecycleTimeout
-		result.Missing = appendOnce(result.Missing, "执行超时：请求范围内的工作未完成")
-	case out.Cancelled:
-		result.Lifecycle = delegate.LifecycleCancelled
-		result.Missing = appendOnce(result.Missing, "执行被取消：请求范围内的工作未完成")
-	}
-	return delegate.Receipt{Status: delegate.StatusFailed, Failure: reason}, result
+}
+
+// lifecycleOf / completenessOf 骨架词 → delegate 词（1:1 字面映射）。
+func lifecycleOf(w string) delegate.Lifecycle {
+	return delegate.Lifecycle(w)
+}
+
+func completenessOf(w string) delegate.Completeness {
+	return delegate.Completeness(w)
 }
 
 // applyProcessFacts 用进程事实覆盖 Adapter 的解析结果。
@@ -236,46 +250,25 @@ func synthesize(out RunOutput, reason string) (delegate.Receipt, delegate.Result
 // Adapter 解析出的 Summary/Artifacts 在非完成态保留，但生命周期与完整性
 // 以进程事实为准。
 func applyProcessFacts(out RunOutput, receipt *delegate.Receipt, result *delegate.Result) {
-	switch {
-	case out.TimedOut:
-		reason := joinReason("执行超时", tail(out.Stderr))
+	// 判据单源 tools/harness.ApplyProcessFacts（tools#226 收编件）：三条
+	// 不可协商（超时不是完成/取消不是完成/截断不是完整成功）在此内核；
+	// 受管辖的四字段（Lifecycle/Completeness/Reason/Missing）经 Draft
+	// 视图覆盖，宿主专属字段（ExternalSession/UsageReporting/Artifacts）
+	// 原样保留——非完成态不清空解析产出的摘要类内容。
+	d := harness.ApplyProcessFacts(harnessFacts(out), harness.Draft{
+		Lifecycle:    string(result.Lifecycle),
+		Completeness: string(result.Completeness),
+		Reason:       result.Reason,
+		Missing:      result.Missing,
+	})
+	result.Lifecycle = delegate.Lifecycle(d.Lifecycle)
+	result.Completeness = delegate.Completeness(d.Completeness)
+	result.Reason = d.Reason
+	result.Missing = d.Missing
+	if d.Lifecycle == harness.LifecycleTimeout || d.Lifecycle == harness.LifecycleCancelled {
+		reason := harness.JoinReason(d.Reason)
 		*receipt = delegate.Receipt{Status: delegate.StatusFailed, Failure: reason}
-		*result = delegate.Result{
-			Lifecycle:       delegate.LifecycleTimeout,
-			Completeness:    delegate.CompletenessPartial,
-			Certainty:       delegate.CertaintyKnown,
-			Reason:          reason,
-			Missing:         appendOnce(result.Missing, "执行超时：请求范围内的工作未完成"),
-			ExternalSession: result.ExternalSession,
-			UsageReporting:  result.UsageReporting,
-			Artifacts:       result.Artifacts,
-		}
-		return
-	case out.Cancelled:
-		reason := joinReason("执行被取消", tail(out.Stderr))
-		*receipt = delegate.Receipt{Status: delegate.StatusFailed, Failure: reason}
-		*result = delegate.Result{
-			Lifecycle:       delegate.LifecycleCancelled,
-			Completeness:    delegate.CompletenessPartial,
-			Certainty:       delegate.CertaintyKnown,
-			Reason:          reason,
-			Missing:         appendOnce(result.Missing, "执行被取消：请求范围内的工作未完成"),
-			ExternalSession: result.ExternalSession,
-			UsageReporting:  result.UsageReporting,
-			Artifacts:       result.Artifacts,
-		}
-		return
 	}
-
-	if !out.Truncated() {
-		return
-	}
-	if result.Lifecycle == delegate.LifecycleCompleted {
-		result.Completeness = delegate.CompletenessPartial
-		result.Missing = appendOnce(result.Missing, "stdout/stderr 截断（采集上限）")
-		return
-	}
-	result.Reason = joinReason(result.Reason, "输出被截断")
 }
 
 func appendOnce(items []string, item string) []string {
@@ -283,13 +276,7 @@ func appendOnce(items []string, item string) []string {
 }
 
 func joinReason(parts ...string) string {
-	kept := make([]string, 0, len(parts))
-	for _, part := range parts {
-		if s := strings.TrimSpace(part); s != "" {
-			kept = append(kept, s)
-		}
-	}
-	return strings.Join(kept, "；")
+	return harness.JoinReason(parts...)
 }
 
 // tail 取 stderr 尾部做人读原因（限长，避免把整段日志塞进结果）。
@@ -298,12 +285,7 @@ func joinReason(parts ...string) string {
 // 按字节切会把中文腰斩成非法 UTF-8 —— 进 Reason 后下游序列化出替换符，
 // 截断样本不可读、不可 grep（issue #133）。
 func tail(s string) string {
-	const limit = 512
-	s = strings.TrimSpace(s)
-	if len(s) <= limit {
-		return s
-	}
-	return "…" + TruncateTail(s, limit)
+	return harness.Tail(s, 512)
 }
 
 func refKey(ref delegate.ExecutionRef) string {

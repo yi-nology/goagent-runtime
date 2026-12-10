@@ -37,6 +37,8 @@ import (
 	"github.com/yi-nology/goagent-kernel/eventbus"
 	"github.com/yi-nology/goagent-kernel/invocation"
 
+	"github.com/oagentkit/guardx/toolfail"
+	"github.com/oagentkit/promptx/steering"
 	"github.com/yi-nology/goagent-runtime/chat"
 	"github.com/yi-nology/goagent-runtime/internal/eventutil"
 	"github.com/yi-nology/goagent-runtime/pipeline"
@@ -53,14 +55,21 @@ const fieldControlConsumed = "control_consumed"
 
 // defaultForceFinalPrompt 强制收尾提示词缺省文案（宿主未注入 ForceFinalPrompt
 // 时回落到这里；文案逐字保留=兼容基线）。
-const defaultForceFinalPrompt = "预算已用尽：请基于已有信息立即给出最终回答，不要再调用工具。"
+// 判据单源 promptx/steering.ForceFinalPrompt（promptx#143 收编件；文案
+// 逐字不变=兼容基线）。
+func defaultForceFinalPrompt() string {
+	return steering.ForceFinalPrompt
+}
 
 // budgetDeniedObservation 额度闸拒绝调用时回喂模型的工具观察文本。
 //
 // 额度用尽时这次调用**确定未施加**——如实回喂，模型下轮看到的是真相
 // （「没做」），而不是悬着一条没有结果的工具请求（协议上不成立，且
 // verifyHistory 会把整份历史判成「半截」⇒ 会话报废）。
-const budgetDeniedObservation = "工具调用被额度闸拒绝（预算用尽），副作用未施加；请基于已有证据给出结论，不要再请求已超额的工具。"
+// 判据单源 toolfail.Observation（guardx#237 收编件；措辞逐字不变）。
+func budgetDeniedObservation() string {
+	return toolfail.Observation(toolfail.NotAppliedBudgetDenied)
+}
 
 // 事件类型词表（eventbus typ 字段取值）。
 //
@@ -572,18 +581,18 @@ func (l *Loop) drive(ctx context.Context, st *runState) (*Result, error) {
 					// 账目收口：rejected = **审批闸**判的「确定未施加」（终态）。
 					if err := l.journalAdvance(ctx, st.sessionID, call.ID,
 						invocation.StateRejected,
-						invocation.Update{Reason: denyObservation}); err != nil {
+						invocation.Update{Reason: denyObservation()}); err != nil {
 						return st.res, err
 					}
 					st.messages = append(st.messages, chat.Message{
 						Role:       chat.RoleTool,
-						Content:    denyObservation,
+						Content:    denyObservation(),
 						ToolCallID: call.ID,
 					})
 					st.done = append(st.done, call.ID)
 					l.emit(ctx, st, EventToolResult, map[string]any{
 						"call_id": call.ID, "tool": call.Name,
-						"outcome": "approval_denied", "content": denyObservation,
+						"outcome": "approval_denied", "content": denyObservation(),
 					})
 					continue
 				default:
@@ -666,18 +675,18 @@ func (l *Loop) closeBudgetDenied(ctx context.Context, st *runState, calls []chat
 		}
 		st.messages = append(st.messages, chat.Message{
 			Role:       chat.RoleTool,
-			Content:    budgetDeniedObservation,
+			Content:    budgetDeniedObservation(),
 			ToolCallID: call.ID,
 		})
 		st.done = append(st.done, call.ID)
 		// 账目收口：确定未施加（终态）⇒ 恢复时不会被当成「还没执行」。
-		if err := l.journalReject(ctx, st.sessionID, call.ID, budgetDeniedObservation); err != nil {
+		if err := l.journalReject(ctx, st.sessionID, call.ID, budgetDeniedObservation()); err != nil {
 			return err
 		}
 		l.emit(ctx, st, EventToolResult, map[string]any{
 			"call_id": call.ID, "tool": call.Name,
-			"outcome": "budget_denied", "content": budgetDeniedObservation,
-			"bytes": len(budgetDeniedObservation),
+			"outcome": "budget_denied", "content": budgetDeniedObservation(),
+			"bytes": len(budgetDeniedObservation()),
 		})
 	}
 	return nil

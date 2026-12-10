@@ -304,10 +304,10 @@ func (l *Loop) resumeOne(ctx context.Context, st *runState, call chat.ToolCall, 
 // 回喂——模型看到的必须是真相（这次没做），账目也必须这么记（否则下一轮
 // 又把它当成「还没执行」）。
 func (l *Loop) closeBudgetRefused(ctx context.Context, st *runState, call chat.ToolCall) error {
-	if err := l.journalReject(ctx, st.sessionID, call.ID, budgetDeniedObservation); err != nil {
+	if err := l.journalReject(ctx, st.sessionID, call.ID, budgetDeniedObservation()); err != nil {
 		return err
 	}
-	e := invocation.Entry{State: invocation.StateRejected, Reason: budgetDeniedObservation}
+	e := invocation.Entry{State: invocation.StateRejected, Reason: budgetDeniedObservation()}
 	return l.closeCall(ctx, st, call, e, "budget_denied")
 }
 

@@ -9,13 +9,14 @@ import (
 	"time"
 
 	"github.com/oekit/pkg/errors"
+	"github.com/oekit/pkg/stringx"
 
 	"github.com/yi-nology/goagent-kernel/backend"
 	"github.com/yi-nology/goagent-kernel/controlplane"
 	"github.com/yi-nology/goagent-kernel/delegate"
 	"github.com/yi-nology/goagent-kernel/worktree"
 
-	"github.com/yi-nology/goagent-runtime/internal/ident"
+
 	"github.com/yi-nology/goagent-runtime/workspace"
 )
 
@@ -390,10 +391,14 @@ func ParseJSON(data []byte) (Profile, error) {
 	return p, nil
 }
 
-// checkName 判身份/字符串字段（判据单源在 internal/ident，哨兵与前缀归本包）。
+// checkName 判身份/字符串字段（判据单源在 oekit/pkg/stringx.CheckLabel，哨兵与前缀归本包）。
+//
+// 判据逐字不变（空串 / 含首尾空白 / 含换行或 NUL 一律拒收），只是失败文案
+// 统一成「身份串不合法」：上游把三条判据的错误收敛成同一个哨兵，本仓不再
+// 自己复刻一份「哪一条判据不过」的分类（那会把判据抄成第二份）。
 func checkName(field, v string) error {
-	if err := ident.CheckName(field, v); err != nil {
-		return errors.Wrap(ErrInvalidProfile, "profile: "+err.Error())
+	if err := stringx.CheckLabel(v); err != nil {
+		return errors.Wrap(ErrInvalidProfile, "profile: "+field+" 身份串不合法")
 	}
 	return nil
 }

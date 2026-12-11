@@ -38,6 +38,7 @@ import (
 	"time"
 
 	"github.com/oekit/pkg/errors"
+	"github.com/oekit/pkg/stringx"
 
 	"github.com/oagentkit/agent/roundguard"
 	"github.com/yi-nology/goagent-kernel/checkpoint"
@@ -47,7 +48,7 @@ import (
 	"github.com/yi-nology/goagent-runtime/agentloop"
 	"github.com/yi-nology/goagent-runtime/chat"
 	"github.com/yi-nology/goagent-runtime/control"
-	"github.com/yi-nology/goagent-runtime/internal/ident"
+
 	"github.com/yi-nology/goagent-runtime/observe"
 	"github.com/yi-nology/goagent-runtime/pipeline"
 	"github.com/yi-nology/goagent-runtime/storage"
@@ -335,9 +336,9 @@ func (r *Runtime) buildLoop(opts SessionOptions) (*agentloop.Loop, error) {
 		Reconcile:       opts.Reconcile,
 		Control:         ctl,
 		OutputValidator: outputValidator(opts.OutputValidator, r.cfg.OutputValidator),
-		Executor:        ident.FirstNonEmpty(opts.Executor, r.cfg.Executor),
-		Machine:         ident.FirstNonEmpty(opts.Machine, r.cfg.Machine),
-		SelectionReason: ident.FirstNonEmpty(opts.SelectionReason, r.cfg.SelectionReason),
+		Executor:        stringx.FirstNonEmpty(opts.Executor, r.cfg.Executor),
+		Machine:         stringx.FirstNonEmpty(opts.Machine, r.cfg.Machine),
+		SelectionReason: stringx.FirstNonEmpty(opts.SelectionReason, r.cfg.SelectionReason),
 	})
 }
 

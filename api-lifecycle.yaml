@@ -185,7 +185,3 @@ packages:
     level: Experimental
     since: v0.15.0
     reason: 内部共享 eventbus → Emitter 广播适配单源（agentloop 与 workflow 共用），不对外导出
-  - pkg: internal/ident
-    level: Experimental
-    since: v0.15.0
-    reason: 内部共享身份串与环境变量 K=V 校验判据单源（workspace/profile/runtime/control 共用），不对外导出

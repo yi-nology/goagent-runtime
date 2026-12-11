@@ -9,6 +9,7 @@ import (
 	"github.com/oekit/pkg/encoding"
 	"github.com/oekit/pkg/envx"
 	"github.com/oekit/pkg/errors"
+	"github.com/oekit/pkg/stringx"
 
 	"github.com/oagentkit/guardx/sandbox"
 	"github.com/yi-nology/goagent-kernel/artifact"
@@ -16,7 +17,7 @@ import (
 	"github.com/yi-nology/goagent-kernel/worktree"
 
 	"github.com/yi-nology/goagent-runtime/containerbackend"
-	"github.com/yi-nology/goagent-runtime/internal/ident"
+
 )
 
 // 生命周期缺省值。
@@ -447,10 +448,14 @@ func validateCredentials(refs []CredentialRef) error {
 	return nil
 }
 
-// checkName 判一个身份串（判据单源在 internal/ident，哨兵与前缀归本包）。
+// checkName 判一个身份串（判据单源在 oekit/pkg/stringx.CheckLabel，哨兵与前缀归本包）。
+//
+// 判据逐字不变（空串 / 含首尾空白 / 含换行或 NUL 一律拒收），只是失败文案
+// 统一成「身份串不合法」：上游把三条判据的错误收敛成同一个哨兵，本仓不再
+// 自己复刻一份「哪一条判据不过」的分类（那会把判据抄成第二份）。
 func checkName(field, v string) error {
-	if err := ident.CheckName(field, v); err != nil {
-		return errors.Wrap(ErrInvalidSpec, "workspace: "+err.Error())
+	if err := stringx.CheckLabel(v); err != nil {
+		return errors.Wrap(ErrInvalidSpec, "workspace: "+field+" 身份串不合法")
 	}
 	return nil
 }

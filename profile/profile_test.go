@@ -151,6 +151,10 @@ func TestProfileValidateRejects(t *testing.T) {
 		want   error
 	}{
 		{"空 ID", func(p *profile.Profile) { p.ID = "" }, profile.ErrInvalidProfile},
+		// 身份串判据冻结（#223：判据随 stringx 收编迁入，判据集逐字不变）。
+		{"ID 含首尾空白", func(p *profile.Profile) { p.ID = " p1 " }, profile.ErrInvalidProfile},
+		{"ID 含换行", func(p *profile.Profile) { p.ID = "p\n1" }, profile.ErrInvalidProfile},
+		{"ID 含 NUL", func(p *profile.Profile) { p.ID = "p\x001" }, profile.ErrInvalidProfile},
 		{"版本 0", func(p *profile.Profile) { p.Version = 0 }, profile.ErrUnsupportedVersion},
 		{"版本 2", func(p *profile.Profile) { p.Version = 2 }, profile.ErrUnsupportedVersion},
 		{"执行体类型", func(p *profile.Profile) { p.Executor.Type = "bogus" }, profile.ErrInvalidProfile},

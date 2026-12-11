@@ -2,6 +2,194 @@
 
 > 本文件由 `matrix-tools/scripts/gen_changelogs.py` 从 git 历史生成，按 tag 切段、取每段内的 conventional commit 渲染。
 
+## [v0.20.0] — 2026-12-12
+
+### 新增(workflow/pipeline)：G① 状态写收编 statemachine 转移表 + pipeline Classify 收编（kernel v0.95.0 / #678 / #656-K）
+
+- workflow: transitionNodeLocked/enterRunningLocked helper——9 个 nodeStatus
+  写点统一过 kernel statemachine 转移表（absent=created；running→skipped/
+  created→failed 边随 v0.95.0 合法化）；runAttempts 入口起跑物化
+  running（恢复重入幂等跳过自环）；闸恢复 materialize approved→running
+  （kernel 设计路径，waiting→succeeded/failed 的闸节点直落分歧记录 #656）
+- pipeline: Outcome 分类单源 sideeffect.Classify（contended 双形态/未定义
+  不盲调两条 kernel 语义知识归词表主人）；文案映射与 contendedObservation
+  留宿主（补 #210 漏网的 contended 委托——A 线脚本断点漏网实测发现）
+- 地板：kernel v0.92.0 → v0.95.0；pitfalls kernelFloor 对账 + 生成页重生成
+- S1 语义锚随 state.go import 插入重定位（72→73）
+
+### 新增(agentloop/pipeline)：未施加类观察与 force-final 文案收编上游（guardx#237 / promptx#143）
+
+- denyObservation/budgetDeniedObservation/contendedObservation →
+  toolfail.Observation（guardx v0.32.0 单源件；措辞逐字不变=兼容基线，
+  词表外不猜）
+- defaultForceFinalPrompt → promptx/steering.ForceFinalPrompt（v0.12.0；
+  宿主注入面不收窄：自定义优先、未注入回落缺省）
+- 地板：guardx v0.31.0→v0.32.0、新增 promptx v0.12.0 + 站点依赖面投影重生成
+
+### 新增(externalharness)：进程事实判据收编 tools/harness（tools#226 单源件）
+
+- applyProcessFacts/synthesize 委托 harness.ApplyProcessFacts/Synthesize：
+  三条不可协商（超时不是完成/取消不是完成/截断不是完整成功）判据内核
+  单源上游；受管辖四字段经 Draft 视图覆盖，宿主专属字段原样保留
+- joinReason/tail 骨架委托；delegate 类型与强判据读取面留宿主
+- 顺带修齐 cli.go/codex_parse.go 的 import 排序（gofmt）
+- 地板：oagentkit/tools v0.19.0（harness 单源件）+ 站点依赖面投影重生成
+
+### 新增(trace)：核心层级投影单源收编 obs/traceproj（obs#142 下沉件的宿主接入）
+
+- Collector 拆双源：核心层级状态（Run/Turn/ToolCall 归拢、call_id 配对
+  计时、usage 真零/未上报双计数、终态挂起收口）单源 traceproj（词表注入
+  本仓冻结面 ADR-0011 六词）；宿主专属扩展（Steps/Artifacts/Approvals/
+  Handoffs/Costs/ExecutionUsage/身份）留 ext 原对象累积——workflow.go/
+  execution.go 的投影函数零改动
+- workflow 终态收口（RunFinished 的 Status/Error/EndedAt）与核心
+  session_status 语义同形 → 合成事件喂核心；RunStarted 只写不收口，
+  物化层 ext 非零覆盖
+- 读面统一 materialize：核心打底 + ext 非零覆盖（StartedAt 恒取首任意
+  事件时刻，与旧语义逐字一致）
+- 地板：新增 oagentkit/obs v0.11.1（usage 真零口径——runtime usage_test
+  全上报判定实测暴露并已上游修复）
+- 测试零改动全绿（trace/execution/workflow/usage 四文件原样通过）
+
+### 修复(containerbackend)：墙钟预算 watcher 六份同形收成包内单源（#218）
+
+runtime#218：containerbackend 的墙钟预算 watcher 此前有六份逐字同形的复制体
+（docker / dockersession / k8sjob / k8sjobsessionexec / opensandbox /
+opensandboxsession）——每份各自维护「cancel 与 kill/close 的先后」这一处易错
+面（dockersession.go 的实录：cancel 与 close 的竞态会误判成传输故障）。六份
+复制体 ⇒ 六处各自漂移。
+本 PR 把形态收进 containerbackend/wallclock.go 的 startWallClock：
+WithCancelCause 派生 runCtx（cause = errWallClock ⇒ 预算到点可判）、GoSafeLabeled
+起 watcher goroutine、deadline > 0 才设定时器（没有墙钟就没有定时器——只听
+取消）、到点执行 Fire、调用方取消时执行 Cancel、收口 stop 取消并等 watcher
+停下（不留野 goroutine、不漏 timer）。六处改指，到点动作**逐字不变**：
+- docker：先杀再取消（容器已被 SIGKILL 之后才把墙钟判据定案）；
+- dockersession / k8sjobsessionexec：先取消再关流/关连接（读侧醒来即见已定案
+  的判据）；调用方取消时也关流（读侧不随 ctx 取消传播）；
+- k8sjob：先取消再删 Job（删除会让并发中的 await GET 返回 not-found）；
+- opensandbox / opensandboxsession：到点只取消（沙箱销毁在调用方 defer 里）。
+判据（containerbackend/wallclock_test.go）：两种真实存在的竞态序各钉一条
+（「先取消再动作」时 cause 已是 errWallClock；「先动作再取消」时 cause 尚未
+定案）、没有墙钟就没有定时器（父 ctx 取消才触发取消动作）、收口后 watcher
+停下（长墙钟也不在收口后触发到点动作）。
+实现注记：动作**拿到派生 ctx 与 cancel**，不靠闭包捕获外层变量——watcher
+goroutine 与调用方并发跑，捕获「调用方随后还会改的变量」= 数据竞态（本轮
+实测：docker 路径 ctx 会被重新赋值，捕获即触发 -race 报红）。
+配套：站点生成物重生成（packages.md / llms.txt，生产行数随本轮变化）。
+判据边界未动：预算强制兑现的判据本体（到点即收、cause 传递、预算用尽不是
+引擎故障）归 kernel；本 PR 只收本包内的形态与竞态序。kernel 侧回评（预算
+执行器判据原语）不在本仓范围。
+Refs: yi-nology/goagent-runtime#218
+
+### 修复(runtime)：收场上下文/轮询/摘要/所有权收编上游已发布原语
+
+runtime#216：artifactstore/localfs 的读路径摘要改 encoding.Sha256Tee（tee 到
+io.Discard ⇒ 只要摘要不要副本），删 crypto/sha256 + encoding/hex 两个 import；
+摘要值与既有 fixture 逐字一致（写路径早已是同一原语）。
+runtime#217：workspace 与 control 的 casRetryCfg 逐字双胞胎并成一份——新包
+internal/casretry 收「重试次数 4 / 零退避 / 只对哨兵重试」的口径，各包只带
+自己的 ErrStale 进来；上游 oekit/concurrency 补哨兵预设构造子后整体改指。
+runtime#219：containerbackend 的收场上下文 11 处两步拼装
+（context.WithTimeout(context.WithoutCancel(ctx), 10s)）改
+async.DetachedWithTimeout，另 8 处裸 WithoutCancel 改 async.DetachedContext
+——收场上下文不再裸奔（values 与观测富化随行）。当前仓未注册 context
+enricher ⇒ 行为与改前逐字一致，接入 tracing 后自动带上富化。
+runtime#220：containerbackend 的三处手写轮询（OpenSandbox 就绪等待 / K8s Job
+终态等待 / 会话 Pod 就绪等待）接 retry.Poll，手写的 pollSleep（NewTimer +
+select）删除；超时/取消的结论与文案逐字不变。K8s Job 终态等待本身不设独立
+截止（上限由 ctx 给：墙钟 watcher / 调用方取消）⇒ timeout 给哨兵值。
+runtime#221：workflow.RunOwner.acquire 的手写 ErrRunTaken 轮询接 retry.Poll
+（用尽或被取消仍返回最后一次的 ErrRunTaken，判据不换面）；lease.Release 的
+裸 WithoutCancel 改 async.DetachedContext（保 values）。
+配套：新增生产包 internal/casretry ⇒ api-lifecycle.yaml 同步登记（双向判据）；
+站点生成物重生成（packages.md / llms.txt，生产行数随本轮变化）。
+判据：internal/casretry/casretry_test.go（表驱动：哨兵判定/重试次数/零退避/
+两哨兵互不串味）。既有收场与等待用例全绿。
+Refs: yi-nology/goagent-runtime#216
+Refs: yi-nology/goagent-runtime#217
+Refs: yi-nology/goagent-runtime#219
+Refs: yi-nology/goagent-runtime#220
+Refs: yi-nology/goagent-runtime#221
+
+### 修复(cluster)：SSE 应答收编 sse.Responder + 重连收编 async.Supervise
+
+runtime#215：cluster.DeltaStreamServer 的手写 SSE 应答收编 oekit/pkg/sse——
+游标判定改 sse.ParseCursor（非法游标 400 fail-closed，不再静默按 0 全量回放
+＝一次昂贵的误回放），响应头四件套与写帧/心跳/去重归 sse.Responder（心跳
+注释帧在场，防反代/负载均衡掐空闲长连接）。回放与推流仍读同一个 PG 事件面、
+同一 id 序。
+runtime#222：cluster.DeltaStreamClient.Run 的固定 1s 退避重连接
+async.Supervise（指数退避 1s→30s + 连续失败上限 + 放弃钩子）——固定退避在
+控制面抖动时退化成同步重连风暴；旧注释承诺的「多次失败后返回最后一次错误」
+此前并不存在（实现里只有 ctx 取消出口、没有失败上限），现由连续失败上限兑现。
+判据：cluster/deltapush_sse_test.go（不依赖 PG，合成数据面替身）——
+游标判定表驱动（query 优先 / 头回退 / 非法一律判红）、非法游标 400 且不触发
+读面、回放按 id 升序且心跳帧在场、连续失败达上限即放弃并返回最后一次错误、
+退避指数增长。
+Refs: yi-nology/goagent-runtime#215
+Refs: yi-nology/goagent-runtime#222
+
+### 修复(deps)：go.sum 补 obs/traceproj 条目 + 站点投影重生成（rebase 后暂存未提交的修正）
+
+- 57413af
+
+### 重构(runtime)：internal/ident 随 stringx 收编删除——判据改指 oekit/pkg/stringx（#223）
+
+下游要做什么：
+- **依赖地板抬高**：github.com/oekit/pkg v0.76.0 → v0.78.0（stringx.FirstNonEmpty /
+  stringx.CheckLabel 自 v0.78.0 起提供）⇒ **必须 go mod tidy**。
+- 身份串判据**逐字不变**（空串 / 含首尾空白 / 含换行或 NUL 一律拒收）：判据单源从
+  internal/ident 迁到上游 stringx.CheckLabel。
+- ⚠️ 一处可观测面收窄：失败文案由「哪一条判据不过」（如「含首尾空白」）统一成
+  「身份串不合法」——上游把三条判据收敛成同一个哨兵 stringx.ErrInvalidLabel，本仓
+  不再复刻一份「哪一条判据不过」的分类（那会把判据抄成第二份）。判定的接受/拒绝
+  集合与哨兵映射（workspace.ErrInvalidSpec / profile.ErrInvalidProfile）不变。
+- internal/ident 包删除（含 CheckName / NameError / FirstNonEmpty）；api-lifecycle.yaml
+  同步摘除登记；站点事实页按生成器重新生成。
+- 判据冻结用例随迁：workspace / profile 各补一条用例，把拒绝集合逐条钉住（空串 /
+  全空白 / 首尾空白 / 换行 / NUL）+ 哨兵映射。
+判定等价性核对（实跑）：ident.CheckName 与 stringx.CheckLabel 的接受集合逐条一致
+（空串、"   "、" a"、"a "、"a\nb"、"a\rb"、"a\x00b" 全拒；其余全收）。
+依赖地板：仅 github.com/oekit/pkg 一条（v0.76.0 → v0.78.0）。
+
+### 重构(chat)：退为中立数据面的别名接缝层（ADR-0021 / agent#193 大档）
+
+- 10 个别名（Message/ToolCall/ToolSpec/Delta/ToolCallFragment/Usage/
+  ChatResponse→msg.Response/DeltaAggregator + Role/DeltaKind 转出常量）
+  ——别名与定义同一类型，17 个消费文件、checkpoint 快照形态、bridge
+  适配器零改动
+- ChatRequest/Model 留守本包（ADR-0003 接缝判据不变：chat.Model 仍是
+  唯一模型窄接口）
+- chat/stream.go 删除——归并器定义与判据单源 agent/msg（契约测试
+  留本包作别名接线覆盖：chat.DeltaAggregator 行为逐字等价）
+- Usage canonical 五字段随单源生效（CachedTokens/ReasoningTokens 补齐，
+  止住口径分叉；全仓 Usage 字面量均为有键形态实测无破坏）
+- 地板：oagentkit/agent v0.17.1 → v0.18.0 + 站点依赖面投影重生成
+
+- 杂务(deps)：与 #210 的 guardx/promptx 地板合并 + 生成页重生成（rebase 三方地板共存）
+- 杂务(site)：ADR-0009 修订注记的站点投影重生成
+- 杂务(site)：gen:reference 重生成（go.mod 新增 oagentkit/obs 后的依赖面投影）
+
+- 文档(site)：生成页重生成（releases.md 版本表入 v0.20.0 + llms.txt 同步）
+- 文档(deploy)：补录非 kind 真实集群验证——schema dry-run + 滚动/排空宽限期量纲（#180 收尾证据）
+
+在独立 ARM64 三节点 k3s v1.37.2 集群（非 kind，临时命名空间，事后清理）复验：
+- schema：cluster-node / pdb / hpa / postgres 四清单 `kubectl apply
+  --dry-run=server` 全部被 API server 接受（kind 之外的第二形态）；
+- 滚动更新：stand-in 承载同款 tgps=90 / preStop 5s / 应用侧 60s 排空——
+  新副本 ~5s Ready，旧副本 ~75s 自然退出（缺省 30s 宽限会在 30s 处
+  SIGKILL，`tgps ≥ 排空预算 + 余量` 在真集群兑现）；
+- 缩容 2→1：被缩副本走完整 graceful 路径（~71s 退出），无截断。
+运维观察：`rollout status` 在新副本 Ready 即报完成、旧副本排空在后台继续
+（5s 报完成 vs 75s 退净）——验收「滚动不丢在途」须同盯 Terminating 退净时间。
+未覆盖沿用并收窄：真 Pod 内 CloseGraceful×PG 租约接管（需真实镜像 + 集群内
+PG）、PDB 驱逐闸与 HPA 真实伸缩（需 node drain / adapter，避免波及共享集群）。
+
+- 文档(adr)：ADR-0009 加 ADR-0021 修订注记——归并器定义迁 agent/msg，四条决策不变（文档指路门禁：退役路径去死链）
+- 文档(adr)：ADR-0021 补 Response 形状随归并器出口迁移（chat.ChatResponse 别名之——agent 仓不能反向 import 的必然推论）
+- 文档(readme)：chat 包行同步 ADR-0021 别名接缝层结论
+- 文档(adr)：ADR-0021 中立消息面归 agent 仓与 chat 别名接缝层（修订 ADR-0003/0009 类型面归属，agent#193 大档裁决）
+
 ## [v0.19.0] — 2026-12-10
 
 ### 新增(externalharness)：真二进制验收矩阵 + 门禁（runtime#174）
@@ -43,12 +231,9 @@ Gate 恢复 × workspace Reattach 竞争耗尽 / 控制面 RerunFrom × 产物�
 CHANGELOG 预写 v0.19.0 后，站点的两处版本事实随之变化：
 - site/src/reference/releases.md：版本表加 v0.19.0 行；
 - site/src/.vuepress/public/llms.txt：「已发布版本 30→31，最新 v0.18.0→v0.19.0」。
-
 由 node site/scripts/gen_reference_pages.mjs 重生成（生成物不手改）。
 CI 判据 `node site/scripts/gen_reference_pages.mjs --check` 本地复算通过。
-
 Refs: yi-nology/goagent-runtime#205
-
 
 - 杂务(site)：gen:reference 重生成（ci.yml 加门禁 step + 修 #192 遗留的生成页漂移）
 
@@ -164,16 +349,6 @@ gen_reference_pages.mjs --check ✅ 25 个生成产物同步。
 
 
 ## [v0.17.0] — 2026-12-09
-
-
-**本版概览**：本版收进本轮巡检闭环的 7 张 issue（#172 / #173 / #174 / #175 / #179 / #181 / #182）。核心是「把宿主各自拼的正确性机制变成默认即正确」：
-
-- **执行所有权串行化**（#172）：同一 runID 的控制面入口此前只靠 `doc.go` 的宿主义务段约束 —— 宿主忘了做时症状是「先提交者说了算，后来的推进被当作陈旧丢掉」（**静默丢推进，无事件、无错误可观测**）。现由 `RunOwner` 装配面默认接管，租约判据单源在 kernel taskboard；
-- **Workflow 面一等 facade**（#182）：兑现 `runtime/runtime.go` 定位段写明的「Loop/Workflow/存储/事件 的接线与默认口径」—— 此前只有 Loop 面兑现；存储三形态同一构造面同一 API，未知形态**装配期拒绝**（不静默回落内存），串行化三态（默认开 / 显式关 / 宿主闸）在 `wf.Report()` 可查；
-- **就绪索引原子认领**（#173）：兑现 README 自记的排期 —— 此前每拍全量 List（O(n) × 副本数）⇒ DB 读放大线性增长；
-- **租户维度限流与两级配额**（#179）：配额原语扩租户维度，先全局后租户两级预占，任一不足即归还任务并给**可判原因**；租户公平按租户欠账记账；租户上下文注入执行侧，缺租户沿用 `pgstore/tenant.go` 的 `ErrNoContext` 口径 fail-closed；
-- **血缘感知 GC + 增量归档**（#181）：保留判据成文（可机械执行）、血缘成环/悬空引用一律 fail-closed、删除走 tombstone 不物理消失、**默认不开启**；
-- **两套测试矩阵**（#174 / #175）：外部 Harness 六维度 × 四执行体的真实执行验收矩阵；Workspace/Artifact/控制面闸的组合故障矩阵（真 PG + 内存对照）。
 
 ### 新增(cluster)：租户维度限流、两级配额与租户公平消费（#179）
 

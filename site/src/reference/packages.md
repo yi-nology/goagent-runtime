@@ -11,7 +11,7 @@ title: 机器事实（包 × 依赖 × 能力）
 要改事实请改源头文件——**手抄一遍就等于多一份会静默失真的真相**。
 :::
 
-## 包清单（31 个包）
+## 包清单（30 个包）
 
 依赖列只列仓外 import；「无」表示只用标准库与本仓包。
 生产行数 = 非测试 .go 文件的非空行数（含注释）。
@@ -37,19 +37,18 @@ title: 机器事实（包 × 依赖 × 能力）
 | `externalharness/container` | 2 | 192 | `github.com/oagentkit/guardx`、`github.com/oekit/pkg`、`github.com/yi-nology/goagent-kernel` | 外部 Harness 的容器执行后端装配（`Runner` 接口 + `containerbackend.SessionBackend`）：argv 跑进驻留环境，超时/取消/截断仍按进程事实覆盖；镜像/挂载/预算由宿主 Spec 工厂给 | README 包表 |
 | `internal/casretry` | 1 | 25 | `github.com/oekit/concurrency`、`github.com/oekit/pkg` | —— CAS 竞争重试口径的仓内单源（workspace 与 control 曾各 | 包文档注释 |
 | `internal/eventutil` | 1 | 21 | `github.com/yi-nology/goagent-kernel` | —— 进程内 eventbus → Emitter 的共享装配（原 goagent-runtime | 包文档注释 |
-| `internal/ident` | 1 | 40 | 无 | —— 身份串与环境变量键值判据的仓内单源（workspace 与 profile | 包文档注释 |
 | `observe` | 2 | 77 | `github.com/oagentkit/guardx`、`github.com/oekit/concurrency`、`github.com/yi-nology/goagent-kernel` | eventbus → 宿主回调（薄转发，不 Interpret 语义） | README 包表 |
 | `pgstore` | 23 | 5713 | `github.com/jackc/pgx/v5`、`github.com/oekit/pkg`、`github.com/yi-nology/goagent-kernel` | PostgreSQL 参考实现：11 面统一门面 + 执行机类型化能力声明/`runner.Select`/`SelectFair` 加权公平 + 任务租约 oracle（配额回收）+ SIGKILL 故障恢复 e2e（自 kernel 迁入） | README 包表 |
 | `pipeline` | 1 | 258 | `github.com/oagentkit/guardx`、`github.com/oekit/pkg`、`github.com/yi-nology/goagent-kernel` | 工具注册与副作用施加（幂等键/资源/重试安全性映射） | README 包表 |
 | `preset` | 1 | 184 | `github.com/oagentkit/agent`、`github.com/oekit/pkg` | 五形态标准装配（ADR-004 (a) 路径：Simple/ReAct/Workflow 步骤/MultiAgent/Longrunning——真装配非转发，与 `examples/` 五形态样例互为锚） | README 包表 |
-| `profile` | 4 | 635 | `github.com/oagentkit/agent`、`github.com/oekit/pkg`、`github.com/yi-nology/goagent-kernel` | Agent Execution Profile 契约与装配（版本化声明 + 工作区/权限一致性 + 凭证只引用 + K-05 能力匹配 + 输出 schema 终答校验；一份 `Settings` 喂 Runtime/SessionOptions/Cluster/Remote，ADR-0018） | README 包表 |
+| `profile` | 4 | 639 | `github.com/oagentkit/agent`、`github.com/oekit/pkg`、`github.com/yi-nology/goagent-kernel` | Agent Execution Profile 契约与装配（版本化声明 + 工作区/权限一致性 + 凭证只引用 + K-05 能力匹配 + 输出 schema 终答校验；一份 `Settings` 喂 Runtime/SessionOptions/Cluster/Remote，ADR-0018） | README 包表 |
 | `runtime` | 3 | 949 | `github.com/jackc/pgx/v5`、`github.com/oagentkit/agent`、`github.com/oekit/pkg`、`github.com/yi-nology/goagent-kernel` | 模板装配（embedded / standalone） | README 包表 |
 | `sqliteadapter` | 21 | 4173 | `github.com/oekit/pkg`、`github.com/yi-nology/goagent-kernel`、`modernc.org/sqlite` | SQLite（WAL）参考实现：11 面统一门面（自 kernel 迁入，判据套件同源） | README 包表 |
 | `storage` | 3 | 528 | `github.com/oekit/pkg`、`github.com/yi-nology/goagent-kernel` | 存储判据面（Provider 契约 + 内存实现；**零驱动边**——纯判据包不带数据库驱动，见 #10） | README 包表 |
 | `storage/sqlitestore` | 1 | 56 | `github.com/yi-nology/goagent-kernel` | standalone 形态的 SQLite Provider 绑定（**驱动边只在这一包**：modernc 驱动不进 `storage` 纯判据包） | README 包表 |
 | `trace` | 3 | 1324 | `github.com/oagentkit/obs`、`github.com/oekit/pkg`、`github.com/yi-nology/goagent-kernel` | Trace 读模型：Session/Run/{Turn→ToolCall ｜ Step→Attempt} 层级 + 执行体/机器身份 + 产物/审批/交接/成本投影 + 九问 `Answer` 与成本归因（#42/#87） | README 包表 |
 | `workflow` | 13 | 3400 | `github.com/oekit/concurrency`、`github.com/oekit/pkg`、`github.com/oekit/workflow`、`github.com/yi-nology/goagent-kernel` | 定步流程执行器装配（Graph/Node + kernel `checkpoint.BuildPlan` 续跑 + 变量引用 + Human Gate + K-03 产物摘要失效（`ArtifactBinder` → `sop.Invalidate`，上游覆盖则下游重跑、并行分支保留）+ 人工闸工作区策略（`GateWorkspace`：挂起 Suspend / 决策前 Reattach，接 R-03）；力学组合 `oekit/workflow`，ADR-0014）。滚动升级兼容矩阵与兼容纪律清单见 `docs/UPGRADE-MATRIX.md` | README 包表 |
-| `workspace` | 6 | 1693 | `github.com/oagentkit/guardx`、`github.com/oekit/concurrency`、`github.com/oekit/pkg`、`github.com/yi-nology/goagent-kernel` | Workspace 生命周期装配（五类作用域 + 环境指纹复用 + Attach 代次 + 租约 + 快照修订 + TTL 回收；复用 `containerbackend` 驻留面，身份/冲突判据归 kernel `artifact`/`worktree`，ADR-0016） | README 包表 |
+| `workspace` | 6 | 1697 | `github.com/oagentkit/guardx`、`github.com/oekit/concurrency`、`github.com/oekit/pkg`、`github.com/yi-nology/goagent-kernel` | Workspace 生命周期装配（五类作用域 + 环境指纹复用 + Attach 代次 + 租约 + 快照修订 + TTL 回收；复用 `containerbackend` 驻留面，身份/冲突判据归 kernel `artifact`/`worktree`，ADR-0016） | README 包表 |
 
 ## README 包表 ⇄ 磁盘目录（对账）
 
@@ -75,7 +74,6 @@ title: 机器事实（包 × 依赖 × 能力）
 | `externalharness/container` | ✓ | ✓ |
 | `internal/casretry` | ✗ | ✓ |
 | `internal/eventutil` | ✗ | ✓ |
-| `internal/ident` | ✗ | ✓ |
 | `observe` | ✓ | ✓ |
 | `pgstore` | ✓ | ✓ |
 | `pipeline` | ✓ | ✓ |
@@ -89,7 +87,7 @@ title: 机器事实（包 × 依赖 × 能力）
 | `workflow` | ✓ | ✓ |
 | `workspace` | ✓ | ✓ |
 
-**当前有 4 处对不上**：磁盘有而 README 表没有 → `bridge/einochat/convert`、`internal/casretry`、`internal/eventutil`、`internal/ident`；改完源头文件重跑生成器，本段会自动收口。
+**当前有 3 处对不上**：磁盘有而 README 表没有 → `bridge/einochat/convert`、`internal/casretry`、`internal/eventutil`；改完源头文件重跑生成器，本段会自动收口。
 
 ## 依赖（go.mod）
 
@@ -104,7 +102,7 @@ title: 机器事实（包 × 依赖 × 能力）
 | `github.com/oagentkit/promptx` | `v0.12.0` | 直接 |
 | `github.com/oagentkit/tools` | `v0.19.0` | 直接 |
 | `github.com/oekit/concurrency` | `v0.45.0` | 直接 |
-| `github.com/oekit/pkg` | `v0.76.0` | 直接 |
+| `github.com/oekit/pkg` | `v0.78.0` | 直接 |
 | `github.com/oekit/workflow` | `v0.11.6` | 直接 |
 | `github.com/yi-nology/goagent-kernel` | `v0.95.0` | 直接 |
 | `modernc.org/sqlite` | `v1.64.0` | 直接 |

@@ -9,12 +9,12 @@ import (
 
 	"github.com/oekit/concurrency/retry"
 	"github.com/oekit/pkg/errors"
+	"github.com/oekit/pkg/stringx"
 
 	"github.com/yi-nology/goagent-kernel/controlplane"
 
 	"github.com/yi-nology/goagent-runtime/agentloop"
 	"github.com/yi-nology/goagent-runtime/internal/casretry"
-	"github.com/yi-nology/goagent-runtime/internal/ident"
 )
 
 // casRetryCfg CAS 竞争统一重试口径（只对 ErrStale 重试、零退避、ctx 感知）——
@@ -272,13 +272,13 @@ func (c *Controller) Poll(ctx context.Context, sessionID string) ([]agentloop.Si
 	}
 	if st.Cancelled {
 		return []agentloop.Signal{{
-			ID:   ident.FirstNonEmpty(st.CancelledBy, st.CancelRequested),
+			ID:   stringx.FirstNonEmpty(st.CancelledBy, st.CancelRequested),
 			Type: agentloop.SignalCancel,
 		}}, nil
 	}
 	if st.Paused || st.PauseRequested != "" {
 		return []agentloop.Signal{{
-			ID:   ident.FirstNonEmpty(st.PausedBy, st.PauseRequested),
+			ID:   stringx.FirstNonEmpty(st.PausedBy, st.PauseRequested),
 			Type: agentloop.SignalPause,
 		}}, nil
 	}

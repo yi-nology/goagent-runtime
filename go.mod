@@ -10,7 +10,7 @@ require (
 	github.com/oagentkit/promptx v0.12.0
 	github.com/oagentkit/tools v0.19.0
 	github.com/oekit/concurrency v0.45.0
-	github.com/oekit/pkg v0.76.0
+	github.com/oekit/pkg v0.78.0
 	github.com/oekit/workflow v0.11.6
 	github.com/yi-nology/goagent-kernel v0.95.0
 	modernc.org/sqlite v1.64.0

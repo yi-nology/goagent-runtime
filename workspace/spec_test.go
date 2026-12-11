@@ -62,6 +62,24 @@ func TestAllScopesAreValid(t *testing.T) {
 	}
 }
 
+// TestSpecValidateRejectsBadIdentity #223：身份串判据冻结用例（判据随 stringx 收编迁入）。
+//
+// 判据逐字不变：空串 / 含首尾空白 / 含换行或 NUL 一律拒收（ErrInvalidSpec）。
+// 冻结点：判据迁到上游后，本仓不得再各自复刻一份判据，也不得悄悄放松。
+func TestSpecValidateRejectsBadIdentity(t *testing.T) {
+	for _, bad := range []string{"", "   ", " ws-1", "ws-1 ", "ws\n1", "ws\r1", "ws\x001"} {
+		spec := baseSpec(workspace.ScopeSharedReadOnly)
+		spec.ID = bad
+		err := spec.Validate()
+		if err == nil {
+			t.Fatalf("非法身份串 %q 应被拒", bad)
+		}
+		if !errors.Is(err, workspace.ErrInvalidSpec) {
+			t.Fatalf("非法身份串 %q 的错误应是 ErrInvalidSpec，实得 %v", bad, err)
+		}
+	}
+}
+
 func TestSpecValidateAllScopes(t *testing.T) {
 	for _, scope := range workspace.AllScopes() {
 		if err := baseSpec(scope).Validate(); err != nil {

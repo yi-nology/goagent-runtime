@@ -15,8 +15,6 @@ package localfs
 
 import (
 	"context"
-	"crypto/sha256" // 流式摘要（io.Copy 增量），非流式场景走 oekit/pkg/encoding.Sha256Hex
-	"encoding/hex"
 	"encoding/json"
 	"io"
 	"os"
@@ -224,12 +222,15 @@ func (s *Store) Get(ctx context.Context, ref artifact.Ref) (io.ReadCloser, error
 		}
 		return nil, errors.Wrap(err, "artifactstore/localfs: 打开内容")
 	}
-	hasher := sha256.New()
-	if _, err := io.Copy(hasher, file); err != nil {
+	// 读路径只要摘要不要副本 ⇒ 单遍流式摘要 tee 到 io.Discard（摘要原语单源
+	// oekit/pkg/encoding.Sha256Tee，与落盘面同一份）——import 面收敛到 encoding
+	// 一处，不再自背 crypto/sha256 + encoding/hex。
+	_, actualHex, err := encoding.Sha256Tee(file, io.Discard)
+	if err != nil {
 		file.Close()
 		return nil, errors.Wrap(err, "artifactstore/localfs: 校验内容")
 	}
-	actual := artifact.Digest{Algorithm: artifact.AlgorithmSHA256, Value: hex.EncodeToString(hasher.Sum(nil))}
+	actual := artifact.Digest{Algorithm: artifact.AlgorithmSHA256, Value: actualHex}
 	if !ref.Digest.Equal(actual) {
 		file.Close()
 		return nil, errors.Wrapf(artifact.ErrDigestMismatch,

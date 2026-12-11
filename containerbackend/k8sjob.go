@@ -364,7 +364,7 @@ func (k *K8sJob) checkMounts(j backend.Job) error {
 
 // cleanup 用脱离调用方取消的短超时执行清理（清理失败不掩盖主结果）。
 func (k *K8sJob) cleanup(ctx context.Context, ns string, del func(context.Context, string, string) error, name string) {
-	cctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 10*time.Second)
+	cctx, cancel := async.DetachedWithTimeout(ctx, 10*time.Second)
 	defer cancel()
 	_ = del(cctx, ns, name)
 }

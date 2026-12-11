@@ -18,6 +18,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/oekit/concurrency/retry"
 	"github.com/oekit/pkg/errors"
 
 	"github.com/yi-nology/goagent-kernel/backend"
@@ -260,26 +261,38 @@ func (o *OpenSandbox) deleteSandbox(ctx context.Context, id string) error {
 
 // waitReady 等执行面就绪：端点解析 + /ping 通了才算（异步供给形态下
 // 「创建成功」≠「execd 已就绪」）。
+//
+// 轮询节拍与超时/取消交由 oekit/concurrency/retry.Poll 承接（零 timer 泄漏）：
+// 探测失败不算「轮询终止」——继续探，直到就绪、超时或被取消。
 func (o *OpenSandbox) waitReady(ctx context.Context, sandboxID string) (string, map[string]string, error) {
-	deadline := time.Now().Add(o.readyWait)
-	var lastErr error
-	for {
+	var (
+		endpoint string
+		headers  map[string]string
+		lastErr  error
+	)
+	err := retry.Poll(ctx, o.pollEvery, o.readyWait, func() (bool, error) {
 		ep, err := o.resolveExecd(ctx, sandboxID)
 		if err == nil {
 			if err = o.pingExecd(ctx, ep.Endpoint, ep.Headers); err == nil {
-				return ep.Endpoint, ep.Headers, nil
+				endpoint, headers = ep.Endpoint, ep.Headers
+				return true, nil
 			}
 		}
 		lastErr = err
-		if time.Now().After(deadline) {
-			return "", nil, errors.Wrap(ErrOpenSandboxCall,
-				"containerbackend: 执行面就绪等待超时: "+lastErr.Error())
-		}
-		if !pollSleep(ctx, o.pollEvery) {
-			return "", nil, errors.Wrap(ErrOpenSandboxCall,
-				"containerbackend: 等待执行面就绪被取消: "+ctx.Err().Error())
-		}
+		return false, nil
+	})
+	if err == nil {
+		return endpoint, headers, nil
 	}
+	if errors.Is(err, retry.ErrTimeout) {
+		if lastErr == nil {
+			lastErr = err
+		}
+		return "", nil, errors.Wrap(ErrOpenSandboxCall,
+			"containerbackend: 执行面就绪等待超时: "+lastErr.Error())
+	}
+	return "", nil, errors.Wrap(ErrOpenSandboxCall,
+		"containerbackend: 等待执行面就绪被取消: "+err.Error())
 }
 
 // resolveExecd 解析 execd 端点（GET /v1/sandboxes/{id}/endpoints/{port}）。

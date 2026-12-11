@@ -42,6 +42,8 @@ import (
 	"context"
 	"time"
 
+	"github.com/oekit/concurrency/async"
+	"github.com/oekit/concurrency/retry"
 	"github.com/oekit/pkg/errors"
 	oekitflow "github.com/oekit/workflow"
 
@@ -267,7 +269,10 @@ func (o *RunOwner) withLease(ctx context.Context, runID string, step func() (*Re
 		return nil, err
 	}
 	defer func() {
-		if rerr := lease.Release(context.WithoutCancel(ctx)); rerr != nil && o.onRel != nil {
+		// 释放用与调用方取消**解绑但保留 values 与观测富化**的上下文
+		// （async.DetachedContext 家规形态）——裸 WithoutCancel 会把 values
+		// 与富化一起丢在门外。
+		if rerr := lease.Release(async.DetachedContext(ctx)); rerr != nil && o.onRel != nil {
 			o.onRel(rerr)
 		}
 	}()
@@ -276,28 +281,32 @@ func (o *RunOwner) withLease(ctx context.Context, runID string, step func() (*Re
 
 // acquire 拿租约：fail fast（Wait=0）或轮询等待（Wait>0）。只有
 // ErrRunTaken 可等——其余错误（存储故障等）原样上抛。
+//
+// 轮询节拍与超时/取消交由 oekit/concurrency/retry.Poll 承接（零 timer 泄漏）。
+// 用尽（超时）或被取消时返回**最后一次**的 ErrRunTaken——判据仍落在
+// ErrRunTaken 上（取消不伪装成取消）。
 func (o *RunOwner) acquire(ctx context.Context, runID string) (RunLease, error) {
-	var deadline time.Time
-	if o.wait > 0 {
-		deadline = time.Now().Add(o.wait)
-	}
-	for {
-		lease, err := o.gate.Acquire(ctx, runID, o.ttl)
+	var (
+		lease   RunLease
+		lastErr error
+	)
+	err := retry.Poll(ctx, o.poll, o.wait, func() (bool, error) {
+		l, err := o.gate.Acquire(ctx, runID, o.ttl)
 		if err == nil {
-			return lease, nil
+			lease = l
+			return true, nil
 		}
-		if !errors.Is(err, ErrRunTaken) || o.wait <= 0 {
-			return nil, err
+		lastErr = err
+		if !errors.Is(err, ErrRunTaken) {
+			return false, err // 只有 ErrRunTaken 可等——其余错误原样上抛
 		}
-		if !time.Now().Before(deadline) {
-			return nil, err
-		}
-		timer := time.NewTimer(o.poll)
-		select {
-		case <-ctx.Done():
-			timer.Stop()
-			return nil, err
-		case <-timer.C:
-		}
+		return false, nil
+	})
+	if err == nil {
+		return lease, nil
 	}
+	if lastErr != nil {
+		return nil, lastErr
+	}
+	return nil, err
 }

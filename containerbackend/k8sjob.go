@@ -291,28 +291,25 @@ func (k *K8sJob) Exec(ctx context.Context, j backend.Job) (backend.Result, error
 		return res
 	}
 
-	runCtx, cancel := context.WithCancelCause(ctx)
-	defer cancel(nil)
+	runCtx := ctx
 	if j.Budget.WallClock > 0 {
-		watcherDone := make(chan struct{})
-		wall := j.Budget.WallClock
 		// Job 状态轮询是同步循环，墙钟到点由 watcher 删 Job 并收场
-		// （走 GoSafeLabeled：带任务归属标签）。
-		async.GoSafeLabeled("containerbackend.k8sjob_wallclock", func() {
-			defer close(watcherDone)
-			t := time.NewTimer(wall)
-			defer t.Stop()
-			select {
-			case <-t.C:
-				// 先取消再删：删除会让并发中的 await GET 返回 not-found，
-				// 若取消在后，收场会被误判成 job_not_found（CI 上实测的竞态）。
-				// cleanup 用外层 ctx，取消 runCtx 不影响它把 Job 删干净。
-				cancel(errWallClock)
-				cleanupJobWithUID(k, ctx, ns, name, jobUID)
-			case <-runCtx.Done():
-			}
-		})
-		defer func() { cancel(errWallClock); <-watcherDone }() // 收口：确保 watcher 停下
+		// （watcher 形态见 wallclock.go）。
+		// cleanup 用**外层 ctx 的快照**：取消 runCtx 不影响它把 Job 删干净
+		// （快照而非闭包捕获变量——watcher 与调用方并发跑，捕获会被改的
+		// 变量 = 数据竞态）。
+		outer := ctx
+		var stop func()
+		runCtx, stop = startWallClock(ctx, j.Budget.WallClock, "containerbackend.k8sjob_wallclock",
+			wallclockActions{
+				Fire: func(_ context.Context, cancel context.CancelCauseFunc) {
+					// 先取消再删：删除会让并发中的 await GET 返回 not-found，
+					// 若取消在后，收场会被误判成 job_not_found（CI 上实测的竞态）。
+					cancel(errWallClock)
+					cleanupJobWithUID(k, outer, ns, name, jobUID)
+				},
+			})
+		defer stop() // 收口：确保 watcher 停下
 	}
 
 	res, err := k.await(runCtx, ns, name)

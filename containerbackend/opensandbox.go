@@ -291,24 +291,12 @@ func (o *OpenSandbox) Exec(ctx context.Context, j backend.Job) (backend.Result, 
 
 	runCtx := ctx
 	if j.Budget.WallClock > 0 {
-		var cancel context.CancelCauseFunc
-		runCtx, cancel = context.WithCancelCause(ctx)
-		defer cancel(nil)
-		watcherDone := make(chan struct{})
-		deadline := j.Budget.WallClock
-		// 墙钟到点主动收场（走 GoSafeLabeled：带任务归属标签）。沙箱销毁在
+		// 墙钟到点主动收场（watcher 形态见 wallclock.go）。沙箱销毁在
 		// 本方法 defer 里，销毁即命令终止——不另设中断调用。
-		async.GoSafeLabeled("containerbackend.opensandbox_wallclock", func() {
-			defer close(watcherDone)
-			t := time.NewTimer(deadline)
-			defer t.Stop()
-			select {
-			case <-t.C:
-				cancel(errWallClock)
-			case <-runCtx.Done():
-			}
-		})
-		defer func() { cancel(errWallClock); <-watcherDone }() // 收口：确保 watcher 停下
+		var stop func()
+		runCtx, stop = startWallClock(ctx, j.Budget.WallClock, "containerbackend.opensandbox_wallclock",
+			wallclockActions{})
+		defer stop() // 收口：确保 watcher 停下
 	}
 
 	run, err := o.runCommand(runCtx, execdURL, headers, osbCommandBody{

@@ -269,24 +269,17 @@ func (d *Docker) Exec(ctx context.Context, j backend.Job) (backend.Result, error
 	}
 
 	if j.Budget.WallClock > 0 {
-		var cancel context.CancelCauseFunc
-		ctx, cancel = context.WithCancelCause(ctx)
-		defer cancel(nil)
-		watcherDone := make(chan struct{})
-		deadline := j.Budget.WallClock
-		// 引擎 wait 是长轮询，墙钟到点主动收场（走 GoSafeLabeled：带任务归属标签）。
-		async.GoSafeLabeled("containerbackend.docker_wallclock", func() {
-			defer close(watcherDone)
-			t := time.NewTimer(deadline)
-			defer t.Stop()
-			select {
-			case <-t.C:
-				_ = d.kill(async.DetachedContext(ctx), id)
-				cancel(errWallClock)
-			case <-ctx.Done():
-			}
-		})
-		defer func() { cancel(errWallClock); <-watcherDone }() // 收口：确保 watcher 停下
+		// 引擎 wait 是长轮询，墙钟到点主动收场（watcher 形态见 wallclock.go）。
+		var stop func()
+		ctx, stop = startWallClock(ctx, j.Budget.WallClock, "containerbackend.docker_wallclock",
+			wallclockActions{
+				Fire: func(runCtx context.Context, cancel context.CancelCauseFunc) {
+					// 先杀再取消：容器已被 SIGKILL 之后才把墙钟判据定案。
+					_ = d.kill(async.DetachedContext(runCtx), id)
+					cancel(errWallClock)
+				},
+			})
+		defer stop() // 收口：确保 watcher 停下
 	}
 
 	status, err := d.wait(ctx, id)

@@ -36,9 +36,7 @@ import (
 	"net/url"
 	"strconv"
 	"strings"
-	"time"
 
-	"github.com/oekit/concurrency/async"
 	"github.com/oekit/pkg/errors"
 
 	"github.com/yi-nology/goagent-kernel/backend"
@@ -93,34 +91,23 @@ func (k *K8sJob) execInSessionPod(ctx context.Context, ns, pod, container string
 	// 传播 ⇒ 调用方取消时必须由 watcher 显式关连接让读侧醒，否则 Exec 挂死
 	// 到**远端进程自己退出**为止。墙钟 == 0 时不设定时器、只听 Done——
 	// 原来「没有墙钟就没有 watcher」⇒ 取消完全无效（无限期挂死）。
-	runCtx, cancel := context.WithCancelCause(ctx)
-	defer cancel(nil)
-	watcherDone := make(chan struct{})
-	deadline := call.Budget.WallClock
-	// 收流收场（走 GoSafeLabeled：带任务归属标签）。
-	async.GoSafeLabeled("containerbackend.k8sjobsession_wallclock", func() {
-		defer close(watcherDone)
-		var timer *time.Timer
-		var tick <-chan time.Time
-		if deadline > 0 {
-			timer = time.NewTimer(deadline)
-			defer timer.Stop()
-			tick = timer.C
-		}
-		select {
-		case <-tick:
-			// 墙钟到点：先取消再关连接——读侧醒来即见已定案的判据（cancel
-			// 与 close 之间的竞态会误判成传输故障——一步式路径的同款实录）。
-			cancel(errWallClock)
-			_ = conn.Close()
-		case <-runCtx.Done():
-			// 调用方取消：判据已由上游 ctx 定案（取消），这里只负责把取消
-			// **传到流**（关连接让读侧醒）——不重新定案（重新定案会与 close
-			// 的竞态会误判成传输故障）。
-			_ = conn.Close()
-		}
-	})
-	defer func() { cancel(errWallClock); <-watcherDone }() // 收口：确保 watcher 停下
+	// 收流收场（watcher 形态见 wallclock.go）。
+	runCtx, stop := startWallClock(ctx, call.Budget.WallClock, "containerbackend.k8sjobsession_wallclock",
+		wallclockActions{
+			Fire: func(_ context.Context, cancel context.CancelCauseFunc) {
+				// 墙钟到点：先取消再关连接——读侧醒来即见已定案的判据（cancel
+				// 与 close 之间的竞态会误判成传输故障——一步式路径的同款实录）。
+				cancel(errWallClock)
+				_ = conn.Close()
+			},
+			Cancel: func(context.Context) {
+				// 调用方取消：判据已由上游 ctx 定案（取消），这里只负责把取消
+				// **传到流**（关连接让读侧醒）——不重新定案（重新定案会与 close
+				// 的竞态会误判成传输故障）。
+				_ = conn.Close()
+			},
+		})
+	defer stop() // 收口：确保 watcher 停下
 
 	st, stdout, stderr, evErr := k8sPumpExec(runCtx, conn)
 	if evErr != nil {

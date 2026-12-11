@@ -170,6 +170,7 @@ Refs: yi-nology/goagent-runtime#222
 - 杂务(site)：ADR-0009 修订注记的站点投影重生成
 - 杂务(site)：gen:reference 重生成（go.mod 新增 oagentkit/obs 后的依赖面投影）
 
+- 文档(site)：生成页重生成（releases.md 版本表入 v0.20.0 + llms.txt 同步）
 - 文档(deploy)：补录非 kind 真实集群验证——schema dry-run + 滚动/排空宽限期量纲（#180 收尾证据）
 
 在独立 ARM64 三节点 k3s v1.37.2 集群（非 kind，临时命名空间，事后清理）复验：

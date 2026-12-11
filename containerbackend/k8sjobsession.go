@@ -31,6 +31,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/oekit/concurrency/async"
 	"github.com/oekit/pkg/errors"
 
 	"github.com/yi-nology/goagent-kernel/backend"
@@ -110,7 +111,7 @@ func (k *K8sJob) Create(ctx context.Context, spec SessionSpec) (Session, error) 
 			policyCreated = true
 		}
 		if verr := k.verifyNetworkPolicy(ctx, ns, name); verr != nil {
-			cleanupLocal(context.WithoutCancel(ctx))
+			cleanupLocal(async.DetachedContext(ctx))
 			return nil, verr
 		}
 		policyCreated = true
@@ -131,17 +132,17 @@ func (k *K8sJob) Create(ctx context.Context, spec SessionSpec) (Session, error) 
 		// 不符 ⇒ 拒绝（fail-closed）；复核读不到 ⇒ 拒绝（无法确认归属）。
 		p, found, gerr := k.getPod(ctx, ns, name)
 		if gerr != nil {
-			cleanupLocal(context.WithoutCancel(ctx))
+			cleanupLocal(async.DetachedContext(ctx))
 			return nil, errors.Wrap(ErrAPICall,
 				"containerbackend: 409 后复核同名 Pod 失败，拒绝复用（无法确认归属，fail-closed）: "+gerr.Error())
 		}
 		if !found {
-			cleanupLocal(context.WithoutCancel(ctx))
+			cleanupLocal(async.DetachedContext(ctx))
 			return nil, errors.Wrap(ErrAPICall, fmt.Sprintf(
 				"containerbackend: 409 后同名 Pod %s/%s 已不存在，拒绝复用（无法确认归属，fail-closed）", ns, name))
 		}
 		if got := p.Metadata.Labels[executionIDLabel]; got != spec.ExecutionID {
-			cleanupLocal(context.WithoutCancel(ctx))
+			cleanupLocal(async.DetachedContext(ctx))
 			return nil, errors.Wrap(ErrAPICall, fmt.Sprintf(
 				"containerbackend: 409 命中同名 Pod %s/%s 但执行标识不符（got=%q want=%q）——拒绝复用，绝不对别人的 Pod 建会话",
 				ns, name, got, spec.ExecutionID))
@@ -150,7 +151,7 @@ func (k *K8sJob) Create(ctx context.Context, spec SessionSpec) (Session, error) 
 	default:
 		if outcome != k8sCreateUncertain {
 			// 一定没建成：回收本次策略（创建结果不明的不动——孤儿由 TTL 兜底）。
-			cleanupLocal(context.WithoutCancel(ctx))
+			cleanupLocal(async.DetachedContext(ctx))
 		}
 		return nil, err
 	}
@@ -159,7 +160,7 @@ func (k *K8sJob) Create(ctx context.Context, spec SessionSpec) (Session, error) 
 		// 就绪等待失败：Pod 没跑起来（或没跑起来就死了）。结果不明的创建
 		// 不清理（可能砍掉已建成 Pod 的禁网面与本体）；其余按创建失败收场。
 		if outcome == k8sCreated {
-			cctx := context.WithoutCancel(ctx)
+			cctx := async.DetachedContext(ctx)
 			if podUID != "" {
 				k.cleanupPodWithUID(cctx, ns, name, podUID)
 			}
@@ -233,7 +234,7 @@ func (s *k8sSession) Destroy(ctx context.Context) error {
 	k, ns, name, uid := s.k, s.ns, s.name, s.uid
 	s.mu.Unlock()
 
-	cctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 10*time.Second)
+	cctx, cancel := async.DetachedWithTimeout(ctx, 10*time.Second)
 	defer cancel()
 	if err := k.deletePodWithUID(cctx, ns, name, uid); err != nil {
 		return err

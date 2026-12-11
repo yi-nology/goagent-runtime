@@ -203,6 +203,11 @@ func NewOpenSandbox(opts ...OpenSandboxOption) *OpenSandbox {
 	for _, opt := range opts {
 		opt(o)
 	}
+	// 轮询间隔必须为正：retry.Poll 对非正间隔当场 panic（省掉忙轮询），
+	// 构造期归一，不让非法值流到轮询面。
+	if o.pollEvery <= 0 {
+		o.pollEvery = openSandboxDefaultPollEvery
+	}
 	return o
 }
 
@@ -263,7 +268,7 @@ func (o *OpenSandbox) Exec(ctx context.Context, j backend.Job) (backend.Result, 
 		return backend.Result{}, err
 	}
 	defer func() {
-		cctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 10*time.Second)
+		cctx, cancel := async.DetachedWithTimeout(ctx, 10*time.Second)
 		defer cancel()
 		_ = o.deleteSandbox(cctx, sandboxID) // 清理失败不掩盖主结果
 	}()

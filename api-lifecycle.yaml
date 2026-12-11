@@ -177,6 +177,10 @@ packages:
     level: Experimental
     since: v0.9.0
     reason: 运行时可观测读模型（#42 W5 投影面；#87 起加 Step→Attempt 层、执行体/机器身份、产物/审批/交接/成本投影、Usage 已知/未知两轴与九问 Answer/CostBy）——新面，随消费方与事件词表演进
+  - pkg: internal/casretry
+    level: Experimental
+    since: v0.20.0
+    reason: 内部共享 CAS 竞争重试口径单源（workspace/control 共用：重试次数、零退避、哨兵判定写一次），不对外导出
   - pkg: internal/eventutil
     level: Experimental
     since: v0.15.0

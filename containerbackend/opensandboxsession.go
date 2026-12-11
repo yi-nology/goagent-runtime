@@ -114,7 +114,7 @@ func backendBudgetMaxMemoryOnly(maxMemory int64) (b sandbox.Budget) {
 
 // destroyQuietly 销毁失败不掩盖主错误（半截会话由沙箱 TTL 兜底收场）。
 func (o *OpenSandbox) destroyQuietly(ctx context.Context, sandboxID string) {
-	cctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 10*time.Second)
+	cctx, cancel := async.DetachedWithTimeout(ctx, 10*time.Second)
 	defer cancel()
 	_ = o.deleteSandbox(cctx, sandboxID)
 }
@@ -213,7 +213,7 @@ func (s *openSandboxSession) Destroy(ctx context.Context) error {
 	sandboxID, o := s.sandboxID, s.o
 	s.mu.Unlock()
 
-	cctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 10*time.Second)
+	cctx, cancel := async.DetachedWithTimeout(ctx, 10*time.Second)
 	defer cancel()
 	return o.deleteSandbox(cctx, sandboxID)
 }

@@ -94,7 +94,7 @@ func (d *Docker) Create(ctx context.Context, spec SessionSpec) (Session, error) 
 	}
 	if err := d.start(ctx, id); err != nil {
 		// 启动失败：不留半截会话（回收失败不掩盖主错——reaper/TTL 兜底）。
-		cctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 10*time.Second)
+		cctx, cancel := async.DetachedWithTimeout(ctx, 10*time.Second)
 		defer cancel()
 		_ = d.remove(cctx, id)
 		return nil, err
@@ -150,7 +150,7 @@ func (d *Docker) reconcileSessionContainer(ctx context.Context, name, executionI
 	}
 	// 终态且确属本标识：清理重建（一步式的对账语义是「等终态」，会话的
 	// 语义是「要活环境」——垂死对象清掉，给宿主一个活会话）。
-	cctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 10*time.Second)
+	cctx, cancel := async.DetachedWithTimeout(ctx, 10*time.Second)
 	defer cancel()
 	if err := d.remove(cctx, name); err != nil {
 		return false, errors.Wrap(ErrEngineCall,
@@ -379,7 +379,7 @@ func (s *dockerSession) Destroy(ctx context.Context) error {
 	id, d := s.containerID, s.d
 	s.mu.Unlock()
 
-	cctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 10*time.Second)
+	cctx, cancel := async.DetachedWithTimeout(ctx, 10*time.Second)
 	defer cancel()
 	resp, err := d.engineRequest(cctx, http.MethodDelete, "/containers/"+id, nil, url.Values{"force": {"true"}})
 	if err != nil {

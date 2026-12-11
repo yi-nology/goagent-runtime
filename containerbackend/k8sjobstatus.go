@@ -6,70 +6,85 @@ package containerbackend
 
 import (
 	"context"
+	"math"
 	"time"
+
+	"github.com/oekit/concurrency/async"
+	"github.com/oekit/concurrency/retry"
+	"github.com/oekit/pkg/errors"
 
 	"github.com/yi-nology/goagent-kernel/backend"
 )
 
+// pollNoDeadline 轮询无独立截止时的哨兵值：retry.Poll 用 timeout 表达轮询
+// 截止，而 K8s Job 的等待上限由 ctx 给定（墙钟 watcher 到点取消 / 调用方
+// 取消）⇒ 轮询本身不设截止，给一个足够大的哨兵（约 292 年），语义上等同
+// 「只由 ctx 取消收场」。
+const pollNoDeadline = time.Duration(math.MaxInt64)
+
 // await 轮询 Job 直到终态或对账给不出结论。
+//
+// 轮询节拍与取消交由 oekit/concurrency/retry.Poll 承接（零 timer 泄漏）；
+// 终态结论（成功/失败/不可判）由 cond 返回，orphanGrace 计时留在闭包状态里。
 func (k *K8sJob) await(ctx context.Context, ns, name string) (backend.Result, error) {
-	var pendingSince time.Time
-	for {
+	var (
+		res          backend.Result
+		pendingSince time.Time
+	)
+	err := retry.Poll(ctx, k.pollInterval, pollNoDeadline, func() (bool, error) {
 		job, found, err := k.getJob(ctx, ns, name)
 		if err != nil {
-			return backend.Result{}, err
+			return false, err
 		}
 		if !found {
 			// 墙钟 watcher 先取消再删 Job：若「查不到」与取消同时发生，
 			// 按取消处理（Exec 会把 errWallClock 归入 wall_clock 预算）；
 			// 否则墙钟到点删 Job 的正常收场会被报成 job_not_found。
 			if ctx.Err() != nil {
-				return backend.Result{}, k8sWaitError(ctx)
+				return false, k8sWaitError(ctx)
 			}
-			return k.unknown(ns, name, "job_not_found"), nil
+			res = k.unknown(ns, name, "job_not_found")
+			return true, nil
 		}
 		if job.Metadata.DeletionTimestamp != nil {
-			return k.unknown(ns, name, "job_deleting"), nil
+			res = k.unknown(ns, name, "job_deleting")
+			return true, nil
 		}
-		if done, res, reason := classifyK8sJob(job.Status); done {
-			return k.collect(ctx, ns, name, res, reason), nil
+		if done, r, reason := classifyK8sJob(job.Status); done {
+			res = k.collect(ctx, ns, name, r, reason)
+			return true, nil
 		}
 		pods, err := k.listPods(ctx, ns, name)
 		if err != nil {
-			return backend.Result{}, err
+			return false, err
 		}
 		switch {
 		case job.Status.Active > 0 && len(pods) == 0:
 			// Job 认为有活着的 Pod、集群里却一个都没有：Pod 被强删/节点失联。
-			return k.unknown(ns, name, "active_without_pods"), nil
+			res = k.unknown(ns, name, "active_without_pods")
+			return true, nil
 		case anyPodPhaseUnknown(pods):
-			return k.unknown(ns, name, "pod_phase_unknown"), nil
+			res = k.unknown(ns, name, "pod_phase_unknown")
+			return true, nil
 		case len(pods) == 0 && job.Status.Succeeded == 0 && job.Status.Failed == 0:
 			if pendingSince.IsZero() {
 				pendingSince = time.Now()
 			} else if time.Since(pendingSince) >= k.orphanGrace {
-				return k.unknown(ns, name, "no_pods"), nil
+				res = k.unknown(ns, name, "no_pods")
+				return true, nil
 			}
 		default:
 			pendingSince = time.Time{}
 		}
-		if !pollSleep(ctx, k.pollInterval) {
+		return false, nil
+	})
+	if err != nil {
+		if errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded) {
 			return backend.Result{}, k8sWaitError(ctx)
 		}
+		return backend.Result{}, err
 	}
-}
-
-// pollSleep 等待一次轮询节拍；ctx 先取消时立即停表返回 false（零 timer 泄漏，
-// K8s Job/Pod 与 OpenSandbox 轮询共用单源）。
-func pollSleep(ctx context.Context, interval time.Duration) bool {
-	t := time.NewTimer(interval)
-	select {
-	case <-ctx.Done():
-		t.Stop()
-		return false
-	case <-t.C:
-		return true
-	}
+	return res, nil
 }
 
 // K8s Job 终态结论的理由（本后端自己的词表）。
@@ -120,7 +135,7 @@ func (k *K8sJob) collect(ctx context.Context, ns, name string, res backend.Resul
 	detail := map[string]any{
 		"job": name, "namespace": ns, "reason": reason, "log_stream": "combined",
 	}
-	cctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 10*time.Second)
+	cctx, cancel := async.DetachedWithTimeout(ctx, 10*time.Second)
 	defer cancel()
 	pods, err := k.listPods(cctx, ns, name)
 	if err != nil {

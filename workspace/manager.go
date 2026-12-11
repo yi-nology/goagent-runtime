@@ -16,19 +16,13 @@ import (
 	"github.com/yi-nology/goagent-kernel/worktree"
 
 	"github.com/yi-nology/goagent-runtime/containerbackend"
+	"github.com/yi-nology/goagent-runtime/internal/casretry"
 )
 
-// casRetries 跨副本 CAS 竞争的有限重试次数（不是忙等：每次重试都重新读视图，
-// 条件变化会以明确哨兵返回）。
-const casRetries = 4
-
-// casRetryCfg 工作区 CAS 竞争统一重试口径（只对 ErrStale 重试、零退避、ctx 感知）。
-var casRetryCfg = retry.Config{
-	Attempts: casRetries,
-	Retryable: func(err error) bool {
-		return errors.Is(err, ErrStale)
-	},
-}
+// casRetryCfg 工作区 CAS 竞争统一重试口径（只对 ErrStale 重试、零退避、ctx
+// 感知）——口径单源在 internal/casretry（重试次数/零退避/哨兵判定写一次，
+// 本包只带自己的哨兵进来）。
+var casRetryCfg = casretry.Config(ErrStale)
 
 // Backend 工作区需要的驻留执行面（`containerbackend.SessionBackend` 自动满足）。
 //

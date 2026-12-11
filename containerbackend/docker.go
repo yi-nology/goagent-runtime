@@ -254,7 +254,7 @@ func (d *Docker) Exec(ctx context.Context, j backend.Job) (backend.Result, error
 	// 删除归属：**对账命中方（重试者）负责收尾**——与 K8s 一步式对账路径
 	// 同一口径（谁对账命中谁收场）。
 	defer func() {
-		cctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 10*time.Second)
+		cctx, cancel := async.DetachedWithTimeout(ctx, 10*time.Second)
 		defer cancel()
 		_ = d.remove(cctx, id)
 	}()
@@ -281,7 +281,7 @@ func (d *Docker) Exec(ctx context.Context, j backend.Job) (backend.Result, error
 			defer t.Stop()
 			select {
 			case <-t.C:
-				_ = d.kill(context.WithoutCancel(ctx), id)
+				_ = d.kill(async.DetachedContext(ctx), id)
 				cancel(errWallClock)
 			case <-ctx.Done():
 			}
@@ -305,7 +305,7 @@ func (d *Docker) Exec(ctx context.Context, j backend.Job) (backend.Result, error
 			}
 			// 读日志用脱离取消的 ctx：此刻 ctx 已被墙钟取消（不脱离 ⇒ 请求
 			// 立刻失败，一行输出都拿不回来）。
-			out, errOut, lerr := d.logs(context.WithoutCancel(ctx), id)
+			out, errOut, lerr := d.logs(async.DetachedContext(ctx), id)
 			if lerr != nil {
 				// 回收失败不静默：写进 stderr——宿主要看得见「输出没拿回来」。
 				res.Stderr = "containerbackend: 超时后回收容器输出失败: " + lerr.Error() + "\n" + res.Stderr

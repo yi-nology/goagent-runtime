@@ -13,19 +13,14 @@ import (
 	"github.com/yi-nology/goagent-kernel/controlplane"
 
 	"github.com/yi-nology/goagent-runtime/agentloop"
+	"github.com/yi-nology/goagent-runtime/internal/casretry"
 	"github.com/yi-nology/goagent-runtime/internal/ident"
 )
 
-// casRetries 控制状态 CAS 竞争的有限重试次数。
-const casRetries = 4
-
-// casRetryCfg CAS 竞争统一重试口径（只对 ErrStale 重试、零退避、ctx 感知）。
-var casRetryCfg = retry.Config{
-	Attempts: casRetries,
-	Retryable: func(err error) bool {
-		return errors.Is(err, ErrStale)
-	},
-}
+// casRetryCfg CAS 竞争统一重试口径（只对 ErrStale 重试、零退避、ctx 感知）——
+// 口径单源在 internal/casretry（重试次数/零退避/哨兵判定写一次，本包只带
+// 自己的哨兵进来）。
+var casRetryCfg = casretry.Config(ErrStale)
 
 // Request 一条干预请求：kernel 指令 + 可选的用户消息正文。
 //

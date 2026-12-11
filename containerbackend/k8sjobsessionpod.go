@@ -16,6 +16,9 @@ import (
 	"strings"
 	"time"
 
+	"github.com/oekit/concurrency/async"
+	"github.com/oekit/concurrency/retry"
+
 	"github.com/oekit/pkg/errors"
 )
 
@@ -194,26 +197,34 @@ func (k *K8sJob) createSessionPod(ctx context.Context, ns, name string, spec Ses
 // 有意义）。终态 / 删除中 = 创建已失败；等待上限 WithK8sSessionReadyWait
 // （镜像拉取慢的集群放大它）；ctx 取消随取消上抛。
 func (k *K8sJob) waitSessionPodReady(ctx context.Context, ns, name string) error {
-	deadline := time.Now().Add(k.sessionReadyWaitFor())
-	for {
+	// 轮询节拍与超时/取消交由 oekit/concurrency/retry.Poll 承接（零 timer 泄漏）。
+	// 「未就绪即终结」是**结论已定**（不是「再等等」）⇒ 终止轮询并把结论带出去。
+	var fatal error
+	err := retry.Poll(ctx, k.pollInterval, k.sessionReadyWaitFor(), func() (bool, error) {
 		pod, found, err := k.getPod(ctx, ns, name)
 		if err == nil && found {
 			if pod.Status.Phase == "Running" {
-				return nil
+				return true, nil
 			}
 			if !k8sSessionPodLive(pod) {
-				return errors.New("containerbackend: 会话 Pod 未就绪即终结（phase=" + pod.Status.Phase +
+				fatal = errors.New("containerbackend: 会话 Pod 未就绪即终结（phase=" + pod.Status.Phase +
 					"）——镜像起不来或被约束拒绝（runAsNonRoot / 只读 rootfs / TTL），重建会话前先修环境")
+				return true, nil
 			}
 		}
-		if time.Now().After(deadline) {
-			return errors.Wrap(ErrAPICall,
-				"containerbackend: 会话 Pod 就绪等待超时（Pod 未在期限内进入 Running）")
-		}
-		if !pollSleep(ctx, k.pollInterval) {
-			return errors.Wrap(ErrAPICall, "containerbackend: 等待会话 Pod 就绪被取消: "+ctx.Err().Error())
-		}
+		return false, nil
+	})
+	if fatal != nil {
+		return fatal
 	}
+	if err == nil {
+		return nil
+	}
+	if errors.Is(err, retry.ErrTimeout) {
+		return errors.Wrap(ErrAPICall,
+			"containerbackend: 会话 Pod 就绪等待超时（Pod 未在期限内进入 Running）")
+	}
+	return errors.Wrap(ErrAPICall, "containerbackend: 等待会话 Pod 就绪被取消: "+err.Error())
 }
 
 // sessionReadyWaitFor 就绪等待上限（0 = 缺省 60s）。
@@ -250,7 +261,7 @@ func (k *K8sJob) deletePodWithUID(ctx context.Context, ns, name, uid string) err
 
 // cleanupPodWithUID 脱离调用方取消的短超时清理（清理失败不掩盖主结果）。
 func (k *K8sJob) cleanupPodWithUID(ctx context.Context, ns, name, uid string) {
-	cctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 10*time.Second)
+	cctx, cancel := async.DetachedWithTimeout(ctx, 10*time.Second)
 	defer cancel()
 	_ = k.deletePodWithUID(cctx, ns, name, uid)
 }

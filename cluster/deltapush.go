@@ -8,7 +8,7 @@
 // 推送必然各判一套——「从哪个游标起补、补读与实时流怎么衔接、重复投递
 // 怎么去重」是**判定语义**，该有一份参考。本文件给最小参考：
 //
-//   - @@DeltaStreamServer@@（控制面侧）：SSE 端点，**同一个 PG 事件源**的
+//   - @@DeltaStreamServer@@（控制面侧）：SSE 端点，**同一个 PG 事件面**的
 //     长连接视图——从客户端给的游标起先补后推（顺序有界：补读按事件 id
 //     升序，推流续在同一序上）；数据面仍是共享 PG（长连接不可用时它还在）。
 //   - @@DeltaStreamClient@@（消费方侧）：连接 SSE，按（sessionID, 事件 id）
@@ -25,6 +25,14 @@
 //     ——与 DeltaBridge.Read 同一口径，避免同一批被反复扫描）；
 //   - **事件不丢不重**的可判口径 = 消费方按 id 升序收到、集合无重复。
 //
+// # 判据归上游（oekit/pkg/sse / oekit/concurrency/async）
+//
+//   - SSE 应答（响应头四件套、写帧、心跳帧、订阅/回放去重）与游标判定
+//     归 oekit/pkg/sse：手写应答器的那份「游标非法静默归零」= 一次昂贵
+//     的误回放，且没有心跳帧 ⇒ 中间层掐空闲长连接；
+//   - 消费方重连的退避/失败上限归 oekit/concurrency/async.Supervise：
+//     固定 1s 退避在控制面抖动时退化成同步重连风暴。
+//
 // # 边界
 //
 //   - 单向（执行机 → 控制面）：控制指令走控制面安全点消费通道，本面不碰；
@@ -39,25 +47,44 @@ import (
 	"encoding/json"
 	"fmt"
 	"net/http"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
 
+	"github.com/oekit/concurrency/async"
 	"github.com/oekit/pkg/errors"
+	"github.com/oekit/pkg/sse"
 
 	"github.com/yi-nology/goagent-kernel/eventbus"
 )
+
+// deltaSource 增量数据面：按游标读事件窗口（回放与推流**同源同口径**）。
+type deltaSource interface {
+	Read(ctx context.Context, cursor uint64, limit int) ([]eventbus.Event, uint64, error)
+}
+
+// deltaStreamBatch 单批事件数（回放与推流共用）。
+const deltaStreamBatch = 200
 
 // DeltaStreamServer SSE 端点：共享 PG 事件面的长连接视图。
 //
 // 请求形态：GET /delta?session=<id>&cursor=<n>。响应：SSE 流，每条增量
 // 片段一个 `data:` 事件（JSON：id + 原载荷），游标随流推进；连接由消费方
 // 关闭（本服务端不超时断开——补读大回放是合法场景）。
+//
+// **判据归 oekit/pkg/sse**（单一上游）：游标判定（sse.ParseCursor，非法
+// 400 fail-closed）、响应头四件套与写帧/心跳/去重（sse.Responder）全部由
+// 上游应答器承接——本仓不另写第二份 SSE 应答器。
 type DeltaStreamServer struct {
-	bridge *DeltaBridge
+	// src 增量数据面（同一个 PG 事件面；构造子注入 bridge）。
+	src deltaSource
 	// Poll 追平后的推流间隔（<=0 = 200ms）。数据源是 PG——推流本质是
 	// 有界轮询的推送视图，间隔按宿主吞吐定。
 	Poll time.Duration
+	// Heartbeat 心跳注释帧间隔（<=0 = sse.DefaultHeartbeat 15s）。
+	// 心跳帧填满字节流，防反代/负载均衡掐空闲长连接（取值理由见上游包文档）。
+	Heartbeat time.Duration
 }
 
 // NewDeltaStreamServer 装配推送端点（bridge 必填——读同一个源，不建第二
@@ -66,7 +93,7 @@ func NewDeltaStreamServer(bridge *DeltaBridge) (*DeltaStreamServer, error) {
 	if bridge == nil {
 		return nil, errors.New("cluster: 增量推送端点缺桥接（nil bridge = 没有数据源）")
 	}
-	return &DeltaStreamServer{bridge: bridge}, nil
+	return &DeltaStreamServer{src: bridge}, nil
 }
 
 // ServeHTTP 实现 SSE 端点（补读 + 推流在同一 id 序上）。
@@ -76,45 +103,120 @@ func (s *DeltaStreamServer) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "missing session", http.StatusBadRequest)
 		return
 	}
-	var cursor uint64
-	if _, err := fmt.Sscanf(r.URL.Query().Get("cursor"), "%d", &cursor); err != nil {
-		cursor = 0
-	}
-	fl, ok := w.(http.Flusher)
+	cursor, ok := deltaCursor(r)
 	if !ok {
-		http.Error(w, "streaming unsupported", http.StatusInternalServerError)
+		// 非法游标 fail-closed：静默按 0 全量回放会放大成一次昂贵的误回放。
+		http.Error(w, "cursor must be an unsigned integer", http.StatusBadRequest)
 		return
 	}
-	h := w.Header()
-	h.Set("Content-Type", "text/event-stream")
-	h.Set("Cache-Control", "no-cache")
-	poll := s.Poll
-	if poll <= 0 {
-		poll = 200 * time.Millisecond
+	// 应答器按 SSE 标准头读游标 ⇒ 把判定后的游标写回头（游标口径单源，
+	// 本端点不另立一套「头 vs query」的读法）。
+	r.Header.Set("Last-Event-ID", strconv.FormatUint(cursor, 10))
+
+	hub := sse.NewHub()
+	// 实时面：轮询数据源喂 Hub（应答器只管写帧、去重与心跳）。
+	async.GoSafeWithContextLabeled(r.Context(), "cluster.delta_stream_poll", func(ctx context.Context) {
+		s.pollDelta(ctx, hub, session, cursor)
+	})
+	responder := sse.NewResponderCtx(hub,
+		func(ctx context.Context, after uint64) []sse.Event {
+			return s.replayDelta(ctx, session, after)
+		},
+		sse.WithHeartbeat(s.heartbeat()))
+	responder.ServeHTTP(w, r)
+}
+
+// deltaCursor 解析请求游标：query 的 `cursor` 优先（本端点既有形态），
+// 否则取 SSE 标准的 `Last-Event-ID` 头（EventSource 重连自动携带）。
+//
+// 非法游标返回 ok=false ⇒ 调用方按 400 拒绝——判定口径归 sse.ParseCursor
+// （空 = 无游标从头回放；合法十进制无符号整数 = 该游标；其余 = 非法）。
+func deltaCursor(r *http.Request) (uint64, bool) {
+	raw := r.URL.Query().Get("cursor")
+	if raw == "" {
+		raw = r.Header.Get("Last-Event-ID")
 	}
-	ctx := r.Context()
+	return sse.ParseCursor(raw)
+}
+
+// replayDelta 回放游标窗口：取该 session 的增量片段（按 ID 升序）。
+//
+// 回放只取一批；更早的窗口由推流侧续序补齐（推流从同一起点起读，去重
+// 游标按事件 ID 幂等跳帧 ⇒ 重叠部分只写一次）。
+func (s *DeltaStreamServer) replayDelta(ctx context.Context, session string, after uint64) []sse.Event {
+	evs, _, err := s.src.Read(ctx, after, deltaStreamBatch)
+	if err != nil {
+		return nil // 回放失败：断流（消费方按降级路径补读）
+	}
+	return deltaSSEEvents(evs, session)
+}
+
+// pollDelta 推流侧：按节拍轮询数据源，把本 session 的增量片段喂给 Hub。
+//
+// 游标只进不退（推进到本批**全部事件**的最大 ID——与 DeltaBridge.Read 同一
+// 口径，避免同一批里的非增量事件被反复扫描）。
+func (s *DeltaStreamServer) pollDelta(ctx context.Context, hub *sse.Hub, session string, cursor uint64) {
+	cur := cursor
+	interval := s.pollInterval()
+	timer := time.NewTimer(interval)
+	defer timer.Stop()
 	for {
-		evs, next, err := s.bridge.Read(ctx, cursor, 200)
-		if err != nil {
-			return // 源不可读：断流（消费方按降级路径补读）
-		}
-		for _, ev := range evs {
-			if ev.SessionID != session {
-				continue
-			}
-			payload, _ := json.Marshal(ev.Payload)
-			fmt.Fprintf(w, "data: {\"id\":%d,\"payload\":%s}\n\n", ev.ID, payload)
-		}
-		if next > cursor {
-			cursor = next
-			fl.Flush()
-		}
 		select {
 		case <-ctx.Done():
 			return
-		case <-time.After(poll):
+		case <-timer.C:
 		}
+		evs, next, err := s.src.Read(ctx, cur, deltaStreamBatch)
+		if err != nil {
+			return // 源不可读：断流（消费方按降级路径补读）
+		}
+		for _, ev := range deltaSSEEvents(evs, session) {
+			hub.Emit(ev)
+		}
+		if next > cur {
+			cur = next
+		}
+		timer.Reset(interval)
 	}
+}
+
+// heartbeat 心跳注释帧间隔（<=0 = 上游缺省 15s）。
+func (s *DeltaStreamServer) heartbeat() time.Duration {
+	if s.Heartbeat <= 0 {
+		return sse.DefaultHeartbeat
+	}
+	return s.Heartbeat
+}
+
+// pollInterval 推流节拍（<=0 = 200ms）。
+func (s *DeltaStreamServer) pollInterval() time.Duration {
+	if s.Poll <= 0 {
+		return 200 * time.Millisecond
+	}
+	return s.Poll
+}
+
+// deltaFrame SSE data 帧的 JSON 形状（事件 id + 原载荷）。
+type deltaFrame struct {
+	ID      uint64         `json:"id"`
+	Payload map[string]any `json:"payload"`
+}
+
+// deltaSSEEvents 把事件窗口转成 SSE 事件：只留本 session 的增量片段，
+// data 帧沿用既有 JSON 形状（id + 原载荷）。
+func deltaSSEEvents(evs []eventbus.Event, session string) []sse.Event {
+	out := make([]sse.Event, 0, len(evs))
+	for _, ev := range evs {
+		if ev.SessionID != session {
+			continue
+		}
+		raw, err := json.Marshal(deltaFrame{ID: ev.ID, Payload: ev.Payload})
+		if err != nil {
+			continue // 载荷编不出来：不写坏帧（帧结构不可被数据破坏）
+		}
+		out = append(out, sse.Event{ID: ev.ID, Data: string(raw)})
+	}
+	return out
 }
 
 // DeltaStreamClient 消费方参考实现：SSE 长连接 + 断线降级游标补读。
@@ -137,7 +239,14 @@ type DeltaStreamClient struct {
 	OnDelta func(ctx context.Context, sessionID string, payload map[string]any) error
 	// OnError 断线/降级可见性（可选；静默吞等于「守卫看起来接上了」）。
 	OnError func(err error)
+	// MaxConsecutiveFailures 连续重连失败上限（超过即放弃重连并返回最后
+	// 一次错误；<=0 = 缺省 DefaultMaxConsecutiveFailures）。
+	MaxConsecutiveFailures int
 }
+
+// DefaultMaxConsecutiveFailures 增量流连续重连失败缺省上限：超过即放弃
+// 重连并返回最后一次错误（退避 1s→30s 指数增长下约 2.5 分钟）。
+const DefaultMaxConsecutiveFailures = 10
 
 // NewDeltaStreamClient 装配消费方（endpoint/session/SaveCursor/OnDelta 必填）。
 func NewDeltaStreamClient(endpoint, session string, startCursor uint64, saveCursor func(context.Context, uint64) error, onDelta func(context.Context, string, map[string]any) error) (*DeltaStreamClient, error) {
@@ -154,27 +263,40 @@ func NewDeltaStreamClient(endpoint, session string, startCursor uint64, saveCurs
 	}, nil
 }
 
-// Run 连接 SSE 并消费（阻塞；ctx 取消或多次重连失败后返回最后一次错误）。
-// 断线自动重连（1s 退避）；重连时从**已确认游标**重放——推送是
-// at-least-once，去重保证不重。
+// Run 连接 SSE 并消费（阻塞；ctx 取消或连续重连失败达上限后返回最后一次
+// 错误）。
+//
+// 断线自动重连：退避与失败上限归 oekit/concurrency/async.Supervise（指数
+// 退避 1s→30s + 连续失败上限 + 放弃钩子）——固定 1s 退避在控制面抖动时
+// 会退化成同步重连风暴。重连时从**已确认游标**重放——推送是 at-least-once，
+// 去重保证不重。
 func (c *DeltaStreamClient) Run(ctx context.Context) error {
-	for {
-		if err := c.consumeOnce(ctx); err != nil {
-			if ctx.Err() != nil {
-				return ctx.Err()
-			}
+	sup := async.Supervise(ctx, c.consumeOnce,
+		async.WithTask("cluster.delta_stream_client"),
+		async.WithRestartBackoff(time.Second, 30*time.Second),
+		async.WithMaxConsecutiveFailures(c.maxFailures()),
+		// 失败可见性：每次失败一次（重启钩子=可继续重试的失败，放弃钩子=
+		// 达上限的失败）——不多不少一次，取消不报（取消是停机决定）。
+		async.WithOnRestart(func(_ int64, cause error, _ time.Duration) {
 			if c.OnError != nil {
-				c.OnError(err)
+				c.OnError(cause)
 			}
-			select {
-			case <-ctx.Done():
-				return ctx.Err()
-			case <-time.After(time.Second):
+		}),
+		async.WithOnGiveUp(func(cause error) {
+			if c.OnError != nil {
+				c.OnError(cause)
 			}
-			continue
-		}
-		return nil
+		}),
+	)
+	return sup.Wait()
+}
+
+// maxFailures 连续重连失败上限（<=0 = 缺省 DefaultMaxConsecutiveFailures）。
+func (c *DeltaStreamClient) maxFailures() int {
+	if c.MaxConsecutiveFailures <= 0 {
+		return DefaultMaxConsecutiveFailures
 	}
+	return c.MaxConsecutiveFailures
 }
 
 // consumeOnce 一次连接的消费循环。
@@ -199,7 +321,7 @@ func (c *DeltaStreamClient) consumeOnce(ctx context.Context) error {
 	for sc.Scan() {
 		line := sc.Text()
 		if !strings.HasPrefix(line, "data: ") {
-			continue // 空行/注释行：SSE 帧边界，跳过
+			continue // 空行/注释行/id 行：SSE 帧边界，跳过
 		}
 		var frame struct {
 			ID      uint64         `json:"id"`

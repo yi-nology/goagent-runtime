@@ -128,8 +128,15 @@ func (c *Cluster) Approve(ctx context.Context, sessionID, callID string, approve
 //
 // 用途：挂起结果事件丢失（进程死在「提交 waiting 快照」与「写结果事件」之间）
 // 时，宿主仍能取回 PendingCallID，再走 Approve 恢复。这里先读快照确认
-// waiting，**只对 waiting 会话**调 loop.Run（它在挂起态是纯读短路，不会执行
+// waiting，**只对 waiting 会话**调 loop.Resume（它在挂起态是纯读短路，不会执行
 // 模型/工具）；非 waiting 一律拒绝，避免误触发一次执行。
+//
+// ★ 为什么是 Resume 而不是 Run（issue #235）：Run 与 Resume 的唯一差别是
+// **要不要追加用户输入**——Run 传的是 user=&""（非 nil 指针）⇒ 竞争窗口下
+// （Load 确认 waiting 之后、loop 内部 loadHistory 之前，另一方把会话推进
+// 出挂起态 ⇒ 挂起短路不再触发）**空串用户消息会被追加进历史并真调一轮
+// 模型**，「只读」入口改写了会话。Resume 传 user=nil ⇒ 绝不追加用户消息，
+// 且终态快照会被终态检查拦下（不调模型）。
 func (c *Cluster) Pending(ctx context.Context, sessionID string) (*agentloop.Result, error) {
 	if sessionID == "" {
 		return nil, errors.New("cluster: 会话 ID 不能为空")
@@ -152,7 +159,7 @@ func (c *Cluster) Pending(ctx context.Context, sessionID string) (*agentloop.Res
 	if err != nil {
 		return nil, errors.Wrap(err, "cluster: 读挂起态装配回合循环失败", "session", sessionID)
 	}
-	res, err := loop.Run(ctx, sessionID, "")
+	res, err := loop.Resume(ctx, sessionID)
 	if err != nil {
 		return nil, errors.Wrap(err, "cluster: 读挂起态失败", "session", sessionID)
 	}

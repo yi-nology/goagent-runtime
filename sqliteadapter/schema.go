@@ -84,12 +84,15 @@ CREATE TABLE IF NOT EXISTS gak_downstream (
     PRIMARY KEY (tenant, resource)
 );
 
+-- schema_version：快照的形状版本位（kernel v0.97.0 #687，逐字保真义务见
+-- snapshot.go）。旧库靠 ensureSchema 末尾的幂等补列追平（见 ensureSnapshotVersionColumn）。
 CREATE TABLE IF NOT EXISTS gak_snapshot (
-    run_id TEXT PRIMARY KEY,
-    seq    INTEGER NOT NULL,
-    status TEXT    NOT NULL DEFAULT '',
-    done   TEXT    NOT NULL DEFAULT '[]',
-    fields TEXT    NOT NULL DEFAULT ''
+    run_id         TEXT    PRIMARY KEY,
+    seq            INTEGER NOT NULL,
+    status         TEXT    NOT NULL DEFAULT '',
+    done           TEXT    NOT NULL DEFAULT '[]',
+    fields         TEXT    NOT NULL DEFAULT '',
+    schema_version INTEGER NOT NULL DEFAULT 0
 );
 
 -- 每租户一行水位：事件 ID 的铸造点（UPDATE … RETURNING 拿号并持行锁到提交）。
@@ -150,14 +153,59 @@ func (s *Store) EnsureSchema(ctx context.Context) error {
 	return nil
 }
 
-// ensureSchema 在一个事务里执行给定的 DDL（可注入，便于测试中途失败形态）。
+// ensureSchema 在一个事务里执行给定的 DDL，随后跑旧库补列（可注入，便于测试
+// 中途失败形态）。
 //
 // DDL 做成参数是判据需求，不是设计洁癖：只有能注入「先建一张表、再执行一条
 // 语法错误语句」的多语句 DDL，用例才能区分「一个事务内建表」与「裸跑逐条
 // 提交」——后者在 autocommit 下会留下半截 schema（正是上面那句注释要防的事）。
+//
+// 补列与建表**同一个事务**：CREATE TABLE IF NOT EXISTS 对既有表不动 ⇒ 新增的
+// 列只有靠补列才出现在旧库上；两步分开的话，「建表成功、补列失败」会留下一个
+// 新代码写不进去的库。
 func (s *Store) ensureSchema(ctx context.Context, ddl string) error {
 	return s.exec().run(ctx, func(tx *sql.Tx) error {
-		_, err := tx.ExecContext(ctx, ddl)
-		return err
+		if _, err := tx.ExecContext(ctx, ddl); err != nil {
+			return err
+		}
+		return ensureSnapshotVersionColumn(ctx, tx)
 	})
+}
+
+// snapshotVersionColumn gak_snapshot 的版本位列名；与 schemaDDL 里那一列同名。
+const snapshotVersionColumn = "schema_version"
+
+// ensureSnapshotVersionColumn 给**旧库**的 gak_snapshot 补版本位列（幂等）。
+//
+// SQLite 没有 ADD COLUMN IF NOT EXISTS ⇒ 先查列清单再补。表不存在时直接返回：
+// 注入的局部 DDL 可以不含这张表，没有表就没有可补的列。
+//
+// 默认值 0 = checkpoint 的「初版语义」（SchemaVersion 零值）⇒ 既有快照行读回
+// 即初版，不需要一次性数据迁移。
+func ensureSnapshotVersionColumn(ctx context.Context, tx *sql.Tx) error {
+	var present int
+	err := tx.QueryRowContext(ctx,
+		`SELECT COUNT(*) FROM sqlite_master WHERE type = 'table' AND name = 'gak_snapshot'`).
+		Scan(&present)
+	if err != nil {
+		return errors.Wrap(err, "sqliteadapter: 读 gak_snapshot 表存在性失败")
+	}
+	if present == 0 {
+		return nil
+	}
+	var has int
+	err = tx.QueryRowContext(ctx,
+		`SELECT COUNT(*) FROM pragma_table_info('gak_snapshot') WHERE name = ?`,
+		snapshotVersionColumn).Scan(&has)
+	if err != nil {
+		return errors.Wrap(err, "sqliteadapter: 读 gak_snapshot 列清单失败")
+	}
+	if has > 0 {
+		return nil
+	}
+	if _, err := tx.ExecContext(ctx,
+		`ALTER TABLE gak_snapshot ADD COLUMN `+snapshotVersionColumn+` INTEGER NOT NULL DEFAULT 0`); err != nil {
+		return errors.Wrap(err, "sqliteadapter: gak_snapshot 补版本位列失败")
+	}
+	return nil
 }

@@ -11,6 +11,8 @@
 //     那个落库——单调闸在存储侧成立，不在进程侧。
 //   - Load：无记录返回 ErrNotFound（**不得**返回零值 + nil——那会被上游
 //     误判成「这个运行从没跑过」从而全量重跑，重复副作用正是续跑要避免的）。
+//   - SchemaVersion **逐字保真**（kernel v0.97.0 #687 的下游义务）：落
+//     schema_version 列。字段被丢 ⇒ 版本锚失效，旧快照被当新语义读。
 //
 // # 方言映射（PG → SQLite）
 //
@@ -78,13 +80,14 @@ func (s *SnapStore) SaveIfNewer(ctx context.Context, snap checkpoint.Snapshot) e
 	}
 	return s.exec.run(ctx, func(tx *sql.Tx) error {
 		res, err := tx.ExecContext(ctx,
-			`INSERT INTO gak_snapshot (run_id, seq, status, done, fields)
-			 VALUES (?, ?, ?, ?, ?)
+			`INSERT INTO gak_snapshot (run_id, seq, status, done, fields, schema_version)
+			 VALUES (?, ?, ?, ?, ?, ?)
 			 ON CONFLICT (run_id) DO UPDATE SET
 			     seq = excluded.seq, status = excluded.status,
-			     done = excluded.done, fields = excluded.fields
+			     done = excluded.done, fields = excluded.fields,
+			     schema_version = excluded.schema_version
 			 WHERE gak_snapshot.seq < excluded.seq`,
-			snap.RunID, int64(snap.Seq), snap.Status, done, fields)
+			snap.RunID, int64(snap.Seq), snap.Status, done, fields, int64(snap.SchemaVersion))
 		if err != nil {
 			return errors.Wrap(err, "sqliteadapter: 快照落库失败", "run_id", snap.RunID)
 		}
@@ -104,14 +107,15 @@ func (s *SnapStore) Load(ctx context.Context, runID string) (checkpoint.Snapshot
 		return checkpoint.Snapshot{}, err
 	}
 	var (
-		seq    int64
-		status string
-		done   string
-		fields string
+		seq     int64
+		status  string
+		done    string
+		fields  string
+		version int64
 	)
 	err = q.QueryRowContext(ctx,
-		`SELECT seq, status, done, fields FROM gak_snapshot WHERE run_id = ?`, runID).
-		Scan(&seq, &status, &done, &fields)
+		`SELECT seq, status, done, fields, schema_version FROM gak_snapshot WHERE run_id = ?`, runID).
+		Scan(&seq, &status, &done, &fields, &version)
 	if err != nil {
 		if errors.Is(err, sql.ErrNoRows) {
 			return checkpoint.Snapshot{}, errors.Wrap(checkpoint.ErrNotFound,
@@ -119,10 +123,17 @@ func (s *SnapStore) Load(ctx context.Context, runID string) (checkpoint.Snapshot
 		}
 		return checkpoint.Snapshot{}, errors.Wrap(err, "sqliteadapter: 读快照失败", "run_id", runID)
 	}
+	if version < 0 || version > math.MaxUint32 {
+		// 版本位是 uint32；越界行只可能来自库外写入。窄化转换会静默回绕成另一个
+		// 版本号 ⇒ 调用方照错版本迁移，不如当场报错。
+		return checkpoint.Snapshot{}, errors.Newf(
+			"sqliteadapter: 快照版本位超出 uint32 范围（run_id=%s version=%d）", runID, version)
+	}
 	snap := checkpoint.Snapshot{
-		RunID:  runID,
-		Seq:    uint64(seq),
-		Status: status,
+		RunID:         runID,
+		Seq:           uint64(seq),
+		Status:        status,
+		SchemaVersion: uint32(version),
 	}
 	// 落库行是新解析出来的切片/映射 ⇒ 不与调用方共享底层数组
 	//（checkpoint.Snapshot.Clone 的同款拷贝义务）。

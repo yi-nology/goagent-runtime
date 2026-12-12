@@ -122,6 +122,9 @@ CREATE TABLE IF NOT EXISTS pgref_snapshot (
     status TEXT   NOT NULL DEFAULT '',
     done   TEXT[] NOT NULL DEFAULT '{}',
     fields TEXT   NOT NULL DEFAULT '',
+    -- 快照的形状版本位（kernel v0.97.0 #687）：0 = 初版语义，既有快照行无需迁移。
+    -- 旧库由 EnsureSchema 里的 snapshotVersionDDL 幂等补列。
+    schema_version BIGINT NOT NULL DEFAULT 0,
     -- 末次写入时刻（issue #181）：快照面保留期（「终态后随会话归档」）的
     -- 机械依据。迁移取迁移时刻 ⇒ 旧行不会被立刻判为过期。
     updated_at TIMESTAMPTZ NOT NULL DEFAULT now()
@@ -456,6 +459,13 @@ ALTER TABLE pgref_board_task ADD COLUMN IF NOT EXISTS updated_at TIMESTAMPTZ NOT
 ALTER TABLE pgref_snapshot ADD COLUMN IF NOT EXISTS updated_at TIMESTAMPTZ NOT NULL DEFAULT now();`
 		if _, err := tx.Exec(ctx, retentionDDL); err != nil {
 			return errors.Wrapf(err, "pgstore: 保留期时戳列迁移失败（schema %s）", schema)
+		}
+		// 快照形状版本位列（runtime#229，kernel#687）：旧库幂等补列；新表已在
+		// CREATE TABLE 里。默认 0 = checkpoint 的初版语义，既有快照行无需迁移。
+		// 与其余迁移同事务，失败整体回滚。
+		const snapshotVersionDDL = `ALTER TABLE pgref_snapshot ADD COLUMN IF NOT EXISTS schema_version BIGINT NOT NULL DEFAULT 0;`
+		if _, err := tx.Exec(ctx, snapshotVersionDDL); err != nil {
+			return errors.Wrapf(err, "pgstore: 快照版本位列迁移失败（schema %s）", schema)
 		}
 		return nil
 	})

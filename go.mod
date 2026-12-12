@@ -1,6 +1,6 @@
 module github.com/yi-nology/goagent-runtime
 
-go 1.27.4
+go 1.27.5
 
 require (
 	github.com/jackc/pgx/v5 v5.13.0
@@ -12,7 +12,7 @@ require (
 	github.com/oekit/concurrency v0.45.0
 	github.com/oekit/pkg v0.78.0
 	github.com/oekit/workflow v0.11.6
-	github.com/yi-nology/goagent-kernel v0.95.0
+	github.com/yi-nology/goagent-kernel v0.97.0
 	modernc.org/sqlite v1.64.0
 )
 

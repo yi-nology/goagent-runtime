@@ -30,6 +30,14 @@ func TestTaskBoardContract(t *testing.T) {
 	})
 }
 
+// TestSnapshotStoreContract 跑进度快照面的共享契约套件（RunCAS，8 场景含
+// SchemaVersion 往返保真）：与上面两件同理，判据不在本仓另写。
+func TestSnapshotStoreContract(t *testing.T) {
+	sidetest.RunCAS(t, func(_ *testing.T) checkpoint.StoreCAS {
+		return newSnapStore()
+	})
+}
+
 // TestSnapshotSaveIfNewerRejectsStaleSeq 快照序号必须严格递增，陈旧写一律被拒且不落库。
 func TestSnapshotSaveIfNewerRejectsStaleSeq(t *testing.T) {
 	ctx := context.Background()

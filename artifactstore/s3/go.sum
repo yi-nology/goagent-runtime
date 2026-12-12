@@ -34,11 +34,11 @@ github.com/aws/aws-sdk-go-v2/service/sts v1.54.0 h1:DU77JKbCAMbgk/02a25f+TNk+t6P
 github.com/aws/aws-sdk-go-v2/service/sts v1.54.0/go.mod h1:3skcGfglqLhKpz95YNfXrpAZAFZz8OYkj/MH5JxDxkI=
 github.com/aws/smithy-go v1.28.11 h1:2aArhkXe0dFld6IFMlaVy47SbSdU/ZGbDaE7X2DjZkI=
 github.com/aws/smithy-go v1.28.11/go.mod h1:YE2RhdIuDbA5E5bTdciG9KrW3+TiEONeUWCqxX9i1Fc=
-github.com/oekit/concurrency v0.45.0 h1:/IDHhvsAZ733MBhfr7pqg+tb7duZzgGjfY61DijRZ0k=
-github.com/oekit/concurrency v0.45.0/go.mod h1:wx3eZcA0a0vvgnk+SRN5P8QbYsQiG56exl3vHaHRWlM=
-github.com/oekit/pkg v0.76.0 h1:t7LGZRz7WKg+MKlMDNA3gVBujJGNeDceYjTb4VYxFVA=
-github.com/oekit/pkg v0.76.0/go.mod h1:Cr6sJpBX2a0gAIgLa32+NY69h/UZtuN6L1ZdXtP9upo=
-github.com/yi-nology/goagent-kernel v0.97.0 h1:JdKxJUsqMbNXHhPUFZxWetD/ddVaTA1stXWKYT441Ug=
-github.com/yi-nology/goagent-kernel v0.97.0/go.mod h1:obimklU5HlOADpv7CW1jcHDYThWapJvNJqlXmPuRr80=
+github.com/oekit/concurrency v0.47.0 h1:mEw5IdadnsrOOpxXusmNvFoH+zm/9rijwB58PcdV9ok=
+github.com/oekit/concurrency v0.47.0/go.mod h1:3dVEtfT1bYJ9giepLdXj9c4GIYHWodQ5WAuSoCG3/lQ=
+github.com/oekit/pkg v0.78.0 h1:E+Cq/IpjQ8RR4RItAi+KijSrm/9DAA5+deaqCv/4q58=
+github.com/oekit/pkg v0.78.0/go.mod h1:Cr6sJpBX2a0gAIgLa32+NY69h/UZtuN6L1ZdXtP9upo=
+github.com/yi-nology/goagent-kernel v0.98.1 h1:bMP557LXa8O/rHz/fAQPZF0YjUYMMN0l99F6pfSi3hA=
+github.com/yi-nology/goagent-kernel v0.98.1/go.mod h1:usVH/MziClxcffKkaOtOwMNHIBiiEWtQTdtAC28RGjQ=
 github.com/yi-nology/goagent-runtime v0.12.0 h1:TBLdpn8bogxY2HdCffF7owCPpmx1emgDjHeEef05wqc=
 github.com/yi-nology/goagent-runtime v0.12.0/go.mod h1:UEYAd6xGZFa9WxYkt5QfMA9EJYCgUloLpbbKBBL9qhc=

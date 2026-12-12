@@ -170,6 +170,15 @@ func (l *Loop) Approve(ctx context.Context, sessionID string, callID string, app
 				return nil, err
 			}
 		}
+		// 执行前请求事件：与 drive 内联路径同源（参数完整、副作用未施加）——
+		// 异步审批路径此前**只发收口事件没有创建事件**，宿主 SSE 工具卡缺
+		// 「卡创建（含参数）」这一半（issue #234）。
+		//
+		// 事件在执行**前**发：卡创建面必须早于副作用施加，否则宿主拿到的
+		// 是「已收口但从未创建」的残缺事件对（配对契约见 loop.go 事件词表）。
+		l.emit(ctx, st, EventToolCall, map[string]any{
+			"call_id": pending, "tool": name, "args": call.Arguments,
+		})
 		out := l.cfg.Tools.Execute(ctx, sessionID, call)
 		// 施加后的共用收尾走单源 recordToolOutcome（journal.go）。
 		l.recordToolOutcome(ctx, st, pending, name, out)
@@ -194,8 +203,13 @@ func (l *Loop) Approve(ctx context.Context, sessionID string, callID string, app
 			ToolCallID: pending,
 		})
 		st.done = append(st.done, pending)
-		l.emit(ctx, st, EventToolCall, map[string]any{
-			"call_id": pending, "tool": toolNameOf(messages, pending), "outcome": "approval_denied",
+		// 收口事件：**执行后**的事件才是 EventToolResult（outcome + 结果
+		// 内容）。此前这里发的是 EventToolCall（执行前事件）却塞着收口事件的
+		// outcome 键 ⇒ 宿主侧「有创建无收口」且键错位，卡片永不闭合
+		//（issue #234）。形态与 drive 内联路径的拒绝分支逐字一致。
+		l.emit(ctx, st, EventToolResult, map[string]any{
+			"call_id": pending, "tool": toolNameOf(messages, pending),
+			"outcome": "approval_denied", "content": denyObservation(),
 		})
 	}
 

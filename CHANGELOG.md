@@ -2,6 +2,76 @@
 
 > 本文件由 `matrix-tools/scripts/gen_changelogs.py` 从 git 历史生成，按 tag 切段、取每段内的 conventional commit 渲染。
 
+## [v0.21.0] — 2026-12-12
+
+### 新增(pgstore+sqliteadapter)：快照存储逐字保真 SchemaVersion，五个 StoreCAS 接入点接 sidetest.RunCAS（#229）
+
+- 两张快照表各加 schema_version 列（NOT NULL DEFAULT 0）：pgstore 沿用 EnsureSchema 的幂等 ADD COLUMN IF NOT EXISTS；sqliteadapter 新增幂等补列（PRAGMA table_info 判缺后 ALTER，与建表同事务）——旧库不补列的话新 INSERT 会在运行期报 no such column
+- SaveIfNewer / Load 带上版本位；越界行（只可能来自库外写入）报错而不窄化回绕
+- 接 kernel 共享契约套件 RunCAS（8 场景含 version_roundtrip）：storage 内存实现 / sqlitestore 绑定 / sqliteadapter / pgstore / examples/reference-runtime
+- 旧库补列用例各一条（补列幂等 / 既有行读回版本位 0 / 带版本位往返不丢 / 旧写入形态落默认值）；变异自证：拿掉版本位读取，套件与旧库用例同时判红
+- 真 PostgreSQL 验证：make integration（pgstore 契约套件 + cluster 高可用集成）全绿
+
+### 修复(workflow)：转移表闸接住 MustTransition 返回值 + 闸路径过表（#228）
+
+G① 收编后的转移表闸实际是静默 no-op：MustTransition 不 panic（kernel#694），
+返回值未接 ⇒ 非法迁移被静默吞掉；闸节点三条真实写入路径在 kernel 表里全非法。
+本单第一层（kernel v0.98.0 三条决策终态边落地后承接）：
+- transitionNodeLocked 接住 MustTransition 返回值并带上节点身份上抛
+  （fail loud；不在锁内 panic——panic 会跳过 Unlock）；自环（from==to）
+  判幂等不写不报（子流程再次挂起 / checkpoint 恢复重入）。
+- 闸批准走 approved 中转：waiting_approval→approved→succeeded
+  （单跳被 faultmatrix「接管方跳过审批」探针钉住，kernel#689/#716）。
+- 直写点收编：gate.go finishSucceededNode、exec.go recordSkipped 改走 helper。
+- 补转移闸用例：合法路径放行 / 构造非法 from/to 必红 / 自环幂等 /
+  闸节点五条决策路径状态面断言（批准 / 拒绝 abort / 拒绝 FailSkip /
+  超时 / 退回）/ 子流程再挂起自环。
+- 引入 errcheck（v1.30.0）进 make check 与 CI——「返回值未接」是它的本职。
+- kernel 地板抬到 v0.98.0；site 生成页与坑表 kernelFloor 同步。
+Refs #228
+
+- 构建(deps)：kernel 地板 v0.98.0 → v0.98.1——v0.98.0 的 tag 已作废删除（#228 收尾）
+
+- 背景：kernel v0.98.0 的 tag 因发版门禁（区间混装提交）作废未发布，远端
+  tag 已删除、号已进 sumdb 不可复用，实际首发是 v0.98.1（kernel CHANGELOG
+  版本号说明）。#231 抬地板时 v0.98.1 尚未发布，main 停在已删除的
+  v0.98.0 上——代理缓存尚可解析，但缓存淘汰后 go mod tidy 会失败。
+- 三处 go.mod（主模块 / bridge / artifactstore/s3）→ v0.98.1；bridge/s3
+  此前还在 v0.97.0，随批追平（升级流程三处同抬的家规）。
+- site/data/pitfalls.json 的 kernelFloor 与三份生成页同步（gen:reference）。
+- v0.98.0 → v0.98.1 内容差异仅 CHANGELOG/README 版本串（历史重排说明），
+  生产代码逐字节一致；对本仓零 API 影响。
+
+- 构建(deps)：kernel 地板抬到 v0.97.0（#229）
+
+- 三处 go.mod（主模块 / bridge / artifactstore/s3）kernel v0.95.0 → v0.97.0；go 指令随之 1.27.4 → 1.27.5（kernel v0.97.0 的下限）
+- v0.96.0 / v0.97.0 对本仓全是 additive：既有测试全绿，无 API 迁移
+- site/data/pitfalls.json 的 kernelFloor 与三份生成页同步（gen:reference）
+
+
+- 文档(release)：v0.21.0 发版准备——CHANGELOG 转移表闸修复段（#228）+ kernel 地板 v0.98.1（#232）+ 站点版本表刷新
+
+#228 的实现已由 PR #231 合入 main，但落在 tag v0.20.0 之后，尚未进入任何发布
+版本 ⇒ 本版补发。转移表闸此前是静默 no-op（MustTransition 返回值未接，实测
+26 次非法迁移被静默放行），修后非法迁移 fail loud，闸节点三条真实路径改走
+合法过表（依 kernel#689 裁决）。
+- CHANGELOG：新增 v0.21.0 段（#228 修复段 + #232 地板段）；
+- site/src/reference/releases.md：新增 v0.21.0 行；
+- site/src/.vuepress/public/llms.txt：已发布版本计数 32 → 33，最新 v0.21.0。
+Refs yi-nology/goagent-runtime#228
+
+- 文档(release)：v0.21.0 发版准备——CHANGELOG 转移表闸修复段（#228）+ kernel 地板 v0.98.1（#232）+ 站点版本表刷新
+
+#228 的实现已由 PR #231 合入 main，但落在 tag v0.20.0 之后，尚未进入任何发布
+版本 ⇒ 本版补发。转移表闸此前是静默 no-op（MustTransition 返回值未接，实测
+26 次非法迁移被静默放行），修后非法迁移 fail loud，闸节点三条真实路径改走
+合法过表（依 kernel#689 裁决）。
+- CHANGELOG：新增 v0.21.0 段（#228 修复段 + #232 地板段）；
+- site/src/reference/releases.md：新增 v0.21.0 行；
+- site/src/.vuepress/public/llms.txt：已发布版本计数 32 → 33，最新 v0.21.0。
+Refs yi-nology/goagent-runtime#228
+
+
 ## [v0.20.0] — 2026-12-12
 
 ### 新增(workflow/pipeline)：G① 状态写收编 statemachine 转移表 + pipeline Classify 收编（kernel v0.95.0 / #678 / #656-K）

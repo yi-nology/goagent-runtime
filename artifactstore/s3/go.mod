@@ -5,7 +5,7 @@ module github.com/yi-nology/goagent-runtime/artifactstore/s3
 //
 // 发版顺序：runtime v0.12.0 先发（artifactstore SPI），本模块随后以
 // artifactstore/s3/v0.1.0 发（嵌套模块 tag 带子目录前缀）。
-go 1.27.4
+go 1.27.5
 
 require (
 	github.com/aws/aws-sdk-go-v2 v1.49.0
@@ -14,7 +14,7 @@ require (
 	github.com/aws/aws-sdk-go-v2/service/s3 v1.117.1
 	github.com/aws/smithy-go v1.28.11
 	github.com/oekit/pkg v0.76.0
-	github.com/yi-nology/goagent-kernel v0.92.0
+	github.com/yi-nology/goagent-kernel v0.97.0
 	github.com/yi-nology/goagent-runtime v0.12.0
 )
 

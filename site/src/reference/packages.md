@@ -38,12 +38,12 @@ title: 机器事实（包 × 依赖 × 能力）
 | `internal/casretry` | 1 | 25 | `github.com/oekit/concurrency`、`github.com/oekit/pkg` | —— CAS 竞争重试口径的仓内单源（workspace 与 control 曾各 | 包文档注释 |
 | `internal/eventutil` | 1 | 21 | `github.com/yi-nology/goagent-kernel` | —— 进程内 eventbus → Emitter 的共享装配（原 goagent-runtime | 包文档注释 |
 | `observe` | 2 | 77 | `github.com/oagentkit/guardx`、`github.com/oekit/concurrency`、`github.com/yi-nology/goagent-kernel` | eventbus → 宿主回调（薄转发，不 Interpret 语义） | README 包表 |
-| `pgstore` | 23 | 5713 | `github.com/jackc/pgx/v5`、`github.com/oekit/pkg`、`github.com/yi-nology/goagent-kernel` | PostgreSQL 参考实现：11 面统一门面 + 执行机类型化能力声明/`runner.Select`/`SelectFair` 加权公平 + 任务租约 oracle（配额回收）+ SIGKILL 故障恢复 e2e（自 kernel 迁入） | README 包表 |
+| `pgstore` | 23 | 5734 | `github.com/jackc/pgx/v5`、`github.com/oekit/pkg`、`github.com/yi-nology/goagent-kernel` | PostgreSQL 参考实现：11 面统一门面 + 执行机类型化能力声明/`runner.Select`/`SelectFair` 加权公平 + 任务租约 oracle（配额回收）+ SIGKILL 故障恢复 e2e（自 kernel 迁入） | README 包表 |
 | `pipeline` | 1 | 258 | `github.com/oagentkit/guardx`、`github.com/oekit/pkg`、`github.com/yi-nology/goagent-kernel` | 工具注册与副作用施加（幂等键/资源/重试安全性映射） | README 包表 |
 | `preset` | 1 | 184 | `github.com/oagentkit/agent`、`github.com/oekit/pkg` | 五形态标准装配（ADR-004 (a) 路径：Simple/ReAct/Workflow 步骤/MultiAgent/Longrunning——真装配非转发，与 `examples/` 五形态样例互为锚） | README 包表 |
 | `profile` | 4 | 639 | `github.com/oagentkit/agent`、`github.com/oekit/pkg`、`github.com/yi-nology/goagent-kernel` | Agent Execution Profile 契约与装配（版本化声明 + 工作区/权限一致性 + 凭证只引用 + K-05 能力匹配 + 输出 schema 终答校验；一份 `Settings` 喂 Runtime/SessionOptions/Cluster/Remote，ADR-0018） | README 包表 |
 | `runtime` | 3 | 949 | `github.com/jackc/pgx/v5`、`github.com/oagentkit/agent`、`github.com/oekit/pkg`、`github.com/yi-nology/goagent-kernel` | 模板装配（embedded / standalone） | README 包表 |
-| `sqliteadapter` | 21 | 4173 | `github.com/oekit/pkg`、`github.com/yi-nology/goagent-kernel`、`modernc.org/sqlite` | SQLite（WAL）参考实现：11 面统一门面（自 kernel 迁入，判据套件同源） | README 包表 |
+| `sqliteadapter` | 21 | 4230 | `github.com/oekit/pkg`、`github.com/yi-nology/goagent-kernel`、`modernc.org/sqlite` | SQLite（WAL）参考实现：11 面统一门面（自 kernel 迁入，判据套件同源） | README 包表 |
 | `storage` | 3 | 528 | `github.com/oekit/pkg`、`github.com/yi-nology/goagent-kernel` | 存储判据面（Provider 契约 + 内存实现；**零驱动边**——纯判据包不带数据库驱动，见 #10） | README 包表 |
 | `storage/sqlitestore` | 1 | 56 | `github.com/yi-nology/goagent-kernel` | standalone 形态的 SQLite Provider 绑定（**驱动边只在这一包**：modernc 驱动不进 `storage` 纯判据包） | README 包表 |
 | `trace` | 3 | 1324 | `github.com/oagentkit/obs`、`github.com/oekit/pkg`、`github.com/yi-nology/goagent-kernel` | Trace 读模型：Session/Run/{Turn→ToolCall ｜ Step→Attempt} 层级 + 执行体/机器身份 + 产物/审批/交接/成本投影 + 九问 `Answer` 与成本归因（#42/#87） | README 包表 |
@@ -104,7 +104,7 @@ title: 机器事实（包 × 依赖 × 能力）
 | `github.com/oekit/concurrency` | `v0.45.0` | 直接 |
 | `github.com/oekit/pkg` | `v0.78.0` | 直接 |
 | `github.com/oekit/workflow` | `v0.11.6` | 直接 |
-| `github.com/yi-nology/goagent-kernel` | `v0.95.0` | 直接 |
+| `github.com/yi-nology/goagent-kernel` | `v0.97.0` | 直接 |
 | `modernc.org/sqlite` | `v1.64.0` | 直接 |
 | `github.com/dustin/go-humanize` | `v1.1.0` | 间接 |
 | `github.com/google/uuid` | `v1.6.0` | 间接 |
@@ -128,6 +128,6 @@ title: 机器事实（包 × 依赖 × 能力）
 | 指标 | 值 |
 |---|---|
 | 模块路径 | `github.com/yi-nology/goagent-runtime` |
-| Go 指令 | `1.27.4` |
+| Go 指令 | `1.27.5` |
 | SQLite 驱动 | `modernc.org/sqlite`（纯 Go）⇒ `CGO_ENABLED=0` 可编 |
 | 判据归属 | 状态机 / 幂等闸 / 预算 / 恢复 / 抢占接管全部来自 `goagent-kernel`，本仓只做接线 |

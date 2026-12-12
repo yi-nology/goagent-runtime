@@ -6,7 +6,7 @@ module github.com/yi-nology/goagent-runtime/bridge
 //
 // 发版顺序：runtime v0.7.0 先发，本模块随后以 bridge/v0.1.0 发
 // （嵌套模块 tag 带子目录前缀）。
-go 1.27.4
+go 1.27.5
 
 require (
 	github.com/cloudwego/eino v0.9.23
@@ -49,7 +49,7 @@ require (
 	github.com/twitchyliquid64/golang-asm v0.15.1 // indirect
 	github.com/wk8/go-ordered-map/v2 v2.1.8 // indirect
 	github.com/yargevad/filepathx v1.0.0 // indirect
-	github.com/yi-nology/goagent-kernel v0.89.0 // indirect
+	github.com/yi-nology/goagent-kernel v0.97.0 // indirect
 	go.opentelemetry.io/auto/sdk v1.2.1 // indirect
 	go.opentelemetry.io/otel v1.47.0 // indirect
 	go.opentelemetry.io/otel/log v1.47.0 // indirect

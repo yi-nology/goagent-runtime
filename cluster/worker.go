@@ -599,11 +599,21 @@ func runClaimedTask(ctx context.Context, env *execEnv, loop *agentloop.Loop, tas
 	if env.gateIdentity != nil {
 		rctx = env.gateIdentity(rctx, task)
 	}
-	// 暂停收敛后的续跑不追加任务标题：快照里的暂停标记说明用户输入已经在
-	// 历史里（或在 preflight 前尚未追加——那种情况没有暂停快照，走 Run）。
+	// 分派判据：**本轮用户输入是否已 commit 进历史**（issue #233）。
+	//
+	// 旧判据只认「暂停收敛快照」（IsPausedSnapshot）⇒ 任何**中途已提交**的
+	// 快照都走 Run，把 Task.Title 再追加一遍 ⇒ 崩溃接管 / 失败重试时用户
+	// 输入被重复追加进会话历史（模型看到同一句话说了两遍），且每次失败
+	// 重试再叠一条。
+	//
+	// paused 形态是本判据的**特例**（暂停标记 ⇒ 输入已在历史里），但它不
+	// 该是唯一入口；显式保留它是为了不动既有暂停语义。
+	//
+	// 「快照不存在」= 崩溃在首次 commit 之前 ⇒ 输入还没进历史 ⇒ 走 Run。
 	resume := false
 	if snap, serr := env.store.Snapshots().Load(rctx, string(task.ID)); serr == nil {
-		resume = agentloop.IsPausedSnapshot(&snap)
+		resume = agentloop.IsPausedSnapshot(&snap) ||
+			agentloop.InputCommitted(&snap, task.Title)
 	} else if !errors.Is(serr, checkpoint.ErrNotFound) {
 		// 读不到快照就无法判定该 Run 还是 Resume；先归还任务，别猜着重跑。
 		releaseTask(ctx, env.board, env.leaseTTL, task.ID, lease.Token())

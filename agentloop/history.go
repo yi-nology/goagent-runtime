@@ -56,6 +56,38 @@ func (l *Loop) loadHistory(ctx context.Context, sessionID string) (*checkpoint.S
 	return &snap, messages, append([]string(nil), snap.Done...), consumed, nil
 }
 
+// InputCommitted 判定「本轮用户输入是否已 commit 进会话历史」。
+//
+// 为什么需要这个判据（issue #233）：Run 与 Resume 的**唯一**差别是要不要
+// 追加用户输入。崩溃接管 / 失败重试时，若分派判据只认「暂停收敛快照」，
+// 那么任何**中途已提交**的快照都会走 Run ⇒ 同一句用户输入被重复追加进
+// 历史（模型看到用户把同一句话说了两遍），且每次失败重试再叠一条。
+//
+// 口径：快照历史里已有一条内容等于 input 的**用户消息** ⇒ 本轮输入已经
+// commit ⇒ 续跑必须走 Resume（不追加）。
+//
+// 读不到 / 解析不了 / 没有这条输入 ⇒ false（走 Run：把输入当作还没落进
+// 历史）。本判据只读快照，不改它。
+func InputCommitted(snap *checkpoint.Snapshot, input string) bool {
+	if snap == nil || input == "" {
+		return false
+	}
+	raw := snap.Fields[fieldHistory]
+	if raw == "" {
+		return false
+	}
+	var messages []chat.Message
+	if err := json.Unmarshal([]byte(raw), &messages); err != nil {
+		return false
+	}
+	for _, m := range messages {
+		if m.Role == chat.RoleUser && m.Content == input {
+			return true
+		}
+	}
+	return false
+}
+
 // commit 落一次进度快照（序号严格递增），历史整体序列化进 Fields。
 // 序号由调用侧单调游标管理（SeqGate 只判不分配），恢复时经 loadHistory
 // 回灌——不回灌则本次 Seq=1 会被「已持久化序号 >= 本次」拒收。

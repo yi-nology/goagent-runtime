@@ -453,28 +453,38 @@ func (e *Engine) commit(ctx context.Context, st *runState, status string) error 
 
 // transitionNodeLocked 节点状态写统一过 kernel statemachine 转移表
 // （kernel#678/#656-K G① 收编——此前 9 个写点全部直写不过转移表）。
-// absent = created（节点未起跑即第一次写）；非法转移 fail loud
-// （MustTransition panic）——这是引擎自身的序列 bug，静默写会把状态面
-// 写脏，违背「状态只按迁移表走」判据（INVARIANTS state-transition）。
+// absent = created（节点未起跑即第一次写）。
+//
+// 非法转移 fail loud：MustTransition **不 panic**（kernel#694 口径——返回
+// error，不接返回值会静默吞掉非法迁移）。这里接住返回值并带上节点身份
+// 上抛——这是引擎自身的序列 bug，不是业务错误；静默写会把状态面写脏，
+// 违背「状态只按迁移表走」判据（INVARIANTS state-transition）。不在锁内
+// panic：panic 会跳过调用方的 Unlock，死锁比响亮失败更糟。
+//
+// 自环幂等（from==to）：节点状态没变（子流程再挂起、checkpoint 恢复重入
+// 等）不写、不判——转移表无自环边，但「没变」不是迁移（runtime#228）。
 //
 // 调用方必须已持有 st.mu（所有既有写点都在锁内）。
-func (st *runState) transitionNodeLocked(id string, to string) {
+func (st *runState) transitionNodeLocked(id string, to string) error {
 	from := statemachine.StepStatus(st.nodeStatus[id])
 	if from == "" {
 		from = statemachine.StatusCreated
 	}
-	statemachine.MustTransition(statemachine.StepStatus(from), statemachine.StepStatus(to))
+	if string(from) == to {
+		return nil
+	}
+	if err := statemachine.MustTransition(from, statemachine.StepStatus(to)); err != nil {
+		return errors.Wrap(err, "非法节点状态迁移（引擎序列 bug）", "node", id, "from", string(from), "to", to)
+	}
 	st.nodeStatus[id] = to
+	return nil
 }
 
 // enterRunningLocked 起跑物化：created→running（首跑）或 approved→running
 // （闸批准后的恢复推进）。已在 running 的恢复重入（checkpoint 恢复后重跑）
-// 是幂等读态——不写（running→running 不在转移表，自环即非法）。
+// 是幂等读态——不写（自环由 transitionNodeLocked 统一判幂等）。
 //
 // 调用方必须已持有 st.mu。
-func (st *runState) enterRunningLocked(id string) {
-	if st.nodeStatus[id] == contract.StatusRunning {
-		return
-	}
-	st.transitionNodeLocked(id, contract.StatusRunning)
+func (st *runState) enterRunningLocked(id string) error {
+	return st.transitionNodeLocked(id, contract.StatusRunning)
 }

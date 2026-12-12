@@ -31,8 +31,8 @@ github.com/oagentkit/promptx v0.12.0 h1:/4/TSrS7TVNtC78DFtdtSJhynBEtOks9vq78hW2k
 github.com/oagentkit/promptx v0.12.0/go.mod h1:qEzebOhV2bBJvVhJFp/uwz8fOxkDny42kow0sjD6l2M=
 github.com/oagentkit/tools v0.19.0 h1:/h5JEMQivjSCn7wTMvQOUz9E9T9gBssNUYWZ65QPkYI=
 github.com/oagentkit/tools v0.19.0/go.mod h1:kRlz3j0wHgVxqt2n5sddLgnWnkETPOxM7Rd+iBMB2BU=
-github.com/oekit/concurrency v0.45.0 h1:/IDHhvsAZ733MBhfr7pqg+tb7duZzgGjfY61DijRZ0k=
-github.com/oekit/concurrency v0.45.0/go.mod h1:wx3eZcA0a0vvgnk+SRN5P8QbYsQiG56exl3vHaHRWlM=
+github.com/oekit/concurrency v0.47.0 h1:mEw5IdadnsrOOpxXusmNvFoH+zm/9rijwB58PcdV9ok=
+github.com/oekit/concurrency v0.47.0/go.mod h1:3dVEtfT1bYJ9giepLdXj9c4GIYHWodQ5WAuSoCG3/lQ=
 github.com/oekit/logx v0.15.1 h1:Z/VySW7bvXfi4QEHnIaiUUcChzcq2t2F8RIaHJPLu2U=
 github.com/oekit/logx v0.15.1/go.mod h1:aIxiaegg9jzyvXhGXNcjq7ljAdVC2ERUCHqGN+thui0=
 github.com/oekit/pkg v0.78.0 h1:E+Cq/IpjQ8RR4RItAi+KijSrm/9DAA5+deaqCv/4q58=
@@ -48,8 +48,8 @@ github.com/stretchr/testify v1.3.0/go.mod h1:M5WIy9Dh21IEIfnGCwXGc5bZfKNJtfHm1UV
 github.com/stretchr/testify v1.7.0/go.mod h1:6Fq8oRcR53rry900zMqJjRRixrwX3KX962/h/Wwjteg=
 github.com/stretchr/testify v1.11.1 h1:7s2iGBzp5EwR7/aIZr8ao5+dra3wiQyKjjFuvgVKu7U=
 github.com/stretchr/testify v1.11.1/go.mod h1:wZwfW3scLgRK+23gO65QZefKpKQRnfz6sD981Nm4B6U=
-github.com/yi-nology/goagent-kernel v0.97.0 h1:JdKxJUsqMbNXHhPUFZxWetD/ddVaTA1stXWKYT441Ug=
-github.com/yi-nology/goagent-kernel v0.97.0/go.mod h1:obimklU5HlOADpv7CW1jcHDYThWapJvNJqlXmPuRr80=
+github.com/yi-nology/goagent-kernel v0.98.0 h1:atLVnpVtL7w8zsHuEnZfqHmN0iP5tCerFx2Ub2IyIsI=
+github.com/yi-nology/goagent-kernel v0.98.0/go.mod h1:usVH/MziClxcffKkaOtOwMNHIBiiEWtQTdtAC28RGjQ=
 golang.org/x/mod v0.42.0 h1:ICeL3t2L30ljSPHHxDnR4fqVcBt/zR2zJAb9juavmQg=
 golang.org/x/mod v0.42.0/go.mod h1:u5fzIrRInkL8MaO1cbRkUHT64v303YIT5KEqpNr7jRs=
 golang.org/x/sync v0.25.0 h1:dJnifr0nMV8/SBnBvdo4eSGGnrc3O4FFx6IqvtLcmRs=

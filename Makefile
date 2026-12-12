@@ -1,9 +1,20 @@
-.PHONY: check test vet build demo deps race artifact-s3-e2e integration k8s-e2e osb-e2e
+.PHONY: check test vet errcheck build demo deps race artifact-s3-e2e integration k8s-e2e osb-e2e
 
-check: vet test deps
+check: vet errcheck test deps
 
 vet:
 	go vet ./...
+
+# 错误返回值未接门禁（runtime#228）：「返回值未接」曾让 statemachine.
+# MustTransition 的非法迁移静默放行——errcheck 是它的本职。
+#
+# 忽略清单只放「接了也没人处置」的惯用收尾（Close/RemoveAll/写缓冲），
+# 不放宽真正的判定/迁移/落库错误。改动判定面写点时若有新形态被误伤，
+# 先想清楚错误该不该接，再决定是否进忽略清单。
+ERRCHECK_VERSION ?= v1.30.0
+ERRCHECK_IGNORE  ?= 'Close|RemoveAll|Fprint|Fprintf|WriteString|Write'
+errcheck:
+	go run github.com/kisielk/errcheck@$(ERRCHECK_VERSION) -ignore $(ERRCHECK_IGNORE) ./...
 
 test:
 	go test ./... -count=1 -timeout 120s

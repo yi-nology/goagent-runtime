@@ -77,7 +77,10 @@ func (e *Engine) expireIfNeeded(ctx context.Context, st *runState) (bool, error)
 		st.mu.Unlock()
 		return false, nil
 	}
-	st.transitionNodeLocked(nodeID, contract.StatusExpired)
+	if terr := st.transitionNodeLocked(nodeID, contract.StatusExpired); terr != nil {
+		st.mu.Unlock()
+		return false, terr
+	}
 	st.errs[nodeID] = "人工决策超时"
 	st.clearPending()
 	st.mu.Unlock()
@@ -200,9 +203,12 @@ func (e *Engine) ReturnTo(ctx context.Context, runID, token, targetNode string, 
 	st.returns[n.ID] = targetNode
 	st.removeDone(targetNode)
 	st.clearNodeProgress(targetNode)
-	st.transitionNodeLocked(n.ID, contract.StatusRejected)
+	terr := st.transitionNodeLocked(n.ID, contract.StatusRejected)
 	st.clearPending()
 	st.mu.Unlock()
+	if terr != nil {
+		return nil, terr
+	}
 	e.emit(ctx, st, EventStepFinished, map[string]any{
 		"node_id": n.ID, "kind": string(n.Kind),
 		"status": contract.StatusRejected, "return_to": targetNode, "decided": true,
@@ -264,7 +270,9 @@ func (e *Engine) resumeGate(ctx context.Context, st *runState, approved bool, de
 	if cause != nil {
 		return e.finishFailedNode(ctx, st, n, p.try, cause)
 	}
-	e.finishSucceededNode(ctx, st, n, p.try, out, decision)
+	if serr := e.finishSucceededNode(ctx, st, n, p.try, out, decision); serr != nil {
+		return nil, serr
+	}
 	// 决策先落库再跑后续节点：崩溃窗口最多丢失「决策之后的推进」，
 	// 不会把已经收下的人工决策退回挂起态。
 	if cerr := e.commit(ctx, st, contract.StatusRunning); cerr != nil {
@@ -322,8 +330,12 @@ func (e *Engine) applySubResult(ctx context.Context, st *runState, n Node, res *
 		st.mu.Lock()
 		st.pendingToken = res.PendingToken
 		st.pendingPrompt = res.PendingPrompt
-		st.transitionNodeLocked(n.ID, contract.StatusWaitingApproval)
+		// 自环幂等：父节点已 waiting_approval 时（子流程再次挂起）状态没变。
+		terr := st.transitionNodeLocked(n.ID, contract.StatusWaitingApproval)
 		st.mu.Unlock()
+		if terr != nil {
+			return nil, terr
+		}
 		e.emit(ctx, st, EventGatePending, map[string]any{
 			"node_id": n.ID, "pending_token": res.PendingToken,
 			"pending_prompt": res.PendingPrompt, "sub_run_id": p.target,
@@ -344,7 +356,9 @@ func (e *Engine) applySubResult(ctx context.Context, st *runState, n Node, res *
 	if verr := validateValues(out); verr != nil {
 		return e.finishFailedNode(ctx, st, n, p.try, verr)
 	}
-	e.finishSucceededNode(ctx, st, n, p.try, out, decision)
+	if serr := e.finishSucceededNode(ctx, st, n, p.try, out, decision); serr != nil {
+		return nil, serr
+	}
 	if cerr := e.commit(ctx, st, contract.StatusRunning); cerr != nil {
 		return nil, cerr
 	}
@@ -368,10 +382,25 @@ func (e *Engine) continueAfterDecision(ctx context.Context, st *runState) (*Resu
 }
 
 // finishSucceededNode 记录节点成功并清挂起（决策留痕进快照）。
-func (e *Engine) finishSucceededNode(ctx context.Context, st *runState, n Node, attempt int, out Values, decision []byte) {
+//
+// 闸批准 / 子流程收口从 waiting_approval 直达 succeeded 在 kernel 转移表里
+// 是非法的（单跳被 faultmatrix「接管方跳过审批」探针钉住，kernel#689/#716）。
+// 经 approved 中转保留治理语义：approved→succeeded 是「批准后无剩余执行」
+// （决策即完成）的成文边。已是 running 的正常收口走 recordSucceeded，不进这里。
+func (e *Engine) finishSucceededNode(ctx context.Context, st *runState, n Node, attempt int, out Values, decision []byte) error {
 	st.mu.Lock()
 	st.outputs[n.ID] = out.Clone()
-	st.nodeStatus[n.ID] = contract.StatusSucceeded
+	from := st.nodeStatus[n.ID]
+	if from == contract.StatusWaitingApproval {
+		if terr := st.transitionNodeLocked(n.ID, contract.StatusApproved); terr != nil {
+			st.mu.Unlock()
+			return terr
+		}
+	}
+	if terr := st.transitionNodeLocked(n.ID, contract.StatusSucceeded); terr != nil {
+		st.mu.Unlock()
+		return terr
+	}
 	st.attempts[n.ID] = attempt
 	delete(st.errs, n.ID)
 	st.markDone(n.ID)
@@ -384,12 +413,16 @@ func (e *Engine) finishSucceededNode(ctx context.Context, st *runState, n Node, 
 		"node_id": n.ID, "kind": string(n.Kind), "status": contract.StatusSucceeded,
 		"attempt": attempt, "decided": true,
 	})
+	return nil
 }
 
 // finishFailedNode 记录决策失败并按节点策略处置（abort 落 failed 终态；
 // skip 记 skipped 后继续）。失败原因进快照与事件，不静默。
 func (e *Engine) finishFailedNode(ctx context.Context, st *runState, n Node, attempt int, cause error) (*Result, error) {
-	skip := e.recordNodeFailure(ctx, st, n, attempt, cause)
+	skip, rerr := e.recordNodeFailure(ctx, st, n, attempt, cause)
+	if rerr != nil {
+		return nil, rerr
+	}
 	st.mu.Lock()
 	st.clearPending()
 	st.mu.Unlock()

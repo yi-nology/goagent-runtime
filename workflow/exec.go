@@ -132,8 +132,7 @@ func (e *Engine) runNode(ctx context.Context, st *runState, id string) error {
 		return errors.Wrapf(ErrUnknownNode, "节点 %s 不在图内", id)
 	}
 	if skip, reason := e.autoSkip(st, n); skip {
-		e.recordSkipped(ctx, st, n, reason)
-		return nil
+		return e.recordSkipped(ctx, st, n, reason)
 	}
 	in, err := e.resolveInput(st, n)
 	if err != nil {
@@ -160,8 +159,7 @@ func (e *Engine) runNode(ctx context.Context, st *runState, id string) error {
 		return e.runAttempts(ctx, st, n, in)
 	}))
 	sw.Case("skip", runnableFunc(func(context.Context) error {
-		e.recordSkipped(ctx, st, n, "条件为 false")
-		return nil
+		return e.recordSkipped(ctx, st, n, "条件为 false")
 	}))
 	sw.Case("error", runnableFunc(func(context.Context) error {
 		return e.abortOrSkip(ctx, st, n, e.nextAttempt(st, n), condErr)
@@ -195,8 +193,11 @@ func (e *Engine) runAttempts(ctx context.Context, st *runState, n Node, in Input
 	// 起跑物化（G①：节点状态写统一过 kernel statemachine 转移表）：
 	// created→running 首跑；checkpoint 恢复重入时已是 running 则幂等跳过。
 	st.mu.Lock()
-	st.enterRunningLocked(n.ID)
+	err := st.enterRunningLocked(n.ID)
 	st.mu.Unlock()
+	if err != nil {
+		return err
+	}
 
 	maxAttempts := n.MaxAttempts
 	if maxAttempts < 1 {
@@ -217,8 +218,7 @@ func (e *Engine) runAttempts(ctx context.Context, st *runState, n Node, in Input
 			if verr := validateValues(out); verr != nil {
 				ierr = verr
 			} else {
-				e.recordSucceeded(ctx, st, n, attempt, out)
-				return nil
+				return e.recordSucceeded(ctx, st, n, attempt, out)
 			}
 		}
 		lastErr = ierr
@@ -292,8 +292,11 @@ func (e *Engine) suspendGate(ctx context.Context, st *runState, n Node, in Input
 	st.pendingTry = attempt
 	st.pendingDigest = digest
 	st.pendingDeadline = deadline
-	st.transitionNodeLocked(n.ID, contract.StatusWaitingApproval)
+	terr := st.transitionNodeLocked(n.ID, contract.StatusWaitingApproval)
 	st.mu.Unlock()
+	if terr != nil {
+		return terr
+	}
 	e.emit(ctx, st, EventGatePending, map[string]any{
 		"node_id": n.ID, "pending_token": token,
 		"pending_prompt": prompt, "attempt": attempt,
@@ -330,8 +333,13 @@ func (e *Engine) invokeSub(ctx context.Context, st *runState, n Node, in Input, 
 		st.pendingTarget = subRunID
 		st.pendingPrompt = res.PendingPrompt
 		st.pendingTry = attempt
-		st.transitionNodeLocked(n.ID, contract.StatusWaitingApproval)
+		// 自环幂等：父节点已 waiting_approval 时（嵌套内闸 / 子流程内退回
+		// 的再次挂起）状态没变，transitionNodeLocked 判幂等不写不报。
+		terr := st.transitionNodeLocked(n.ID, contract.StatusWaitingApproval)
 		st.mu.Unlock()
+		if terr != nil {
+			return nil, terr
+		}
 		e.emit(ctx, st, EventGatePending, map[string]any{
 			"node_id": n.ID, "pending_token": res.PendingToken,
 			"pending_prompt": res.PendingPrompt, "sub_run_id": subRunID,
@@ -424,10 +432,14 @@ func (e *Engine) nextAttempt(st *runState, n Node) int {
 }
 
 // recordSucceeded 记录节点成功。
-func (e *Engine) recordSucceeded(ctx context.Context, st *runState, n Node, attempt int, out Values) {
+func (e *Engine) recordSucceeded(ctx context.Context, st *runState, n Node, attempt int, out Values) error {
 	st.mu.Lock()
 	st.outputs[n.ID] = out.Clone()
-	st.transitionNodeLocked(n.ID, contract.StatusSucceeded)
+	terr := st.transitionNodeLocked(n.ID, contract.StatusSucceeded)
+	if terr != nil {
+		st.mu.Unlock()
+		return terr
+	}
 	st.attempts[n.ID] = attempt
 	delete(st.errs, n.ID)
 	st.markDone(n.ID)
@@ -437,13 +449,18 @@ func (e *Engine) recordSucceeded(ctx context.Context, st *runState, n Node, atte
 		"status": contract.StatusSucceeded, "attempt": attempt,
 		"executor": n.Executor,
 	})
+	return nil
 }
 
 // recordSkipped 记录节点跳过（条件不成立 / 上游全跳过）。
-func (e *Engine) recordSkipped(ctx context.Context, st *runState, n Node, reason string) {
+func (e *Engine) recordSkipped(ctx context.Context, st *runState, n Node, reason string) error {
 	st.mu.Lock()
 	delete(st.outputs, n.ID)
-	st.nodeStatus[n.ID] = contract.StatusSkipped
+	terr := st.transitionNodeLocked(n.ID, contract.StatusSkipped)
+	if terr != nil {
+		st.mu.Unlock()
+		return terr
+	}
 	st.markDone(n.ID)
 	st.mu.Unlock()
 	e.emit(ctx, st, EventStepFinished, map[string]any{
@@ -451,12 +468,17 @@ func (e *Engine) recordSkipped(ctx context.Context, st *runState, n Node, reason
 		"status": contract.StatusSkipped, "reason": reason,
 		"executor": n.Executor,
 	})
+	return nil
 }
 
 // abortOrSkip 按节点策略处置失败：skip 返回 nil（继续流程），abort 返回
 // 可判定的失败错误（错误链里保留原因与节点身份）。
 func (e *Engine) abortOrSkip(ctx context.Context, st *runState, n Node, attempt int, cause error) error {
-	if e.recordNodeFailure(ctx, st, n, attempt, cause) {
+	skip, err := e.recordNodeFailure(ctx, st, n, attempt, cause)
+	if err != nil {
+		return err
+	}
+	if skip {
 		return nil
 	}
 	return errors.Append(ErrNodeFailed,
@@ -471,7 +493,7 @@ func (e *Engine) abortOrSkip(ctx context.Context, st *runState, n Node, attempt 
 // （有意保留，godoc 记录）：workflow 执行器对**任何策略**都先重试满
 // MaxAttempts 额度再收口，sop 的 FailRetry 才重试——收编的是处置判据
 // 与词表，不是重试触发判据（后者是本引擎的执行器力学）。
-func (e *Engine) recordNodeFailure(ctx context.Context, st *runState, n Node, attempt int, cause error) bool {
+func (e *Engine) recordNodeFailure(ctx context.Context, st *runState, n Node, attempt int, cause error) (bool, error) {
 	decision, derr := sop.DecideFailure(sop.Step{
 		ID:            sop.StepID(n.ID),
 		FailurePolicy: sop.FailurePolicy(n.OnError), // 词表对译：abort/skip 同字面量
@@ -493,13 +515,16 @@ func (e *Engine) recordNodeFailure(ctx context.Context, st *runState, n Node, at
 		status = contract.StatusSkipped
 		st.markDone(n.ID)
 	}
-	st.transitionNodeLocked(n.ID, status)
+	terr := st.transitionNodeLocked(n.ID, status)
 	st.mu.Unlock()
+	if terr != nil {
+		return skip, terr
+	}
 
 	e.emit(ctx, st, EventStepFinished, map[string]any{
 		"node_id": n.ID, "kind": string(n.Kind),
 		"status": status, "attempt": attempt, "error": cause.Error(),
 		"executor": n.Executor,
 	})
-	return skip
+	return skip, nil
 }

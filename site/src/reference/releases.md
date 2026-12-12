@@ -11,7 +11,7 @@ title: 版本记录
 
 | 版本 | 日期 | 主题 |
 |---|---|---|
-| `v0.21.0` | 2026-12-12 | fix(workflow)：转移表闸接住 MustTransition 返回值 + 闸路径过表（#228） |
+| `v0.21.0` | 2026-12-12 | 新增(pgstore+sqliteadapter)：快照存储逐字保真 SchemaVersion，五个 StoreCAS 接入点接 sidetest.RunCAS（#229） |
 | `v0.20.0` | 2026-12-12 | 新增(workflow/pipeline)：G① 状态写收编 statemachine 转移表 + pipeline Classify 收编（kernel v0.95.0 / #678 / #656-K） |
 | `v0.19.0` | 2026-12-10 | 新增(externalharness)：真二进制验收矩阵 + 门禁（runtime#174） |
 | `v0.18.0` | 2026-12-10 | 新增(deploy)：cluster 多副本的 Kubernetes 部署参考实现（runtime#180） |

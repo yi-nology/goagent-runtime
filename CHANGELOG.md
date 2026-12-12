@@ -71,74 +71,48 @@ Run 与 Resume 的唯一差别是**要不要追加用户输入**。集群形态�
 整轮。这与 kernel「终局不可续跑，重开是 Reopen 的事」的纪律一致；「中途被打断」
 （快照非终态）的接管路径不受影响，照常续跑。
 
-## [v0.21.1] — 2026-12-13
+- 构建(deps)：六仓地板全量抬到最新——kernel v0.99.3/pkg v0.80.1/concurrency v0.49.0/workflow v0.11.7/agent v0.18.3/guardx v0.33.1/obs v0.12.0/promptx v0.12.1/tools v0.20.1
 
-### 修复(cluster)：Pending 读挂起态改走 Resume——竞争窗口下不再把空串用户消息写进会话（#235）
+- 主模块九条同批抬；bridge 抬 llm v0.27.4 + pkg v0.80.1（textx v0.16.0、
+  concurrency v0.49.0 随地板）；artifactstore/s3 抬 kernel v0.99.3 + pkg
+  v0.80.1 + aws-sdk-go-v2 五件小步进；三模块 go mod tidy -diff 零漂移
+- kernel v0.99.0（#686，BREAKING）：sideeffect.Classify 超时改判
+  ClassUncertain——下游接线已在位（pipeline ClassUncertain→KindUncertain、
+  journal 记 invocation.StateUncertain、三套存储 ResolveUncertain 对账闭环），
+  本轮以 sidetest 新场景 timeout_classify_uncertain_resolve 实测通过；
+  TimeoutDetector 不注入：本仓生产代码无自有超时包装形态，缺省
+  DeadlineExceeded 判定足够
+- kernel v0.99.1/v0.99.2：SeqGate 机制上提 pkg/seqgate + Commit 出口与已落库
+  地板回归——runtime 全部经 Committer 落库自动接上，无直接 gate 写点；哨兵
+  继续只判 checkpoint.ErrStaleSeq（上提后 errors.Is 口径不变的判据复核过）
+- kernel v0.99.3（#725）：scheduling 配额余额判定防 int64 回绕——本仓不自建
+  QuotaStore，行为面变化=巨额单笔从静默放行变拒绝，与既有 ErrQuotaExhausted
+  分支自然合流
+- concurrency v0.49.0（#470，可观测语义 BREAKING）：async.PanicError.Error()
+  补类型段——本仓 panic 路径全在 GoSafeLabeled/loop.Run 的 fire-and-forget
+  形态（guarded 上报原始 panic 值，handler 日志逐字不变），Error() 文本变更
+  零命中；ErrorLegacy 兼容出口不需要
+- agent v0.18.2（agent#202）：DeltaAggregator.Response() 回填已累计 Usage——
+  流式轮次从「用量未知」变「有上报」；traceproj 只从 RoundStart 事件聚合
+  usage，delta 广播事件不进其分派集 ⇒ 无双计；非流式路径逐字不变
+- obs v0.12.0：traceproj 数值身份收敛 + usage 负值钳 0——本仓 run_id/call_id
+  全字符串形态，判定口径不变；WithMaxSessions/Vacuum 不接：Collector 治理走
+  宿主显式 Reset，自动 LRU 会改变读面语义（不告而删）
+- guardx v0.33.0/0.33.1：permgate 派发解包段面变宽（本仓无直接 import，间接
+  面随全量测试绿）+ logredact Masker 容量上限（本仓只走 Redact 规则族，不经
+  Masker）+ fence.EscapeUntrustedSingleLine 新习语（本仓无手抄消毒点可收编）
+- tools v0.20.0（BREAKING）：cmdpolicy 空规则集构造期报错——本仓只消费
+  tools/harness 与 acpx/codexparse（本范围零改动），不命中
+- workflow v0.11.7：取消宽限 timer 泄漏修复 + SwitchFlow Case 重复 key Warn
+  留痕——本仓三键互异（run/skip/error），无触发面
+- bridge/llm v0.27.3（llm#266）：SkipCallbacksUsage 双计防线——agent v0.18.3
+  的 agentrun 流式路径自动打标，宿主无感；本仓不经 port.Chain，退避曲线与
+  错误前缀归族两处行为变更均不触达
+- eino v0.9.23 仍为最新稳定版（v0.10.x 全是 alpha，不取）
+- 站点：pitfalls.json kernelFloor→v0.99.3，生成页重生成（packages/llms/pitfalls
+  三投影随依赖面与地板行同步）；kernel 契约面门禁、生成页 --check、链接门禁
+  全绿
 
-Cluster.Pending 自称「只读，不落决策」，实现却走 loop.Run(ctx, sessionID, "")
-——Run 的 user 是**非 nil 指针**（空串），与 Resume（user=nil）只差这一指针。
-竞争窗口（Load 确认 waiting 之后、loop 内部 loadHistory 之前，另一方把会话
-推进出挂起态）里，挂起短路不再触发 ⇒ 空串用户消息被 append 进历史并真调一轮
-模型 ⇒「只读」入口改写了会话、烧了一轮模型调用；终态会话还会被一条空消息
-重开（Run 不受 loop.go 的终态检查保护——那条只拦 Resume）。
-改法：一行换用 loop.Resume(ctx, sessionID)——
-- Resume 传 user=nil ⇒ **绝不追加用户消息**；
-- 终态快照被 loop 的终态检查拦下（不调模型）；
-- 挂起态下两者短路行为完全一致（PendingCallID 与状态照旧）。
-新增用例（cluster/pg_cluster_pending_test.go，真 PG）：并发反复读挂起态的
-「风暴」+ 同时把会话推进出挂起态（Approve）⇒ 断言模型在任何一次调用里都
-没见过**空内容的用户消息**。
-变异自证：回退本改动 ⇒ 该用例转红（模型看到了空用户输入）。
-
-### 修复(agentloop)：异步审批路径补齐工具事件配对——批准补 EventToolCall、拒绝改 EventToolResult（#234）
-
-loop.go 冻结的工具事件配对契约：EventToolCall = 执行**前**的请求事件（参数
-完整、副作用未施加）/ EventToolResult = 执行**后**的收口事件（outcome + 结果
-内容），两侧用 call_id 配对。**异步审批路径**此前违反这条契约：
-- 批准路径：Tools.Execute 之前没有任何 EventToolCall ⇒ 宿主 SSE 工具卡
-  「有收口无创建」，卡上没有参数；
-- 拒绝路径：发的是 EventToolCall（执行前事件）却塞着收口事件的 outcome 键
-  ⇒「有创建无收口」且键错位，卡片永不闭合。
-改法（与 drive 内联路径同源）：
-- 批准分支在 Tools.Execute **之前**发 EventToolCall{call_id, tool, args}
-  （args 从挂起时的 call 恢复——获批的是带参数的具体动作）；
-- 拒绝分支改发 EventToolResult{call_id, tool, outcome: "approval_denied",
-  content}。
-新增用例（agentloop/loop_approval_events_test.go）：批准路径断言「恰好 1 条
-tool_call（call_id+tool+args）+ 1 条 tool_result（call_id+tool+outcome）」且
-发射序为创建→收口；拒绝路径断言「0 条 tool_call + 1 条 outcome=approval_denied
-的 tool_result（带拒绝观察内容）」。
-变异自证：回退本改动 ⇒ 两条用例精确转红（批准路径 0 条 tool_call；拒绝路径
-1 条 tool_call）。
-
-### 修复(cluster)：分派判据改为「本轮输入是否已 commit 进历史」——崩溃接管/失败重试不再重复追加用户输入（#233）
-
-Run 与 Resume 的唯一差别是**要不要追加用户输入**。集群形态的 Run/Resume
-分派此前只认「暂停收敛快照」（IsPausedSnapshot）⇒ 任何**中途已提交**的快照
-都走 Run ⇒ Task.Title 被再追加一遍：
-- 崩溃接管：副本 A 跑到首 commit 之后被打断（进程死 / 租约失格）⇒ 副本 B
-  接管同一任务再跑 ⇒ 同一句用户输入被追加两遍，模型看到用户把同一句话说了
-  两遍 ⇒ 对话语义被污染；
-- 失败重试：模型瞬时故障 → commit(StatusFailed) → 任务归还 → 重领 → 再 Run
-  ⇒ 每次失败重试再叠一条。
-改法：
-- 新增 agentloop.InputCommitted(snap, input)：快照历史里已有一条内容等于
-  input 的**用户消息** ⇒ 本轮输入已 commit。读不到 / 解析不了 / 没有该输入
-  ⇒ false（纯只读判据，不改快照）；
-- 分派判据改为「暂停收敛快照 **或** 输入已 commit ⇒ Resume；快照不存在 ⇒
-  Run 带 Title」。paused 形态只是本判据的特例，不该是唯一入口。
-新增用例：
-- agentloop/loop_input_committed_test.go：InputCommitted 判据（命中 / 换输入
-  / 无快照 / 空输入）；
-- cluster/pg_cluster_duplicate_input_test.go（真 PG）：① 崩溃接管场景——副本 A
-  在首 commit 之后被打断、副本 B 接管 ⇒ 断言模型看到的同名用户输入 ≤ 1；
-  ② 失败重试场景 ⇒ 同样断言。判据直接看**模型收到的消息面**，不靠内部计数。
-变异自证：把分派判据改回 IsPausedSnapshot ⇒ 两条 PG 用例转红（模型看到 2 条
-同名用户输入）；改回 ⇒ 全绿。
-已知语义变化（同时写进 PR 正文与 issue 回执）：失败重试现在走 Resume ⇒ 轮次
-快照是 failed（终态）时，agentloop 的终态检查会直接返回 failed，不再静默重跑
-整轮。这与 kernel「终局不可续跑，重开是 Reopen 的事」的纪律一致；「中途被打断」
-（快照非终态）的接管路径不受影响，照常续跑。
 
 - 文档(release)：v0.21.1 发版准备——三条恢复契约修复（#233/#234/#235）+ 站点版本表刷新
 

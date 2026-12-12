@@ -3,6 +3,7 @@ package storage_test
 import (
 	"testing"
 
+	"github.com/yi-nology/goagent-kernel/checkpoint"
 	"github.com/yi-nology/goagent-kernel/sidetest"
 
 	"github.com/yi-nology/goagent-runtime/storage"
@@ -15,6 +16,14 @@ func TestMemEffectsSatisfyKernelContract(t *testing.T) {
 		m := storage.NewMem()
 		m.UseClock(clock.Now)
 		return m.Effects().(sidetest.ClockedStore)
+	})
+}
+
+// TestMemSnapshotsSatisfyKernelCASContract 用 kernel 的 RunCAS 共享契约套件
+// （8 个子测试，含 SchemaVersion 往返保真）钉内存快照面。
+func TestMemSnapshotsSatisfyKernelCASContract(t *testing.T) {
+	sidetest.RunCAS(t, func(t *testing.T) checkpoint.StoreCAS {
+		return storage.NewMem().Checkpoints()
 	})
 }
 

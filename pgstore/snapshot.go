@@ -1,6 +1,6 @@
 // snapshot.go —— checkpoint.StoreCAS 的 PostgreSQL 参考实现。
 //
-// 契约只有两条，落库形态也是两条：
+// 契约只有两条，外加一条保真义务：
 //
 //   - SaveIfNewer：一条带条件的 upsert（WHERE 已持久化序号 < 本次序号），
 //     影响行数为 0 ⇒ 判陈旧（ErrStaleSeq），**不写入**；Seq == 0 一律先拒
@@ -11,6 +11,8 @@
 //     那个落库——单调闸在存储侧成立，不在进程侧。
 //   - Load：无记录返回 ErrNotFound（**不得**返回零值 + nil——那会被上游
 //     误判成「这个运行从没跑过」从而全量重跑）。
+//   - SchemaVersion **逐字保真**（kernel v0.97.0 #687 的下游义务）：落
+//     schema_version 列。字段被丢 ⇒ 版本锚失效，旧快照被当新语义读。
 package pgstore
 
 import (
@@ -78,14 +80,15 @@ func (s *SnapStore) SaveIfNewer(ctx context.Context, snap checkpoint.Snapshot) e
 	}
 	_, err = withinTx(ctx, s.pool, func(tx pgx.Tx) (int64, error) {
 		tag, err := tx.Exec(ctx,
-			`INSERT INTO pgref_snapshot (run_id, seq, status, done, fields)
-			 VALUES ($1, $2, $3, $4, $5)
+			`INSERT INTO pgref_snapshot (run_id, seq, status, done, fields, schema_version)
+			 VALUES ($1, $2, $3, $4, $5, $6)
 			 ON CONFLICT (run_id) DO UPDATE SET
 			     seq = EXCLUDED.seq, status = EXCLUDED.status,
 			     done = EXCLUDED.done, fields = EXCLUDED.fields,
+			     schema_version = EXCLUDED.schema_version,
 			     updated_at = clock_timestamp()
 			 WHERE pgref_snapshot.seq < EXCLUDED.seq`,
-			snap.RunID, int64(snap.Seq), snap.Status, done, fields)
+			snap.RunID, int64(snap.Seq), snap.Status, done, fields, int64(snap.SchemaVersion))
 		if err != nil {
 			return 0, errors.Wrap(err, "pgstore: 快照落库失败", "run_id", snap.RunID)
 		}
@@ -107,20 +110,28 @@ func (s *SnapStore) Load(ctx context.Context, runID string) (checkpoint.Snapshot
 	var status string
 	var done []string
 	var fields string
+	var version int64
 	err := s.pool.QueryRow(ctx,
-		`SELECT seq, status, done, fields FROM pgref_snapshot WHERE run_id = $1`, runID).
-		Scan(&seq, &status, &done, &fields)
+		`SELECT seq, status, done, fields, schema_version FROM pgref_snapshot WHERE run_id = $1`, runID).
+		Scan(&seq, &status, &done, &fields, &version)
 	if err != nil {
 		if errors.Is(err, pgx.ErrNoRows) {
 			return checkpoint.Snapshot{}, errors.Wrap(checkpoint.ErrNotFound, "该运行无进度快照", "run_id", runID)
 		}
 		return checkpoint.Snapshot{}, errors.Wrap(err, "pgstore: 读快照失败", "run_id", runID)
 	}
+	if version < 0 || version > math.MaxUint32 {
+		// 版本位是 uint32；越界行只可能来自库外写入。窄化转换会静默回绕成另一个
+		// 版本号 ⇒ 调用方照错版本迁移，不如当场报错。
+		return checkpoint.Snapshot{}, errors.Newf(
+			"pgstore: 快照版本位超出 uint32 范围（run_id=%s version=%d）", runID, version)
+	}
 	snap := checkpoint.Snapshot{
-		RunID:  runID,
-		Seq:    uint64(seq),
-		Status: status,
-		Done:   append([]string(nil), done...),
+		RunID:         runID,
+		Seq:           uint64(seq),
+		Status:        status,
+		Done:          append([]string(nil), done...),
+		SchemaVersion: uint32(version),
 	}
 	if fields != "" {
 		if err := json.Unmarshal([]byte(fields), &snap.Fields); err != nil {

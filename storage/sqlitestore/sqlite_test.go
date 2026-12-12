@@ -11,6 +11,7 @@ import (
 	"path/filepath"
 	"testing"
 
+	"github.com/yi-nology/goagent-kernel/checkpoint"
 	"github.com/yi-nology/goagent-kernel/sidetest"
 
 	"github.com/yi-nology/goagent-runtime/storage"
@@ -81,5 +82,20 @@ func TestSQLiteEffectsSatisfyKernelContract(t *testing.T) {
 		}
 		cs.UseClock(clock.Now)
 		return cs
+	})
+}
+
+// TestSQLiteSnapshotsSatisfyKernelCASContract 同一段 CAS 判据跑在真 SQLite 上
+// （kernel 的 RunCAS，8 场景含 SchemaVersion 往返保真）。与上一条同理走绑定包
+// 而不是裸参考实现：判据要钉的是**宿主实际拿到的那条路径**。
+func TestSQLiteSnapshotsSatisfyKernelCASContract(t *testing.T) {
+	sidetest.RunCAS(t, func(t *testing.T) checkpoint.StoreCAS {
+		path := filepath.Join(t.TempDir(), "snapshot-contract.db")
+		st, err := sqlitestore.Open(context.Background(), path)
+		if err != nil {
+			t.Fatalf("sqlitestore.Open 失败: %v", err)
+		}
+		t.Cleanup(func() { _ = st.Close() })
+		return st.Checkpoints()
 	})
 }

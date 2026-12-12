@@ -60,6 +60,17 @@ Refs #228
 - site/src/.vuepress/public/llms.txt：已发布版本计数 32 → 33，最新 v0.21.0。
 Refs yi-nology/goagent-runtime#228
 
+- 文档(release)：v0.21.0 发版准备——CHANGELOG 转移表闸修复段（#228）+ kernel 地板 v0.98.1（#232）+ 站点版本表刷新
+
+#228 的实现已由 PR #231 合入 main，但落在 tag v0.20.0 之后，尚未进入任何发布
+版本 ⇒ 本版补发。转移表闸此前是静默 no-op（MustTransition 返回值未接，实测
+26 次非法迁移被静默放行），修后非法迁移 fail loud，闸节点三条真实路径改走
+合法过表（依 kernel#689 裁决）。
+- CHANGELOG：新增 v0.21.0 段（#228 修复段 + #232 地板段）；
+- site/src/reference/releases.md：新增 v0.21.0 行；
+- site/src/.vuepress/public/llms.txt：已发布版本计数 32 → 33，最新 v0.21.0。
+Refs yi-nology/goagent-runtime#228
+
 
 ## [v0.20.0] — 2026-12-12
 

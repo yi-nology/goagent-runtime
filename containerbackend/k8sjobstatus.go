@@ -13,7 +13,7 @@ import (
 	"github.com/oekit/concurrency/retry"
 	"github.com/oekit/pkg/errors"
 
-	"github.com/yi-nology/goagent-kernel/backend"
+	"github.com/oagentkit/guardx/backend"
 )
 
 // pollNoDeadline 轮询无独立截止时的哨兵值：retry.Poll 用 timeout 表达轮询

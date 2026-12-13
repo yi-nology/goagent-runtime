@@ -36,7 +36,7 @@ import (
 	"github.com/oekit/concurrency/async"
 	"github.com/oekit/pkg/errors"
 
-	"github.com/yi-nology/goagent-kernel/backend"
+	"github.com/oagentkit/guardx/backend"
 )
 
 // WithDockerSessionTTL 装配驻留容器的 TTL（泄漏兜底，不是预算）。缺省

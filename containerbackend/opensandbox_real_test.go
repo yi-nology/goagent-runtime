@@ -17,7 +17,7 @@ import (
 	"time"
 
 	"github.com/oagentkit/guardx/sandbox"
-	"github.com/yi-nology/goagent-kernel/backend"
+	"github.com/oagentkit/guardx/backend"
 )
 
 // newRealOSB 真服务后端（未给端点即显式 skip——真验收不允许静默降级成假绿）。

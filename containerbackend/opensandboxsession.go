@@ -32,7 +32,7 @@ import (
 	"github.com/oekit/pkg/errors"
 
 	"github.com/oagentkit/guardx/sandbox"
-	"github.com/yi-nology/goagent-kernel/backend"
+	"github.com/oagentkit/guardx/backend"
 )
 
 // openSandboxSession 驻留会话句柄（沙箱驻留）。

@@ -12,7 +12,7 @@ import (
 	kerrors "github.com/oekit/pkg/errors"
 
 	"github.com/oagentkit/guardx/sandbox"
-	"github.com/yi-nology/goagent-kernel/backend"
+	"github.com/oagentkit/guardx/backend"
 )
 
 // 本文件是「输出收集面」的判据面（issue #131）：

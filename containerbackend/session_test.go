@@ -9,7 +9,7 @@ import (
 	"testing"
 
 	"github.com/oagentkit/guardx/sandbox"
-	"github.com/yi-nology/goagent-kernel/backend"
+	"github.com/oagentkit/guardx/backend"
 )
 
 // 三份参考实现都兑现可选会话驻留面（编译期锚；运行期行为在各 *_session_test.go）。

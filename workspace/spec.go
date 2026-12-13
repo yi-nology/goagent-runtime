@@ -13,7 +13,7 @@ import (
 
 	"github.com/oagentkit/guardx/sandbox"
 	"github.com/yi-nology/goagent-kernel/artifact"
-	kernelbackend "github.com/yi-nology/goagent-kernel/backend"
+	kernelbackend "github.com/oagentkit/guardx/backend"
 	"github.com/yi-nology/goagent-kernel/worktree"
 
 	"github.com/yi-nology/goagent-runtime/containerbackend"

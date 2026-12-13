@@ -68,7 +68,7 @@ import (
 	"github.com/oekit/pkg/contextx"
 
 	"github.com/oagentkit/guardx/sandbox"
-	"github.com/yi-nology/goagent-kernel/backend"
+	"github.com/oagentkit/guardx/backend"
 )
 
 // ErrSessionClosed 会话已在本进程内 Destroy：之后的 Exec / Destroy 拒绝服务。

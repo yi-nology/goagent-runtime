@@ -12,7 +12,7 @@ import (
 	kerrors "github.com/oekit/pkg/errors"
 
 	"github.com/oagentkit/guardx/sandbox"
-	"github.com/yi-nology/goagent-kernel/backend"
+	"github.com/oagentkit/guardx/backend"
 )
 
 // TestDockerSessionHappyPath 金线：Create（保活容器）→ Exec（exec 复用容器）

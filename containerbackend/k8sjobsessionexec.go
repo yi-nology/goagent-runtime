@@ -39,7 +39,7 @@ import (
 
 	"github.com/oekit/pkg/errors"
 
-	"github.com/yi-nology/goagent-kernel/backend"
+	"github.com/oagentkit/guardx/backend"
 )
 
 // k8sExecSubprotocol 本实现认的 exec 子协议（v4.channel.k8s.io，K8s 1.16+

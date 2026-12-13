@@ -13,7 +13,7 @@ import (
 	kerrors "github.com/oekit/pkg/errors"
 
 	"github.com/oagentkit/guardx/sandbox"
-	"github.com/yi-nology/goagent-kernel/backend"
+	"github.com/oagentkit/guardx/backend"
 )
 
 // TestOpenSandboxSessionHappyPath 金线：Create（沙箱 + 端点解析 + 就绪探测）

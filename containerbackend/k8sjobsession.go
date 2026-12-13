@@ -34,7 +34,7 @@ import (
 	"github.com/oekit/concurrency/async"
 	"github.com/oekit/pkg/errors"
 
-	"github.com/yi-nology/goagent-kernel/backend"
+	"github.com/oagentkit/guardx/backend"
 )
 
 // k8sSessionContainerName 会话驻留容器的名字（exec 子资源的 container 参数）。

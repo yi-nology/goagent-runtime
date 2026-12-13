@@ -11,7 +11,7 @@ import (
 
 	kerrors "github.com/oekit/pkg/errors"
 
-	"github.com/yi-nology/goagent-kernel/backend"
+	"github.com/oagentkit/guardx/backend"
 )
 
 // TestDockerMountPolicy 挂载白名单的回归面（issue #187）。

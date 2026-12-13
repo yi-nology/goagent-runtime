@@ -18,7 +18,7 @@ import (
 	"time"
 
 	"github.com/oagentkit/guardx/sandbox"
-	"github.com/yi-nology/goagent-kernel/backend"
+	"github.com/oagentkit/guardx/backend"
 )
 
 // sessionRoutes 给假 apiserver 挂会话驻留面的路由（Pod 名册 + exec websocket）。

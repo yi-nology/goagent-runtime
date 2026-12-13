@@ -14,7 +14,7 @@ import (
 	kerrors "github.com/oekit/pkg/errors"
 
 	"github.com/oagentkit/guardx/sandbox"
-	"github.com/yi-nology/goagent-kernel/backend"
+	"github.com/oagentkit/guardx/backend"
 )
 
 // TestK8sSessionHappyPath 金线：Create（保活 Pod + 禁网策略）→ Exec（exec

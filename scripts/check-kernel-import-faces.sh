@@ -14,18 +14,22 @@
 #
 # 清单从 AGENTS.md 解析（纪律文本是真相源，脚本只对账、不另存一份）。
 # 失败形态是变红；判据跑不起来（go list 失败 / 清单解析不到）同样判红。
+#
+# 清单解析口径（2026-12-14 修）：清单 = marker 之后**紧邻**的那串反引号包名；
+# 其后的说明性注解**不是**清单成员。此前口径是「把整行的反引号全收进来」，
+# 于是一条注解「（`backend` 已于 kernel#658 改指 guardx 上游，不再消费 kernel 侧）」
+# 把已下线的 backend 又算成清单成员 ⇒ 清单过时判红（主干 CI 红，PR #241 引入）。
+# 判据本体被改过 ⇒ 必须自证它仍有牙齿（--selftest，见下）。
 set -uo pipefail
 
-cd "$(dirname "$0")/.."
+SELF_DIR="$(cd "$(dirname "$0")" && pwd)"
+cd "${SELF_DIR}/.."
 
 # 纪律适用范围：AGENTS.md「对 kernel 的 import 只允许契约面」点名的两个参考实现。
 SCOPED_PKGS="./pgstore ./sqliteadapter"
 KERNEL_PREFIX="github.com/yi-nology/goagent-kernel/"
-AGENTS_FILE=AGENTS.md
-
-# 纪律判的是**本仓的模块图** ⇒ 屏蔽仓外那层 go.work（多仓共置的开发目录）。
-# 本仓 go.mod 无 replace 指令 ⇒ 屏蔽 workspace 不影响依赖解析。
-export GOWORK=off
+# 清单文件（自证可覆盖到临时清单；生产不设 ⇒ 恒为仓内 AGENTS.md）。
+AGENTS_FILE="${AGENTS_FILE:-AGENTS.md}"
 
 fail=0
 
@@ -36,13 +40,107 @@ note() {
 
 # ── 清单解析：从 AGENTS.md 取两个封闭集合 ────────────────────────────────
 # 契约面行以「契约面（生产代码）：」开头；判据套件面行以
-# 「判据套件面（测试代码额外允许）：」开头。集合成员是反引号包裹的包名。
+# 「判据套件面（测试代码额外允许）：」开头。集合成员 = marker 之后**紧邻**的
+# 连续反引号包名串；其后若接说明性注解，注解里的包名不算成员。
 parse_faces() {
-  local marker=$1 line
+  local marker=$1 line rest
   line=$(grep -F "${marker}" "${AGENTS_FILE}" | head -1 || true)
   [ -n "${line}" ] || return 1
-  printf '%s\n' "${line}" | grep -oE '`[A-Za-z0-9_./-]+`' | tr -d '`' | sort -u | tr '\n' ' '
+  rest=${line#*"${marker}"}
+  printf '%s\n' "${rest}" \
+    | grep -oE '^ *(`[A-Za-z0-9_./-]+`)( +`[A-Za-z0-9_./-]+`)*' \
+    | grep -oE '`[A-Za-z0-9_./-]+`' \
+    | tr -d '`' | sort -u | tr '\n' ' '
 }
+
+# 集合差：a 中有、b 中没有的成员。
+diff_set() {
+  local a=$1 b=$2 x
+  for x in ${a}; do
+    case " ${b} " in
+      *" ${x} "*) ;;
+      *) printf '%s\n' "${x}" ;;
+    esac
+  done
+}
+
+# ── 自证（--selftest / 每次判定前自动跑）：证明本判据仍能判红 ─────────────
+#
+# 为什么必须有：判据本体刚被改过（清单解析口径）。没有自证的门禁 = 没人证明
+# 过它能判红 ⇒ 它可能一直绿着而无人发现。纪律：**先自证、再收口** —— 自证放在
+# 「主判定红 ⇒ exit 1」之前，否则最需要自证的时候（真红）自证根本执行不到。
+#
+# 做法：**驱动真实脚本**（子进程 + 注入清单文件与依赖面），不在本文件里重写一份
+# 判定逻辑（重写 ⇒ 被测代码压根没被执行 ⇒ 自证自身失效）。
+# 断言双判据（macOS bash 3.2 上「只看退出码」会假绿）：
+#   ① 输出里不许有错误痕迹（✗ / 判红 / Traceback）；
+#   ② 必须出现成功标记（正向断言比黑名单可靠）。
+selftest_case() {
+  local name="$1" want_rc="$2" want_str="$3" manifest="$4" prod="$5" test="$6"
+  local dir out rc
+  dir=$(mktemp -d "${TMPDIR:-/tmp}/kernel-faces-selftest.XXXXXX") || return 1
+  printf '%s\n' "${manifest}" > "${dir}/AGENTS.md"
+  out=$(AGENTS_FILE="${dir}/AGENTS.md" \
+        KERNEL_FACES_PROD="${prod}" \
+        KERNEL_FACES_TEST="${test}" \
+        bash "${SELF_DIR}/check-kernel-import-faces.sh" --selftest-case 2>&1)
+  rc=$?
+  rm -rf "${dir}"
+  if [ "${rc}" != "${want_rc}" ]; then
+    echo "✗ 自证用例 ${name}：退出码 ${rc}，期望 ${want_rc}"
+    printf '%s\n' "${out}" | sed 's/^/    /'
+    return 1
+  fi
+  if ! printf '%s\n' "${out}" | grep -qF "${want_str}"; then
+    echo "✗ 自证用例 ${name}：输出缺期望标记「${want_str}」"
+    printf '%s\n' "${out}" | sed 's/^/    /'
+    return 1
+  fi
+  if [ "${want_rc}" = "0" ] && printf '%s\n' "${out}" | grep -qE '✗|判红|Traceback'; then
+    echo "✗ 自证用例 ${name}：期望通过但输出里有错误痕迹"
+    printf '%s\n' "${out}" | sed 's/^/    /'
+    return 1
+  fi
+  echo "✅ 自证用例 ${name} 通过（退出码 ${rc}，命中「${want_str}」）"
+  return 0
+}
+
+selftest_run() {
+  local rc=0
+  # 用例 ①：注解里的包名不算清单成员（本次修复的判据本体）
+  selftest_case "注解不计成员" 0 "✅ kernel 契约面门禁通过" \
+'  - 契约面（生产代码）：`alpha` `beta`
+  - 判据套件面（测试代码额外允许）：`gamma` `delta`（`zeta` 已于 upstream#1 改指 other 上游，不再消费 kernel 侧）' \
+    "alpha beta" "alpha beta gamma delta" || rc=1
+  # 用例 ②：清单里有、实际没人用 ⇒ 必须判红（清单过时）
+  selftest_case "清单过时判红" 1 "清单过时" \
+'  - 契约面（生产代码）：`alpha` `beta`
+  - 判据套件面（测试代码额外允许）：`gamma` `zeta`' \
+    "alpha beta" "alpha beta gamma" || rc=1
+  # 用例 ③：实际 import 落在清单外 ⇒ 必须判红（越界）
+  selftest_case "越界判红" 1 "越界" \
+'  - 契约面（生产代码）：`alpha` `beta`
+  - 判据套件面（测试代码额外允许）：`gamma` `delta`' \
+    "alpha beta" "alpha beta gamma delta ghost" || rc=1
+  return ${rc}
+}
+
+case "${1:-}" in
+  --selftest)
+    selftest_run
+    exit $?
+    ;;
+  --selftest-case)
+    : # 自证注入的子调用：跳过自证本身，直接跑主判定
+    ;;
+  *)
+    # 先自证、再收口：自证不过 ⇒ 不许继续报绿（否则最需要自证时自证跑不到）。
+    if ! selftest_run; then
+      echo "kernel 契约面门禁：自证未过 ⇒ 不判绿（判据可能已失去牙齿）"
+      exit 1
+    fi
+    ;;
+esac
 
 contract_faces=$(parse_faces '契约面（生产代码）：' || true)
 suite_faces=$(parse_faces '判据套件面（测试代码额外允许）：' || true)
@@ -57,34 +155,31 @@ fi
 # ── 实际 import 面 ───────────────────────────────────────────────────────
 # 生产面 = 包自身的 Imports；测试面 = 测试变体的 TestImports ∪ XTestImports。
 # 「判据套件面」判的是**测试面减去生产面**的差集——那才是测试额外引入的包。
+#
+# 自证注入点：生产不设 KERNEL_FACES_PROD / KERNEL_FACES_TEST ⇒ 恒走真 go list。
 prod_faces=""
 test_faces=""
-for pkg in ${SCOPED_PKGS}; do
-  if ! out=$(go list -f '{{range .Imports}}{{println .}}{{end}}' "${pkg}" 2>&1); then
-    note "go list ${pkg} 失败——判据跑不起来不许报绿："
-    printf '%s\n' "${out}" | head -5
-    continue
-  fi
-  prod_faces="${prod_faces} $(printf '%s\n' "${out}" | grep -F "${KERNEL_PREFIX}" | sed "s|${KERNEL_PREFIX}||" | sort -u | tr '\n' ' ')"
+if [ -n "${KERNEL_FACES_PROD:-}${KERNEL_FACES_TEST:-}" ]; then
+  prod_faces="${KERNEL_FACES_PROD:-}"
+  test_faces="${KERNEL_FACES_TEST:-}"
+  echo "ℹ️ 依赖面为**注入值**（自证模式）——非真实 import 面"
+else
+  for pkg in ${SCOPED_PKGS}; do
+    if ! out=$(go list -f '{{range .Imports}}{{println .}}{{end}}' "${pkg}" 2>&1); then
+      note "go list ${pkg} 失败——判据跑不起来不许报绿："
+      printf '%s\n' "${out}" | head -5
+      continue
+    fi
+    prod_faces="${prod_faces} $(printf '%s\n' "${out}" | grep -F "${KERNEL_PREFIX}" | sed "s|${KERNEL_PREFIX}||" | sort -u | tr '\n' ' ')"
 
-  if ! out=$(go list -f '{{range .TestImports}}{{println .}}{{end}}{{range .XTestImports}}{{println .}}{{end}}' -test "${pkg}" 2>&1); then
-    note "go list -test ${pkg} 失败——判据跑不起来不许报绿："
-    printf '%s\n' "${out}" | head -5
-    continue
-  fi
-  test_faces="${test_faces} $(printf '%s\n' "${out}" | grep -F "${KERNEL_PREFIX}" | sed "s|${KERNEL_PREFIX}||" | sort -u | tr '\n' ' ')"
-done
-
-# 集合差：a 中有、b 中没有的成员。
-diff_set() {
-  local a=$1 b=$2 x
-  for x in ${a}; do
-    case " ${b} " in
-      *" ${x} "*) ;;
-      *) printf '%s\n' "${x}" ;;
-    esac
+    if ! out=$(go list -f '{{range .TestImports}}{{println .}}{{end}}{{range .XTestImports}}{{println .}}{{end}}' -test "${pkg}" 2>&1); then
+      note "go list -test ${pkg} 失败——判据跑不起来不许报绿："
+      printf '%s\n' "${out}" | head -5
+      continue
+    fi
+    test_faces="${test_faces} $(printf '%s\n' "${out}" | grep -F "${KERNEL_PREFIX}" | sed "s|${KERNEL_PREFIX}||" | sort -u | tr '\n' ' ')"
   done
-}
+fi
 
 prod_list=$(printf '%s\n' ${prod_faces} | sort -u | tr '\n' ' ')
 test_list=$(printf '%s\n' ${test_faces} | sort -u | tr '\n' ' ')

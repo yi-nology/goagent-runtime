@@ -44,6 +44,22 @@ Refs: yi-nology/goagent-runtime 主干 CI 红仓修复
 - 分支 build/oekit-floors-20261213
 
 
+- 文档(release)：v0.21.2 发版准备——kernel 契约面门禁清单解析口径修复（#242）+ backend 改指 guardx 上游（#241）+ 六仓依赖地板抬到 @latest（#240）
+
+- CHANGELOG.md：新增 v0.21.2 段（由家族工具 matrix-tools/scripts/gen_changelogs.py
+  --next-version v0.21.2 生成，本地以覆盖级判据自检 ✓）；
+- site/src/reference/releases.md：新增 v0.21.2 行；
+- site/src/.vuepress/public/llms.txt：已发布版本计数 34 → 35，最新 v0.21.2。
+本版内容（v0.21.1..main 三个提交）：
+- #242 修复(ci)：kernel 契约面门禁的清单解析口径——注解里的包名不再算清单成员
+  （主干 CI 红仓修复：清单解析把 AGENTS.md 的说明性注解当成清单成员 ⇒
+  判据 ④「清单过时」判红；改法 + 内置 --selftest 自证，变异自证确认判据有牙齿）；
+- #241 重构(backend)：44 文件改指 guardx/backend 上游（kernel#658），
+  kernel 侧 backend 门面自此零外部消费方；
+- #240 杂务(deps)：追平 oekit 依赖地板到 @latest。
+Refs yi-nology/goagent-runtime#240 yi-nology/goagent-runtime#241 yi-nology/goagent-runtime#242
+
+
 ## [v0.21.1] — 2026-12-13
 
 ### 修复(cluster)：Pending 读挂起态改走 Resume——竞争窗口下不再把空串用户消息写进会话（#235）

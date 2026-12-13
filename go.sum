@@ -31,12 +31,12 @@ github.com/oagentkit/promptx v0.12.1 h1:7+ToMQnFNWea71/eSHM9zw+QJly0u8QpHf20QRRQ
 github.com/oagentkit/promptx v0.12.1/go.mod h1:+sniD2wsfSCaCFj4GlERFkmz2iK/kTol4J0/UkNuLLk=
 github.com/oagentkit/tools v0.20.1 h1:3petH6lWQ60YJ+vJ8pyVPBJbkPaY1Ki0kRrIxJ+jfHk=
 github.com/oagentkit/tools v0.20.1/go.mod h1:TY25jWetqIpNi0t1mB5M3t8JOQ1SxTdxlCCYhOXlCbc=
-github.com/oekit/concurrency v0.49.0 h1:XlDb82+TUGFQOX3/poV9PZ2dWljbSzKo/ttrQ8N4Gbs=
-github.com/oekit/concurrency v0.49.0/go.mod h1:EAmYFG2rJEKx511MPHNyBy3kfMdOfOZxTyBb9I8zhj0=
+github.com/oekit/concurrency v0.51.0 h1:vwUtCrobOE482iIRe7rJD8HfpHVAPNrQZREkUmvlfU0=
+github.com/oekit/concurrency v0.51.0/go.mod h1:BEOIgbO6mPEruWFZuBTnwegUAf81maMILfwQMbG7SSM=
 github.com/oekit/logx v0.15.1 h1:Z/VySW7bvXfi4QEHnIaiUUcChzcq2t2F8RIaHJPLu2U=
 github.com/oekit/logx v0.15.1/go.mod h1:aIxiaegg9jzyvXhGXNcjq7ljAdVC2ERUCHqGN+thui0=
-github.com/oekit/pkg v0.80.1 h1:ytOheBMX/Pzx3qAKWGaPRqFZ3shYP5KcsDx/oZV0wg0=
-github.com/oekit/pkg v0.80.1/go.mod h1:Cr6sJpBX2a0gAIgLa32+NY69h/UZtuN6L1ZdXtP9upo=
+github.com/oekit/pkg v0.82.0 h1:9RKfC0nCadF9Ltvfjn+f+6LuSnF87HzOJiJlNtfjOnk=
+github.com/oekit/pkg v0.82.0/go.mod h1:Cr6sJpBX2a0gAIgLa32+NY69h/UZtuN6L1ZdXtP9upo=
 github.com/oekit/workflow v0.11.7 h1:fW7D0Dk0wwtvRiqOxazB7MPZW6l1HjYKDcHSxtlwSy0=
 github.com/oekit/workflow v0.11.7/go.mod h1:MTC9GVHG6Yy5xVnmVM8bvwb1NwLtXZi4LCctSL2/IJ8=
 github.com/pmezard/go-difflib v1.0.0 h1:4DBwDE0NGyQoBHbLQYPwSUPoCMWR5BEzIk/f1lZbAQM=

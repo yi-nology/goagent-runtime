@@ -2,6 +2,48 @@
 
 > 本文件由 `matrix-tools/scripts/gen_changelogs.py` 从 git 历史生成，按 tag 切段、取每段内的 conventional commit 渲染。
 
+## [v0.21.2] — 2026-12-14
+
+### 修复(ci)：kernel 契约面门禁的清单解析口径——注解里的包名不再算清单成员
+
+主干 CI 自 2026-12-13 起判红（run 49070144710 / 49057256834），根因是 PR #241
+（44 文件改指 guardx/backend 上游）更新了 AGENTS.md 的判据套件面清单，但注解
+里仍留着反引号包名 `backend`：
+    - 判据套件面（测试代码额外允许）：`artifact` ... `taskboard/boardtest`
+      （`backend` 已于 kernel#658 改指 guardx 上游，不再消费 kernel 侧）
+门禁 parse_faces 原口径是「把整行的反引号全收进来」⇒ 注解里的 `backend` 被
+当成清单成员 ⇒ 判据 ④「清单里有、实际没人用的 kernel 包」判红（实际 import 面
+里已无 backend，判红本身没错，错的是清单解析把注解当成了清单）。
+改法：清单 = marker 之后**紧邻**的那串连续反引号包名；其后的说明性注解不再
+计入清单。生产面/测试面的取法与四个判据（越界 / 过时四条）一字未改。
+自证（本次新增，判据本体被改过 ⇒ 必须证明它仍有牙齿）：
+- 脚本内置 --selftest，三条用例驱动**真实脚本**（子进程 + 注入清单文件与依赖面，
+  不是另写一份判定逻辑）：① 注解里的包名不算成员 ⇒ 绿；② 清单过时 ⇒ 红；
+  ③ 越界 ⇒ 红。断言双判据（不许有错误痕迹 + 必须出现成功标记），
+  因为 macOS bash 3.2 上只看退出码会假绿。
+- 顺序固定：**先自证、再收口**——自证放在主判定之前，否则真红时自证根本执行不到。
+- 变异自证：把解析口径改回「整行抓反引号」⇒ 自证用例 ① 转红 ⇒ 证明判据有牙齿。
+CI 侧无需改动（自证在脚本内自动跑，不新增 job ⇒ 不触发 required checks 自锁）。
+Refs: yi-nology/goagent-runtime 主干 CI 红仓修复
+
+### 重构(backend)：44 文件改指 guardx/backend 上游——kernel 门面只服务过渡期（kernel#658）
+
+- import 全量切换:github.com/yi-nology/goagent-kernel/backend →
+  github.com/oagentkit/guardx/backend(含 kernelbackend 别名形态,符号引用零改动)
+- 地板:kernel v0.99.3 → v0.100.1(runner.Requirements.MinIsolation 随 kernel
+  PR #744 改指上游,类型跨边界须同版对齐)、guardx v0.33.1 → v0.34.0(backend
+  子包宿主)、x/sys v0.50.0 → v0.51.0(传递)
+- 类型经门面别名编译期同一 ⇒ 切换是纯 import 路径变更,零语义差异
+- kernel 侧 backend 门面自此零外部消费方,按 A1 模板可在下一 minor 拆除
+- make check 全绿(vet/errcheck/test/deps)
+
+- 杂务(deps)：追平 oekit 依赖地板到 @latest
+
+- 对 go.mod 中全部 github.com/oekit/... require 执行 GOPROXY=direct go get @latest
+- GOPROXY=direct go mod tidy + go build ./... + go test ./... 全绿（含嵌套 go.mod）
+- 分支 build/oekit-floors-20261213
+
+
 ## [v0.21.1] — 2026-12-13
 
 ### 修复(cluster)：Pending 读挂起态改走 Resume——竞争窗口下不再把空串用户消息写进会话（#235）

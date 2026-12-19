@@ -102,7 +102,7 @@ title: 机器事实（包 × 依赖 × 能力）
 | `github.com/oagentkit/promptx` | `v0.12.1` | 直接 |
 | `github.com/oagentkit/tools` | `v0.21.0` | 直接 |
 | `github.com/oekit/concurrency` | `v0.51.0` | 直接 |
-| `github.com/oekit/pkg` | `v0.82.0` | 直接 |
+| `github.com/oekit/pkg` | `v0.84.0` | 直接 |
 | `github.com/oekit/workflow` | `v0.11.7` | 直接 |
 | `github.com/yi-nology/goagent-kernel` | `v0.100.1` | 直接 |
 | `modernc.org/sqlite` | `v1.64.0` | 直接 |

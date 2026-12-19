@@ -13,7 +13,7 @@ require (
 	github.com/aws/aws-sdk-go-v2/credentials v1.21.11
 	github.com/aws/aws-sdk-go-v2/service/s3 v1.118.1
 	github.com/aws/smithy-go v1.30.0
-	github.com/oekit/pkg v0.82.0
+	github.com/oekit/pkg v0.84.0
 	github.com/yi-nology/goagent-kernel v0.99.3
 	github.com/yi-nology/goagent-runtime v0.12.0
 )

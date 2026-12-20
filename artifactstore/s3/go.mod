@@ -32,5 +32,5 @@ require (
 	github.com/aws/aws-sdk-go-v2/service/sso v1.41.2 // indirect
 	github.com/aws/aws-sdk-go-v2/service/ssooidc v1.46.2 // indirect
 	github.com/aws/aws-sdk-go-v2/service/sts v1.57.2 // indirect
-	github.com/oekit/concurrency v0.51.0 // indirect
+	github.com/oekit/concurrency v0.52.0 // indirect
 )

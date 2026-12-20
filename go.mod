@@ -9,7 +9,7 @@ require (
 	github.com/oagentkit/obs v0.12.0
 	github.com/oagentkit/promptx v0.12.1
 	github.com/oagentkit/tools v0.21.0
-	github.com/oekit/concurrency v0.51.0
+	github.com/oekit/concurrency v0.52.0
 	github.com/oekit/pkg v0.85.0
 	github.com/oekit/workflow v0.11.7
 	github.com/yi-nology/goagent-kernel v0.101.0

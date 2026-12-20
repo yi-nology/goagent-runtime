@@ -144,7 +144,9 @@ func (e *Engine) runNode(ctx context.Context, st *runState, id string) error {
 	// 条件分支走 oekit/workflow 的 SwitchFlow（控制流力学组合点）：
 	// run / skip / error 三条分支，判定函数只做判定。
 	var condErr error
-	sw := oekitflow.NewSwitch(func(ctx context.Context) string {
+	// workflow v0.12.0 BREAKING：NewSwitch 构造期拒 nil 改为 (flow, error) 双返回
+	// （switchFunc 为非 nil 字面量，error 分支不可达但契约必须处理）。
+	sw, serr := oekitflow.NewSwitch(func(ctx context.Context) string {
 		run, werr := evalWhen(n.When, ctx, in)
 		if werr != nil {
 			condErr = werr
@@ -155,6 +157,9 @@ func (e *Engine) runNode(ctx context.Context, st *runState, id string) error {
 		}
 		return "run"
 	})
+	if serr != nil {
+		return serr
+	}
 	sw.Case("run", runnableFunc(func(ctx context.Context) error {
 		return e.runAttempts(ctx, st, n, in)
 	}))

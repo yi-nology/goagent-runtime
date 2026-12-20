@@ -2,6 +2,245 @@
 
 > 本文件由 `matrix-tools/scripts/gen_changelogs.py` 从 git 历史生成，按 tag 切段、取每段内的 conventional commit 渲染。
 
+## [v0.21.3] — 2026-12-20
+
+### 新增(deploy)：Kubernetes 部署形态参考——控制面多副本 + 远程执行机 + PDB + HPA（runtime#180）
+
+- deploy/k8s/：cluster 多副本 Deployment（terminationGracePeriodSeconds >
+  租约 TTL，对接 CloseGraceful 排空）+ worker 拉取式执行机（能力标签声明）
+  + PDB（接管窗口安全下限）+ HPA 模板（队列深度/InFlight/认领等待三信号，
+  非 CPU；缩容窗口放宽给排空留时）
+- README：SIGTERM→CloseGraceful 最小接线骨架 + 伸缩信号表 + 能力标签→
+  节点池映射样例 + 诚实验证边界（离线结构校验；schema/滚动/排空实测待
+  集群可达轮次）
+- 参考实现定位：宿主抄它不 import 它（ADR-0006 同款）；判据本体在
+  cluster/taskboard（#86 已落）
+Refs #180
+
+### 新增(externalharness)：真二进制验收矩阵 + 门禁（runtime#174）
+
+把「纸面兼容矩阵」推进为**可机械校验的六维度验收矩阵**：执行 / 流式 /
+续跑 / 取消 / 沙箱 / 对账 × 通用 CLI / Codex / Claude Code / OpenCode。
+矩阵（docs/EXTERNAL-HARNESS.md §4）每格只有两种形态：
+- 用例指针（必须同时标证据等级：真二进制 / 真进程 / 协议面 / 接缝面）；
+- 显式 Unsupported（必须写原因）。
+**证据等级就是裁决**——没有真二进制证据的格子不许升 ✅，协议面 / 接缝面
+与真二进制在表里一眼可分，纸面支持无处藏。
+新增交付物：
+- externalharness/claude_real_test.go：Claude Code 真二进制健康探测。
+  未安装即 t.Skip 并打印起法（不伪造「已验证」）；只跑版本 / 健康探测，
+  **不发模型请求**；协议未验证 ⇒ Build/Parse 一律报错，绝不伪造解析成功。
+- scripts/check-harness-matrix.sh：矩阵门禁。逐格判「指针 + 证据等级」或
+  「Unsupported + 原因」→ 核指针指向的测试函数真实存在 → 核真机起法写进
+  文档；判据跑不起来（文档缺失 / 表解析不出）同样判红。带 --selftest：
+  造好样例与 5 个坏样例（空格子 / 假指针 / Unsupported 缺原因 / 缺证据
+  等级 / 缺维度行）自证判红，临时文件落在 mktemp 目录、跑完即删、仓内零残留。
+- .github/workflows/ci.yml：接到既有 test 作业尾部（**加 step 不加 job**，
+  避免 required checks 自锁）。
+矩阵里的真实结论（不拿合成事件冒充真机）：
+- 通用 CLI 执行格是唯一「真二进制」格（sh + python3 真子进程）；
+- Codex / Claude Code 的真二进制验收目前只有版本与健康探测过了真机；真实
+  模型调用（执行 / 流式 / 续跑 / 取消）需宿主凭证与外网 ⇒ 本仓 CI 不做，
+  相应格如实标 Unsupported；
+- OpenCode 本机无真二进制、无协议适配器 ⇒ 整行 Unsupported；
+- 取消 / 对账 / 沙箱 的语义属 Executor 与容器 Runner 面（与执行体无关），
+  按此标注证据等级，不把接缝面说成真机。
+#175 的 Workspace / Artifact / 控制面闸联合故障矩阵已由 PR #191 合并进
+main（commit fb70888，issue 已关闭）：四格（每格真 PG + 内存对照）——
+Gate 恢复 × workspace Reattach 竞争耗尽 / 控制面 RerunFrom × 产物记录读
+失败 fail-closed / Rerun × 控制指令陈旧 rejected_stale / 三者同拍叠加，
+每格断言终态 + 事件面 + 快照可续跑，并负向断言无 goroutine 泄漏、无静默
+成功。本分支基于 main，天然含该成果，不重复实现。
+
+### 修复(cluster)：等待起点按投递顺序排队——同会话并发投递不再拿到别人的结果
+
+等待起点（本次投递前的事件面水位线）是**每次投递**的属性，而 sessionID 是长期会话身份——同一会话的第 2 轮与第 1 轮共用一个 ID。issue #126。
+病灶：baselines 是**每会话单槽** ⇒ 后一次投递覆盖前一次的起点 ⇒ 先到的等待方从后一轮的起点开始扫，先撞上后一轮的结果——拿到的是别人的结果（fail-open 但答非所问）。WaitSince 只按 sessionID + 事件类型匹配，没有轮次归属。
+改动：
+- cluster/cluster.go baselines 由单槽 map[string]uint64 改为**队列** map[string][]uint64：同会话内第 N 次投递 ↔ 第 N 次等待，一一配对；等待**成功**才消费起点（超时/取消不消费——重试仍从同一起点等，起点是「本轮」的锚）；
+- cluster/cluster.go Submit/Wait/Run 与包注释补边界声明：**同一会话的并发投递不受支持，宿主须按会话串行化投递与等待**（执行侧本就按「一会话一副本」判据，taskboard：进行中 ⇒ ErrTaken）；本单只关等待归属面，不动执行侧语义；
+- cluster/cluster.go Submit 加「未消费等待起点」上限（64）：堆到上限就**响亮拒绝**新的投递（且在投递之前拒，不留「没有等待起点的作业」）——静默丢起点会让那一轮的结果被下一次 Wait 误取。
+未做（issue 建议切片 2，属超单仓范围，待人工定夺）：
+- 未做「投递时铸造 correlation ID 进 Result 事件载荷、Wait 按 ID 过滤」的结构口径：结果事件载荷是**跨仓事件面契约**（pgstore 事件消费方要对账），taskboard.Task 又没有 payload 字段（契约面归 kernel），改它要跨仓对账 + 内核契约评估——本单只做等待归属面的仓内收口，不自行扩大范围；该切片的取舍已在本单的 issue 回执里标记待人工定夺。
+验证：
+- 新增两条回归用例（cluster/pg_cluster_wait_test.go，真 PostgreSQL）：TestClusterWaitRoundAttribution（同会话两轮投递 ⇒ 第一个 Wait 拿第一轮、第二个 Wait 拿第二轮）、TestClusterSubmitRejectsTooManyPendingWaits（未消费的等待起点堆到上限 ⇒ 响亮拒绝新的投递）；
+- 反向验证：把起点登记改回单槽覆盖 ⇒ TestClusterWaitRoundAttribution 转红（第一次等待拿到第二轮的结果：got="第二轮" want="第一轮"），与 issue 描述的「拿到上一轮的结果」同形；还原后转绿；
+- GOWORK=off go vet ./... / go build ./... / go test -race ./... -count=1 全绿（含真 PG 容器）；六个样例全部跑通；
+- 站点生成页按仓内流程重新生成（node site/scripts/gen_reference_pages.mjs——生产代码行数变了，packages.md / llms.txt 必须同步）。
+Refs #126
+
+### 修复(containerbackend)：输出收集面三缺陷——k8s 帧长闸 / 超时输出回收 / 会话面无界声明
+
+containerbackend 的输出收集面有三处不一致与一处无界声明缺口。issue #131。
+1) k8sReadFrame 按线上长度无上限分配（P0）：
+   帧头长度直取线上值后 make([]byte, length) ⇒ 帧错位 / 服务端异常时一个垃圾长度即触发巨分配（OOM/崩溃）；uint64 超 2^63 时 int64 转换翻负，make 直接 panic（makeslice: len out of range）。同文件错误消息路径用 LimitReader(1<<12) 克制作风，读取面同样该有闸。
+   改动：新增 k8sMaxFrameSize（8 MiB）帧长闸 + ErrFrameTooLarge 哨兵；越界按协议错误断链——不分配、不截断（截断会把「坏帧」伪装成「短输出」）；k8sPumpExec 把协议违规**带出原因**（不混成「连接断 = 未收到终态」）。
+2) Docker 一步式墙钟超时丢弃已产出输出：
+   超时分支直接返回 Result{OK:false, Stderr: 墙钟说明}，**不读 logs** ⇒ 超时前容器已产出的 stdout/stderr 全丢，排障现场没了。容器此刻已被 SIGKILL 但还在（本函数返回才 remove）⇒ 日志读得到。
+   改动：超时分支先读 logs 再返回（读日志用脱离取消的 ctx——此刻 ctx 已被墙钟取消，不脱离则请求立刻失败）；容器 stderr 与 stdout 一并带回，墙钟标记留在 Detail["budget_exceeded"]=wall_clock；回收失败不静默，写进 stderr。
+3) 会话面无界缓冲无声明：
+   一步式有 Capable() 如实自报「兜不住输出截断」（要求 MaxBytes 时返回 false），会话面没有等价声明——SessionCall 无 MaxBytes，三份实现都把输出原样累积、原样带回 ⇒ 一条无界输出的命令能把宿主进程内存打爆。
+   改动：containerbackend/session.go 的包注释与 SessionCall 文档补「输出无上限，宿主须自行约束」的边界声明；**不加 MaxBytes 字段**（加了涉及三后端兑现，属另行裁定，issue 边界已声明）。
+验证：
+- 新增回归用例（containerbackend/output_collect_test.go）：TestK8sReadFrameLengthGate（正常帧照读 / 127 形态长度翻负 / 127 形态超上限 / 126 形态不误伤）、TestK8sPumpExecProtocolErrorPropagates（协议违规带出原因）、TestDockerExecWallClockKeepsProducedOutput、TestDockerExecWallClockRecoversStderr；
+- 反向验证：去掉帧长闸 ⇒ 用例 panic（makeslice: len out of range，与 issue 描述的「垃圾长度即巨分配/崩溃」同形）；只回退 docker.go ⇒ 两条超时用例转红（stdout=""，已产出输出丢失）；还原后全绿；
+- GOWORK=off go vet ./... / go build ./... / go test -race ./... -count=1 全绿（含真 PG 容器）；六个样例全部跑通；
+- 站点生成页按仓内流程重新生成（node site/scripts/gen_reference_pages.mjs——生产代码行数变了，packages.md / llms.txt 必须同步）。
+未做：
+- 未给 SessionCall 加 MaxBytes 字段（涉及三后端兑现，属另行裁定——issue 边界）；
+- 未给日志读取（docker.go 的 io.ReadAll）加输出上限：一步式的无界输出由 Capable() 的诚实自报兜着（要求 MaxBytes 时返回 false），本单只补会话面的声明面；
+- 未做真机/真凭据实测：判据面是假引擎 + 合成帧；真 Docker / 真 K8s 集群的行为需真机环境复跑。
+Refs #131
+
+### 修复(bridge/llmchat)：流式工具片段的 index 按调用身份分配——指针 map 是死逻辑
+
+流式工具片段的归并键只有 index（chat.DeltaAggregator 严格按 f.Index 归组，Index<0 的片段被丢弃），而旧实现拿**指针**当 map 键。issue #129。
+病灶：
+- sr.Recv() 每次返回新对象 ⇒ &msg.ToolCalls[i] 逐条新分配 ⇒ map[*schema.ToolCall]int 恒不命中，「命中就复用」的分支是**死逻辑**；
+- 恒不命中之后，Index==nil 的兜底给每片发一个递增新 index ⇒ 同一个逻辑调用被拆成 N 个残缺调用（参数拼不全、ID 丢失）。主流适配（OpenAI/Claude 流式）都填 Index，当前不触发；eino 适配器面不保证所有供应商都填，一旦命中即静默碎片化。
+改动：
+- bridge/llmchat/llmchat.go chatStream：删掉指针 map，index 分配改成三档口径——
+  1. 适配器填了 Index ⇒ 直接用（它就是适配器给的归组键），同时把 ID→index 记进身份表（有的适配器只在首片填 Index、后续片只带 ID，靠这张表归回同一次调用）；
+  2. 没填 Index 但有 ID ⇒ 按**调用身份**归组：同 ID 的片段归同一 index，参数能拼全；
+  3. 既没 Index 也没 ID ⇒ 片段归属不可判定 ⇒ fail-fast 显式报错（「适配器未填 Index/ID，流式工具归并不可靠」），绝不静默碎片化；
+- 兜底 index 不与已见的显式 index 撞号（显式 index 会把兜底计数器顶上去）。
+验证：
+- 新增四条回归用例（bridge/llmchat/llmchat_stream_index_test.go）：TestStreamToolCallNoIndexGroupsByID（同 ID 无 Index ⇒ 归成一次调用、参数拼全）、TestStreamToolCallNoIndexDistinctIDs（不同 ID ⇒ 归成两次、参数不互串）、TestStreamToolCallIndexOnlyOnFirstFragment（只在首片填 Index ⇒ 后续片归回同一次调用）、TestStreamToolCallNoIndexNoIDIsError（无 Index 无 ID ⇒ 显式报错）；
+- 反向验证：还原旧实现 ⇒ 四条全红（同 ID 片段被拆成 2 次、不同 ID 被拆成 3 次、只在首片填 Index 的被拆成 2 次、无 Index 无 ID 不报错）；还原后全绿；
+- bridge 嵌套模块内 go build / go vet / go test 全绿（llmchat、einotool、einochat/convert）；主 module 未受影响（本单只改 bridge 内的文件）；
+- 站点生成页按仓内流程重新生成（node site/scripts/gen_reference_pages.mjs——生产代码行数变了，packages.md / llms.txt 必须同步）。
+未做：
+- 未改归并判据本身（chat.DeltaAggregator 按 Index 归组的规则不动——issue 边界：本单只修片段的 index 分配面）；
+- 未给 bridge 模块引入 oekit/pkg/errors 直接依赖：本文件沿用既有 stdlib errors（bridge/go.mod 里 oekit/pkg 仍是 indirect），错误处理统一由 #125 处置，本单不擅自抬依赖地板；
+- 未做真机/真凭据实测：判据面是合成流替身（eino schema.Pipe），未接真供应商。
+Refs #129
+
+### 修复(cluster)：3 处裸 goroutine 改走 async.GoSafe（#123）
+
+裸 go func 违反本仓门禁「goroutine 走 oekit/concurrency/async.GoSafe，
+不裸 go func」——同仓 containerbackend 多处注释已自书这条门禁，同文件
+cluster/machine.go 的执行槽循环也已用 async.GoSafe，这 3 处是漏网：
+- cluster/machine.go RemoteExecutor.Start 心跳循环：最重的一处——心跳里有
+  真实 DB 调用（租约续期 + 负载自报），裸 goroutine 下一次 panic 直接杀
+  进程，与心跳的设计语义「心跳失败不中断执行，TTL 到点判离线」直接矛盾；
+- cluster/machine.go RemoteExecutor.CloseGraceful 排空等待；
+- cluster/cluster.go Cluster.CloseGraceful 排空等待。
+改法：三处统一 async.GoSafe 包裹（排空等待那段只做 wg.Wait+close，包裹
+零成本）。GoSafe 把 panic 收编上报（观测面留痕），心跳随之退出 ⇒ 不再
+续期 ⇒ TTL 到点判离线：仍是「身份事实回归 DB 时钟裁决」，不伪造在线。
+配套：cluster/goroutine_gate_test.go —— 仓级门禁自证（go/ast 判据，扫整
+仓生产代码，任何 go 语句即红；测试代码不判）。反向验证已做：把心跳改回
+裸 go func ⇒ 用例转红；改回 async.GoSafe ⇒ 用例转绿。
+语义变更：无（纪律对齐切片）。
+
+- 构建：oekit 依赖地板追平——github.com/oekit/logx@v0.16.0（跨 org 地板波）
+- 构建：goagent-runtime 子模块第一方地板追平——artifactstore/s3 与 bridge（跨 org 地板波）
+
+artifactstore/s3：oekit/pkg v0.85.0、goagent-kernel v0.101.0、goagent-runtime v0.21.2；
+bridge：oekit/pkg v0.85.0、goagent-runtime v0.21.2，间接 goagent-kernel v0.101.0。
+两个子模块本地 GOWORK=off go build/test 全绿。
+
+- 构建：依赖地板追平——oekit/pkg@v0.85.0、goagent-kernel@v0.101.0，同步站点参考页
+
+github.com/oekit/pkg v0.84.0 → v0.85.0；github.com/yi-nology/goagent-kernel v0.100.1 → v0.101.0；
+site/data/pitfalls.json kernelFloor 同步抬到 v0.101.0 并重生成 packages.md / pitfalls.md / llms.txt。
+本地 GOWORK=off go build/vet/test 与 gen_reference_pages --check 全绿。
+
+- 构建：oekit 依赖地板追平——github.com/oekit/pkg@v0.84.0（跨 org 地板波 reverse_floors）
+- 构建：kernel 地板追平 v0.90.0（含 CHANGELOG v0.15.0 缺行补齐与站点页同步）
+
+- 杂务(site)：重新生成 reference/packages.md 同步仓库事实
+- 杂务(deps)：三方依赖全量升级到最新（2026-12-20）
+
+- .
+- artifactstore/s3
+- bridge
+由三方依赖升至最新兼容版 + go mod tidy 生成；本地 go build/vet/test 全绿。
+
+- 杂务(site)：gen:reference 重生成（ci.yml 加门禁 step + 修 #192 遗留的生成页漂移）
+
+两处变化，都是生成器的机械投影，不手改：
+- site/src/reference/gates.md：test 作业多了一个 step（外部 Harness 验收
+  矩阵门禁），作业清单随之变化。
+- site/src/reference/packages.md 与 site/src/.vuepress/public/llms.txt：
+  runtime 包生产行数 948 → 949。**这处漂移是 origin/main 上已有的**
+  （PR #192 合并后没重跑生成器），不修的话 site 作业在 main 上本来就是红的。
+生成器口径：node site/scripts/gen_reference_pages.mjs --check → 25 个产物
+与仓库事实同步。
+
+- 杂务(deps)：依赖地板追到最新——github.com/oekit/pkg v0.71.0
+
+| 依赖 | 现地板 | 抬到 |
+|---|---|---|
+| `github.com/oekit/pkg` | `v0.70.1` | `v0.71.0` |
+## 为什么
+矩阵的**发版时刻地板时效**门禁（`verify_tag_floor --ref HEAD`）要求：各仓 HEAD
+（= 下次发版会发出去的内容）的依赖地板，相对那一刻的依赖最新版本，不能已落后。
+oekit 基座与矩阵模块都在高频发版 ⇒ 地板是**跑步机**，落后一格就会判红。
+## 兼容性实测
+本工具在提交前跑完 `go build` / `go vet` / `go test -race -count=1 ./...`（全绿才提交）
+与 `go mod tidy -diff`（无漂移）⇒ 改动**只影响依赖版本**，零行为差异。
+只改 `go.mod` / `go.sum` ⇒ 不需要 CHANGELOG 条目（版本段由下次发版的 `prewrite` 生成）。
+
+
+- 文档(site)：同步 reference 生成页——logx v0.16.0 地板涟漪
+- 文档(site)：同步 reference/packages.md——pkg v0.84.0 引入 distlock/locallock 子包后枚举事实更新
+- 文档(gates)：doc-path 豁免登记 docs/api-surface-v1.0.md（#183 §4 晋级评审产出物，落盘前指路合法）
+- 文档(api)：Stable 晋级路线与 1.0-RC 冻结清单（runtime#183）
+
+- docs/API-STABILIZATION.md：
+  - 晋级判据四条（P1 语义收敛窗口 / P2 契约套件 / P3 真实消费面≥2 /
+    P4 定级理由改写为承诺面）——机械形态逐条给出，缺一即暂缓
+  - 40 包逐包评估：首批候选（artifactstore SPI/storage/pgstore/sqliteadapter，
+    P2/P3 已备）+ 暂缓包全部给不晋级理由（workflow/agentloop/cluster/
+    runtime 语义收敛窗口未起算等）
+  - RC 冻结清单三档：包面（examples/internal 不进）/ 符号面（go doc
+    快照入档，Stable 删改导出即红）/ 数据面（快照格式/PG schema/事件
+    载荷键——与包面判据分立，各自兼容测试钉住）
+  - 发布判据：1.0-RC checklist + GA 一个 minor 等待窗口
+  - Deprecated 政策：替代符号必填（给不出 = 死代码直接删）、一个 minor
+    删除窗口、替代符号存在性判据登记 matrix-tools verifier 侧跟进
+    （执行面归判据主人，本仓不复制）
+- api-lifecycle.yaml 注释登记晋级路线指针（schema 不动，verifier 兼容）
+- 本文件的机器对账点写明：包集对账归 verifier；政策文不受机器管（改前手算）
+
+- 文档(changelog)：预写 v0.14.2 待发版段（等待归属/流式归并/失败口径/输出收集面）
+
+v0.14.1 之后的 4 个巡检修复提交，按家族工具 gen_changelogs.py 生成 v0.14.2 段：
+- #126 cluster: 等待起点按投递顺序排队——同会话并发投递不再拿到别人的结果；
+- #129 bridge/llmchat: 流式工具片段的 index 按调用身份分配——指针 map 是死逻辑；
+- #130 agentloop: 模型失败路径 res.Status 落 failed——与输出契约失败路径同一口径；
+- #131 containerbackend: 输出收集面三缺陷——k8s 帧长闸 / 超时输出回收 / 会话面无界声明。
+CHANGELOG.md 按仓内既有做法只做**插入**（生成器产出的新段落在最前，既有段落与
+手写补充一字未动）；site 的 releases 页与 llms.txt 按生成器同步。
+CHANGELOG 覆盖检查（gen_changelogs.py --check）与 site 生成页检查、链接门禁、
+站点构建均本地跑通。
+
+- 文档(changelog)：预写 v0.14.1 待发版段（预算收场/恢复闸/goroutine 门禁/在途计数）
+
+v0.14.0 之后的 4 个修复提交，按家族工具 gen_changelogs.py 生成 v0.14.1 段：
+- #123 cluster: 3 处裸 goroutine 改走 async.GoSafe（心跳 panic 不再杀进程）；
+- #124 cluster/machine: 在途计数增减对称（一次 panic 不再让执行机永久假满载）；
+- #118 agentloop: 预算收场必须留下可恢复的历史（未答复调用补合成回填）；
+- #119 agentloop: 恢复路径接上预算闸（被额度拒绝的调用不得在恢复时施加）。
+CHANGELOG.md 按仓内既有做法只做**插入**（生成器产出的新段落在最前，既有
+段落与手写补充一字未动）；site 的 releases 页与 llms.txt 按生成器同步。
+CHANGELOG 覆盖检查（gen_changelogs.py --check）与 site 生成页检查、链接
+门禁、站点构建均本地跑通。
+
+- 文档(site)：同步生成页事实（cluster 生产代码行数变化）
+
+site 的「机器事实 / 门禁体系 / 坑速查」三页是生成物（site/scripts/
+gen_reference_pages.mjs），行数快照随仓库事实变。本次 cluster 包生产代码
+行数 1964 → 1970（心跳与两处排空等待改走 async.GoSafe），全仓生产代码
+30046 → 30052 行。
+按仓内既有流程跑 npm run gen:reference 重新生成，未手改生成物内容。
+
+
+- merge main into fix/runtime-126（合入后重跑站点生成器：生产代码行数随合并变化）
+- merge main into fix/runtime-131（合入后重跑站点生成器：生产代码行数随合并变化）
+- merge main into fix/runtime-129（合入后重跑站点生成器：生产代码行数随合并变化）
+
 ## [v0.21.2] — 2026-12-14
 
 ### 修复(ci)：kernel 契约面门禁的清单解析口径——注解里的包名不再算清单成员
@@ -3213,58 +3452,9 @@ kernel 判据把「结果未知」的 Key 硬阻塞（再动即重复施加）�
 
 - 780baa3
 
-### 新增(agentloop)：收尾提示词宿主注入 + 事件发射失败可观测（fixes #3, fixes #2 可观测面）
-
-- 8c24915
-
-### 新增(site)：补齐参考面（CHANGELOG / ADR / llms.txt）+ 导航补本站 llms.txt 与决策记录
-
-- e7b087c
-
-### 新增(site)：主导航统一成 kernel 形状 + 补参考页（机器事实 / 门禁体系 / 坑速查）
-
-- 33622fd
-
 ### 修复(agentloop)：approval.go 补 commit 新签名缺的 res 实参（99160ce 改签名漏改调用点，main 编译红）
 
 - 108c1a8
-
-- 杂务(site)：跟平生成物（agentloop 生产行数随 #2/#3 变更）
-
-8c24915 改了 agentloop/loop.go，生产行数 333 → 359，机器事实页与 llms.txt
-的行数快照随之失效 ⇒ CI「生成页同步校验」判红（site 作业 failure / exit 1）。
-本提交只重新生成这两个产物，未手改生成物：
-- site/src/reference/packages.md
-- site/src/.vuepress/public/llms.txt
-本地校验：gen_reference_pages.mjs --check → OK：13 个生成产物与仓库事实同步；
-npm run build → 自测 + 链接门禁（29 页）+ vuepress 构建（30 页）全绿。
-
-
-- 文档(agents)：会话操作纪律——腐化病防线（报成功≠安全须核盘/单调用块/照抄已验证源/渗盘即洗，bianque 批656 渗盘实录移植）
-
-- 格式(site)：站点三态配色（白 / 暗 / 自动）+ 对齐 kernel 视觉语言 + 首页配套链接行
-
-runtime 站此前跑的是 VuePress 默认调色板（绿品牌色），与 kernel 站那套 GitHub 风
-不是同一种视觉语言 ⇒ 读者在两站之间来回跳，会读成「这是另一个站」。
-改动：
-- 新增 styles/index.scss：与 kernel 站逐值对齐的两套配色板
-  （亮 = GitHub Light 官方值，暗 = kernel 迁站前那套深色），外加 hero /
-  特性卡 / 首页胶囊行的样式；品牌辅色在亮色下压深一档（#58a6ff 在白底上
-  对比度不足）。
-- 新增 components/ThemeModeSwitch.vue：用 VuePress 的公开别名机制
-  （app.pluginApi.hooks.alias）替换主题自带的 VPToggleColorModeButton，
-  给出「跟随系统 / 亮色 / 暗色」三态入口。接的是主题**同一份**存储
-  （localStorage['vuepress-color-scheme']），不是另造一套配色逻辑。
-  为什么必须覆盖：VuePress 2 的原生开关只有两态（亮 ⇄ 暗），
-  「跟随系统」只是**首次访问**时的取值来源，用户手动切过之后就再也回不到。
-- config.ts：colorMode 'auto' + colorModeSwitch true；别名覆盖的 plugins；
-  顶栏加「AI 直读」下拉（站群配套链接，与 kernel 站同一入口同一标题）；
-  theme-color 改为跟随系统明暗（固定一个值总有一半模式对不上）。
-- README.md：首页加压轴横幅 / 安装条 / 配套链接胶囊行（正文链接按本仓
-  链接门禁的纪律自带 base 前缀——原生 <a> 不加工 base，子路径部署下 404）。
-验证：npm run build 全绿（含站点内部链接门禁：18 个页面）；浏览器实测三态
-往返（auto → light → dark）与 ArchDiagram 自身的 --ad-* 配色同步切换。
-
 
 ## [v0.4.2] — 2026-11-23
 

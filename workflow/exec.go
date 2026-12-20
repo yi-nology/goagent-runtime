@@ -160,15 +160,24 @@ func (e *Engine) runNode(ctx context.Context, st *runState, id string) error {
 	if serr != nil {
 		return serr
 	}
-	sw.Case("run", runnableFunc(func(ctx context.Context) error {
+	// workflow v0.12.0 BREAKING：Case 亦升 (flow, error) 双返回（nil runnable/重复
+	// key 构造期报错）——三处分支注册字面量非 nil 且 key 互异，error 不可达，
+	// 但契约必须接住（runtime#228 errcheck 门禁）。
+	if _, cerr := sw.Case("run", runnableFunc(func(ctx context.Context) error {
 		return e.runAttempts(ctx, st, n, in)
-	}))
-	sw.Case("skip", runnableFunc(func(context.Context) error {
+	})); cerr != nil {
+		return cerr
+	}
+	if _, cerr := sw.Case("skip", runnableFunc(func(context.Context) error {
 		return e.recordSkipped(ctx, st, n, "条件为 false")
-	}))
-	sw.Case("error", runnableFunc(func(context.Context) error {
+	})); cerr != nil {
+		return cerr
+	}
+	if _, cerr := sw.Case("error", runnableFunc(func(context.Context) error {
 		return e.abortOrSkip(ctx, st, n, e.nextAttempt(st, n), condErr)
-	}))
+	})); cerr != nil {
+		return cerr
+	}
 	return sw.Run(ctx)
 }
 

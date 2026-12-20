@@ -11,6 +11,7 @@ title: 版本记录
 
 | 版本 | 日期 | 主题 |
 |---|---|---|
+| `v0.21.3` | 2026-12-20 | 新增(deploy)：Kubernetes 部署形态参考——控制面多副本 + 远程执行机 + PDB + HPA（runtime#180） |
 | `v0.21.2` | 2026-12-14 | 修复(ci)：kernel 契约面门禁的清单解析口径——注解里的包名不再算清单成员 |
 | `v0.21.1` | 2026-12-13 | 修复(cluster)：Pending 读挂起态改走 Resume——竞争窗口下不再把空串用户消息写进会话（#235） |
 | `v0.21.0` | 2026-12-12 | 新增(pgstore+sqliteadapter)：快照存储逐字保真 SchemaVersion，五个 StoreCAS 接入点接 sidetest.RunCAS（#229） |

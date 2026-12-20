@@ -42,8 +42,8 @@ require (
 	github.com/oagentkit/agent v0.18.3 // indirect
 	github.com/oagentkit/guardx v0.34.0 // indirect
 	github.com/oagentkit/textx v0.16.0 // indirect
-	github.com/oekit/concurrency v0.51.0 // indirect
-	github.com/oekit/logx v0.15.1 // indirect
+	github.com/oekit/concurrency v0.52.0 // indirect
+	github.com/oekit/logx v0.16.0 // indirect
 	github.com/pelletier/go-toml/v2 v2.4.3 // indirect
 	github.com/pkg/errors v0.9.1 // indirect
 	github.com/sirupsen/logrus v1.10.2 // indirect

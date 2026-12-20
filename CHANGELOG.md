@@ -2,6 +2,11 @@
 
 > 本文件由 `matrix-tools/scripts/gen_changelogs.py` 从 git 历史生成，按 tag 切段、取每段内的 conventional commit 渲染。
 
+## [v0.21.3] — 2026-12-20
+
+- build: oekit 依赖地板追平——workflow **v0.12.0**（跨 org 地板波）+ **BREAKING 迁移**：NewSwitch/Case 构造期拒 nil 升 (flow, error) 双返回——workflow/exec.go 单调用点补错误处理（switchFunc/三处 Case 字面量均非 nil，error 分支不可达但契约必须处理）；站点生成页重同步（packages.md/llms.txt）。go build + workflow 包测试 + errcheck 门禁 + 生成页 --check 全绿。
+
+
 ## [v0.21.2] — 2026-12-14
 
 ### 修复(ci)：kernel 契约面门禁的清单解析口径——注解里的包名不再算清单成员

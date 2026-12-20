@@ -144,7 +144,9 @@ func (e *Engine) runNode(ctx context.Context, st *runState, id string) error {
 	// 条件分支走 oekit/workflow 的 SwitchFlow（控制流力学组合点）：
 	// run / skip / error 三条分支，判定函数只做判定。
 	var condErr error
-	sw := oekitflow.NewSwitch(func(ctx context.Context) string {
+	// workflow v0.12.0 BREAKING：NewSwitch 构造期拒 nil 改为 (flow, error) 双返回
+	// （switchFunc 为非 nil 字面量，error 分支不可达但契约必须处理）。
+	sw, serr := oekitflow.NewSwitch(func(ctx context.Context) string {
 		run, werr := evalWhen(n.When, ctx, in)
 		if werr != nil {
 			condErr = werr
@@ -155,15 +157,27 @@ func (e *Engine) runNode(ctx context.Context, st *runState, id string) error {
 		}
 		return "run"
 	})
-	sw.Case("run", runnableFunc(func(ctx context.Context) error {
+	if serr != nil {
+		return serr
+	}
+	// workflow v0.12.0 BREAKING：Case 亦升 (flow, error) 双返回（nil runnable/重复
+	// key 构造期报错）——三处分支注册字面量非 nil 且 key 互异，error 不可达，
+	// 但契约必须接住（runtime#228 errcheck 门禁）。
+	if _, cerr := sw.Case("run", runnableFunc(func(ctx context.Context) error {
 		return e.runAttempts(ctx, st, n, in)
-	}))
-	sw.Case("skip", runnableFunc(func(context.Context) error {
+	})); cerr != nil {
+		return cerr
+	}
+	if _, cerr := sw.Case("skip", runnableFunc(func(context.Context) error {
 		return e.recordSkipped(ctx, st, n, "条件为 false")
-	}))
-	sw.Case("error", runnableFunc(func(context.Context) error {
+	})); cerr != nil {
+		return cerr
+	}
+	if _, cerr := sw.Case("error", runnableFunc(func(context.Context) error {
 		return e.abortOrSkip(ctx, st, n, e.nextAttempt(st, n), condErr)
-	}))
+	})); cerr != nil {
+		return cerr
+	}
 	return sw.Run(ctx)
 }
 

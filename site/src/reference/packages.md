@@ -110,18 +110,18 @@ title: 机器事实（包 × 依赖 × 能力）
 | `github.com/google/uuid` | `v1.6.0` | 间接 |
 | `github.com/jackc/pgpassfile` | `v1.0.0` | 间接 |
 | `github.com/jackc/pgservicefile` | `v0.0.0-20240606120523-5a60cdf6a761` | 间接 |
-| `github.com/jackc/puddle/v2` | `v2.2.3` | 间接 |
+| `github.com/jackc/puddle/v2` | `v2.2.4` | 间接 |
 | `github.com/mattn/go-isatty` | `v0.0.24` | 间接 |
-| `github.com/ncruces/go-strftime` | `v1.1.0` | 间接 |
+| `github.com/ncruces/go-strftime` | `v1.2.2` | 间接 |
 | `github.com/oekit/logx` | `v0.15.1` | 间接 |
 | `github.com/remyoudompheng/bigfft` | `v0.0.0-20230129092748-24d4a6f8daec` | 间接 |
 | `golang.org/x/sync` | `v0.25.0` | 间接 |
 | `golang.org/x/sys` | `v0.51.0` | 间接 |
-| `golang.org/x/text` | `v0.44.0` | 间接 |
+| `golang.org/x/text` | `v0.45.0` | 间接 |
 | `golang.org/x/time` | `v0.16.0` | 间接 |
-| `modernc.org/libc` | `v1.80.1` | 间接 |
+| `modernc.org/libc` | `v1.83.3` | 间接 |
 | `modernc.org/mathutil` | `v1.7.1` | 间接 |
-| `modernc.org/memory` | `v1.12.1` | 间接 |
+| `modernc.org/memory` | `v1.13.2` | 间接 |
 
 ## 底座
 

@@ -113,7 +113,7 @@ title: 机器事实（包 × 依赖 × 能力）
 | `github.com/jackc/puddle/v2` | `v2.2.4` | 间接 |
 | `github.com/mattn/go-isatty` | `v0.0.24` | 间接 |
 | `github.com/ncruces/go-strftime` | `v1.2.2` | 间接 |
-| `github.com/oekit/logx` | `v0.15.1` | 间接 |
+| `github.com/oekit/logx` | `v0.16.0` | 间接 |
 | `github.com/remyoudompheng/bigfft` | `v0.0.0-20230129092748-24d4a6f8daec` | 间接 |
 | `golang.org/x/sync` | `v0.25.0` | 间接 |
 | `golang.org/x/sys` | `v0.51.0` | 间接 |

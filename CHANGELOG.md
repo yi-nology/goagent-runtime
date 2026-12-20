@@ -52,6 +52,10 @@ Gate 恢复 × workspace Reattach 竞争耗尽 / 控制面 RerunFrom × 产物�
 每格断言终态 + 事件面 + 快照可续跑，并负向断言无 goroutine 泄漏、无静默
 成功。本分支基于 main，天然含该成果，不重复实现。
 
+### 修复：workflow v0.12.0 迁移补全——Case 双返回接住（errcheck 门禁）+ 站点生成页重同步
+
+- 76c2a81
+
 ### 修复(cluster)：等待起点按投递顺序排队——同会话并发投递不再拿到别人的结果
 
 等待起点（本次投递前的事件面水位线）是**每次投递**的属性，而 sessionID 是长期会话身份——同一会话的第 2 轮与第 1 轮共用一个 ID。issue #126。
@@ -133,6 +137,12 @@ cluster/machine.go 的执行槽循环也已用 async.GoSafe，这 3 处是漏网
 裸 go func ⇒ 用例转红；改回 async.GoSafe ⇒ 用例转绿。
 语义变更：无（纪律对齐切片）。
 
+- 构建：oekit 依赖地板追平——workflow@v0.12.0（跨 org 地板波 reverse_floors）
+
+workflow v0.12.0 BREAKING 迁移：NewSwitch 构造期拒 nil 改 (flow, error) 双返回——
+exec.go 单调用点补错误处理（switchFunc 为非 nil 字面量，error 分支不可达但契约必须处理）。
+
+- 构建：oekit 依赖地板追平——github.com/oekit/concurrency@v0.52.0（跨 org 地板波 reverse_floors）
 - 构建：oekit 依赖地板追平——github.com/oekit/logx@v0.16.0（跨 org 地板波）
 - 构建：goagent-runtime 子模块第一方地板追平——artifactstore/s3 与 bridge（跨 org 地板波）
 
@@ -183,6 +193,7 @@ oekit 基座与矩阵模块都在高频发版 ⇒ 地板是**跑步机**，落�
 只改 `go.mod` / `go.sum` ⇒ 不需要 CHANGELOG 条目（版本段由下次发版的 `prewrite` 生成）。
 
 
+- 文档：站点生成页按迁移后代码事实重同步（+9 行 Case 迁移面）
 - 文档(site)：同步 reference 生成页——logx v0.16.0 地板涟漪
 - 文档(site)：同步 reference/packages.md——pkg v0.84.0 引入 distlock/locallock 子包后枚举事实更新
 - 文档(gates)：doc-path 豁免登记 docs/api-surface-v1.0.md（#183 §4 晋级评审产出物，落盘前指路合法）

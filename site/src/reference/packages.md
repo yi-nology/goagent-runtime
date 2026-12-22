@@ -47,7 +47,7 @@ title: 机器事实（包 × 依赖 × 能力）
 | `storage` | 3 | 528 | `github.com/oekit/pkg`、`github.com/yi-nology/goagent-kernel` | 存储判据面（Provider 契约 + 内存实现；**零驱动边**——纯判据包不带数据库驱动，见 #10） | README 包表 |
 | `storage/sqlitestore` | 1 | 56 | `github.com/yi-nology/goagent-kernel` | standalone 形态的 SQLite Provider 绑定（**驱动边只在这一包**：modernc 驱动不进 `storage` 纯判据包） | README 包表 |
 | `trace` | 3 | 1324 | `github.com/oagentkit/obs`、`github.com/oekit/pkg`、`github.com/yi-nology/goagent-kernel` | Trace 读模型：Session/Run/{Turn→ToolCall ｜ Step→Attempt} 层级 + 执行体/机器身份 + 产物/审批/交接/成本投影 + 九问 `Answer` 与成本归因（#42/#87） | README 包表 |
-| `workflow` | 13 | 3482 | `github.com/oekit/concurrency`、`github.com/oekit/pkg`、`github.com/oekit/workflow`、`github.com/yi-nology/goagent-kernel` | 定步流程执行器装配（Graph/Node + kernel `checkpoint.BuildPlan` 续跑 + 变量引用 + Human Gate + K-03 产物摘要失效（`ArtifactBinder` → `sop.Invalidate`，上游覆盖则下游重跑、并行分支保留）+ 人工闸工作区策略（`GateWorkspace`：挂起 Suspend / 决策前 Reattach，接 R-03）；力学组合 `oekit/workflow`，ADR-0014）。滚动升级兼容矩阵与兼容纪律清单见 `docs/UPGRADE-MATRIX.md` | README 包表 |
+| `workflow` | 13 | 3486 | `github.com/oekit/concurrency`、`github.com/oekit/pkg`、`github.com/oekit/workflow`、`github.com/yi-nology/goagent-kernel` | 定步流程执行器装配（Graph/Node + kernel `checkpoint.BuildPlan` 续跑 + 变量引用 + Human Gate + K-03 产物摘要失效（`ArtifactBinder` → `sop.Invalidate`，上游覆盖则下游重跑、并行分支保留）+ 人工闸工作区策略（`GateWorkspace`：挂起 Suspend / 决策前 Reattach，接 R-03）；力学组合 `oekit/workflow`，ADR-0014）。滚动升级兼容矩阵与兼容纪律清单见 `docs/UPGRADE-MATRIX.md` | README 包表 |
 | `workspace` | 6 | 1697 | `github.com/oagentkit/guardx`、`github.com/oekit/concurrency`、`github.com/oekit/pkg`、`github.com/yi-nology/goagent-kernel` | Workspace 生命周期装配（五类作用域 + 环境指纹复用 + Attach 代次 + 租约 + 快照修订 + TTL 回收；复用 `containerbackend` 驻留面，身份/冲突判据归 kernel `artifact`/`worktree`，ADR-0016） | README 包表 |
 
 ## README 包表 ⇄ 磁盘目录（对账）
@@ -101,9 +101,9 @@ title: 机器事实（包 × 依赖 × 能力）
 | `github.com/oagentkit/obs` | `v0.12.0` | 直接 |
 | `github.com/oagentkit/promptx` | `v0.12.1` | 直接 |
 | `github.com/oagentkit/tools` | `v0.21.0` | 直接 |
-| `github.com/oekit/concurrency` | `v0.52.0` | 直接 |
-| `github.com/oekit/pkg` | `v0.85.0` | 直接 |
-| `github.com/oekit/workflow` | `v0.12.0` | 直接 |
+| `github.com/oekit/concurrency` | `v0.54.0` | 直接 |
+| `github.com/oekit/pkg` | `v0.87.0` | 直接 |
+| `github.com/oekit/workflow` | `v0.14.0` | 直接 |
 | `github.com/yi-nology/goagent-kernel` | `v0.101.0` | 直接 |
 | `modernc.org/sqlite` | `v1.64.0` | 直接 |
 | `github.com/dustin/go-humanize` | `v1.1.0` | 间接 |
@@ -113,7 +113,7 @@ title: 机器事实（包 × 依赖 × 能力）
 | `github.com/jackc/puddle/v2` | `v2.2.4` | 间接 |
 | `github.com/mattn/go-isatty` | `v0.0.24` | 间接 |
 | `github.com/ncruces/go-strftime` | `v1.2.2` | 间接 |
-| `github.com/oekit/logx` | `v0.16.0` | 间接 |
+| `github.com/oekit/logx` | `v0.18.0` | 间接 |
 | `github.com/remyoudompheng/bigfft` | `v0.0.0-20230129092748-24d4a6f8daec` | 间接 |
 | `golang.org/x/sync` | `v0.25.0` | 间接 |
 | `golang.org/x/sys` | `v0.51.0` | 间接 |

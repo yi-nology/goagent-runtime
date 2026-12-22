@@ -144,7 +144,7 @@ func (r *Runner) resolveEnv(ctx context.Context, inv externalharness.Invocation)
 	if r.cfg.ResolveEnv != nil {
 		return r.cfg.ResolveEnv(ctx, inv)
 	}
-	return envx.ResolveWhitelist(inv.Env), nil
+	return envx.ResolveWhitelist(inv.Env)
 }
 
 // stableExecutionID 委派身份 → 合法标签值（容器资源名/幂等键用）。

@@ -118,7 +118,7 @@ func (s *DeltaStreamServer) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	async.GoSafeWithContextLabeled(r.Context(), "cluster.delta_stream_poll", func(ctx context.Context) {
 		s.pollDelta(ctx, hub, session, cursor)
 	})
-	responder := sse.NewResponderCtx(hub,
+	responder := sse.NewResponder(hub,
 		func(ctx context.Context, after uint64) []sse.Event {
 			return s.replayDelta(ctx, session, after)
 		},

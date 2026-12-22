@@ -101,7 +101,11 @@ func (e *Engine) runWave(ctx context.Context, st *runState, ids []string) error 
 		}
 		return nil
 	}
-	parallel := oekitflow.NewParallel(e.cfg.MaxParallel)
+	maxProcs := e.cfg.MaxParallel
+	if maxProcs <= 0 {
+		maxProcs = oekitflow.UnboundedConcurrency
+	}
+	parallel := oekitflow.NewParallel(maxProcs)
 	for _, id := range ids {
 		id := id
 		parallel.Add(runnableFunc(func(ctx context.Context) error {

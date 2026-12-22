@@ -2,6 +2,16 @@
 
 > 本文件由 `matrix-tools/scripts/gen_changelogs.py` 从 git 历史生成，按 tag 切段、取每段内的 conventional commit 渲染。
 
+## [v0.21.4] — 2026-12-22
+
+### 修复：oekit v0.87/workflow v0.14 兼容——sse ctx-only/envx 严格报错/UnboundedConcurrency
+
+- 5d12bc7
+
+- 构建：oekit 依赖追平——pkg v0.87.0/concurrency v0.54.0/logx v0.18.0/workflow v0.14.0
+
+- 文档(site)：站点生成页按依赖升级后的事实重同步
+
 ## [v0.21.3] — 2026-12-20
 
 ### 新增(deploy)：Kubernetes 部署形态参考——控制面多副本 + 远程执行机 + PDB + HPA（runtime#180）

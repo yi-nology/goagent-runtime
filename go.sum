@@ -35,8 +35,8 @@ github.com/oekit/concurrency v0.55.0 h1:yXWzgnWhkTl4CyQomqw4xVPNjgU2p3Z5kj9/I9r5
 github.com/oekit/concurrency v0.55.0/go.mod h1:WibQEAIWLaBo35BEJJTR/YKLjRzpnAY8247YtWjko2I=
 github.com/oekit/logx v0.19.0 h1:tSp25r163iSnV3hDHZAmisLo15rHDWrQpeYBeoLN9KU=
 github.com/oekit/logx v0.19.0/go.mod h1:aIxiaegg9jzyvXhGXNcjq7ljAdVC2ERUCHqGN+thui0=
-github.com/oekit/pkg v0.89.0 h1:ITyCifRVFGO6sJPpAEFnAqE/MKxqt8UmcBa8ZeSTHu8=
-github.com/oekit/pkg v0.89.0/go.mod h1:Cr6sJpBX2a0gAIgLa32+NY69h/UZtuN6L1ZdXtP9upo=
+github.com/oekit/pkg v0.89.1 h1:5A4FPoBdyM2PWDjxrajU5caOwIHrh+nDR8Lq5+ThnME=
+github.com/oekit/pkg v0.89.1/go.mod h1:Cr6sJpBX2a0gAIgLa32+NY69h/UZtuN6L1ZdXtP9upo=
 github.com/oekit/workflow v0.14.0 h1:mPIICk1Rw8t0u2+utH82zfmUbFOwcRDEVE+s3Ett7cg=
 github.com/oekit/workflow v0.14.0/go.mod h1:4qFk5CiB/M/yTduisxgoL7pogYPvhs39y/TeOcJXZaM=
 github.com/pmezard/go-difflib v1.0.0 h1:4DBwDE0NGyQoBHbLQYPwSUPoCMWR5BEzIk/f1lZbAQM=

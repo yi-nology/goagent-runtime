@@ -12,7 +12,7 @@ require (
 	github.com/cloudwego/eino v0.9.24
 	github.com/eino-contrib/jsonschema v1.0.3
 	github.com/oagentkit/llm v0.27.4
-	github.com/oekit/pkg v0.89.0
+	github.com/oekit/pkg v0.89.1
 	github.com/yi-nology/goagent-runtime v0.21.2
 )
 

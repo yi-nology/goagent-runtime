@@ -25,7 +25,6 @@ package containerbackend
 
 import (
 	"context"
-	"encoding/json"
 	"fmt"
 	"net/http"
 	"net/url"
@@ -35,6 +34,7 @@ import (
 
 	"github.com/oekit/concurrency/async"
 	"github.com/oekit/pkg/errors"
+	"github.com/oekit/pkg/httpjson"
 
 	"github.com/oagentkit/guardx/backend"
 )
@@ -182,7 +182,7 @@ func (d *Docker) inspectByName(ctx context.Context, name string) (dockerContaine
 			Labels map[string]string `json:"Labels"`
 		} `json:"Config"`
 	}
-	if err := json.NewDecoder(resp.Body).Decode(&s); err != nil {
+	if err := httpjson.DecodeJSON(resp, &s, 0); err != nil {
 		return dockerContainerState{}, false, errors.Wrap(ErrEngineCall, "containerbackend: 解析容器状态应答失败: "+err.Error())
 	}
 	return dockerContainerState{
@@ -230,7 +230,7 @@ func (d *Docker) createSessionContainer(ctx context.Context, name string, spec S
 		ID    string `json:"Id"`
 		Error string `json:"message"`
 	}
-	if err := json.NewDecoder(resp.Body).Decode(&created); err != nil {
+	if err := httpjson.DecodeJSON(resp, &created, 0); err != nil {
 		return "", errors.Wrap(ErrEngineCall, "containerbackend: 解析创建应答失败: "+err.Error())
 	}
 	if created.ID == "" {

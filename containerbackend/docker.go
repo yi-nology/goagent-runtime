@@ -57,7 +57,6 @@ package containerbackend
 
 import (
 	"context"
-	"encoding/json"
 	"io"
 	"net/http"
 	"net/url"
@@ -65,6 +64,7 @@ import (
 
 	"github.com/oekit/concurrency/async"
 	"github.com/oekit/pkg/errors"
+	"github.com/oekit/pkg/httpjson"
 
 	"github.com/oagentkit/guardx/sandbox"
 	"github.com/oagentkit/guardx/backend"
@@ -380,7 +380,7 @@ func (d *Docker) create(ctx context.Context, j backend.Job, name string) (string
 		ID    string `json:"Id"`
 		Error string `json:"message"`
 	}
-	if err := json.NewDecoder(resp.Body).Decode(&created); err != nil {
+	if err := httpjson.DecodeJSON(resp, &created, 0); err != nil {
 		return "", errors.Wrap(ErrEngineCall, "containerbackend: 解析创建应答失败: "+err.Error())
 	}
 	if created.ID == "" {
@@ -427,7 +427,7 @@ func (d *Docker) wait(ctx context.Context, id string) (waitStatus, error) {
 			Message string `json:"Message"`
 		} `json:"Error"`
 	}
-	if err := json.NewDecoder(resp.Body).Decode(&w); err != nil {
+	if err := httpjson.DecodeJSON(resp, &w, 0); err != nil {
 		return waitStatus{}, errors.Wrap(ErrEngineCall, "containerbackend: 解析等待应答失败: "+err.Error())
 	}
 	if msg := w.Error.Message; msg != "" {
@@ -456,7 +456,7 @@ func (d *Docker) inspect(ctx context.Context, id string) (waitStatus, error) {
 			OOMKilled bool `json:"OOMKilled"`
 		} `json:"State"`
 	}
-	if err := json.NewDecoder(resp.Body).Decode(&s); err != nil {
+	if err := httpjson.DecodeJSON(resp, &s, 0); err != nil {
 		return waitStatus{}, errors.Wrap(ErrEngineCall, "containerbackend: 解析状态应答失败: "+err.Error())
 	}
 	return waitStatus{ExitCode: s.State.ExitCode, OOMKilled: s.State.OOMKilled}, nil

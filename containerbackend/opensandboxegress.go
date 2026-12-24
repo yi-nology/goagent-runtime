@@ -18,11 +18,11 @@ package containerbackend
 
 import (
 	"context"
-	"encoding/json"
 	"net/http"
 	"strings"
 
 	"github.com/oekit/pkg/errors"
+	"github.com/oekit/pkg/httpjson"
 )
 
 // ErrOpenSandboxEgress 禁网面校验失败（策略读回不符 / 出站探测未通过）。
@@ -86,7 +86,7 @@ func (o *OpenSandbox) verifyEgressPolicy(ctx context.Context, sandboxID string) 
 		return errors.Wrap(ErrOpenSandboxEgress, "containerbackend: 策略读回失败（fail-closed）: "+err.Error())
 	}
 	var st osbPolicyStatus
-	if err := json.NewDecoder(resp.Body).Decode(&st); err != nil {
+	if err := httpjson.DecodeJSON(resp, &st, 0); err != nil {
 		return errors.Wrap(ErrOpenSandboxEgress, "containerbackend: 策略读回应答不可解析（fail-closed）: "+err.Error())
 	}
 	if st.Policy.DefaultAction != "deny" {

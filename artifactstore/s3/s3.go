@@ -413,9 +413,17 @@ func (s *Store) readRecordByKey(ctx context.Context, key string) (record, error)
 		return record{}, errors.Wrap(err, "artifactstore/s3: 读取登记信息")
 	}
 	defer out.Body.Close()
-	raw, err := io.ReadAll(out.Body)
+	// 登记信息是本仓自写的小 JSON（meta/*.json）：读体封顶 1 MiB，超限即按
+	// 登记损坏处理，不拿半截当完整报文（audit 2026-12-24 有界读收编——
+	// pkg httpjson.DecodeJSON 只收 *http.Response，S3 SDK 是 io.Reader，
+	// 此处用 stdlib LimitReader 表达同一口径）。
+	const maxMetaBytes = 1 << 20
+	raw, err := io.ReadAll(io.LimitReader(out.Body, maxMetaBytes+1))
 	if err != nil {
 		return record{}, errors.Wrap(err, "artifactstore/s3: 读取登记信息内容")
+	}
+	if len(raw) > maxMetaBytes {
+		return record{}, errors.Newf("artifactstore/s3: 登记信息超过 %d 字节上限（key=%s）——按损坏处理", maxMetaBytes, key)
 	}
 	var rec record
 	if err := json.Unmarshal(raw, &rec); err != nil {

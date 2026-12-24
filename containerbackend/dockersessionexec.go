@@ -17,6 +17,7 @@ import (
 	"strings"
 
 	"github.com/oekit/pkg/errors"
+	"github.com/oekit/pkg/httpjson"
 )
 
 // dockerExecCreateBody 引擎 exec 实例的创建请求体（只声明本实现用得到的
@@ -61,7 +62,7 @@ func (d *Docker) createExec(ctx context.Context, containerID string, call Sessio
 		ID    string `json:"Id"`
 		Error string `json:"message"`
 	}
-	if err := json.NewDecoder(resp.Body).Decode(&created); err != nil {
+	if err := httpjson.DecodeJSON(resp, &created, 0); err != nil {
 		return "", errors.Wrap(ErrEngineCall, "containerbackend: 解析 exec 创建应答失败: "+err.Error())
 	}
 	if created.ID == "" {
@@ -129,7 +130,7 @@ func (d *Docker) inspectExec(ctx context.Context, execID string) (dockerExecStat
 		ExitCode int  `json:"ExitCode"`
 		Running  bool `json:"Running"`
 	}
-	if err := json.NewDecoder(resp.Body).Decode(&st); err != nil {
+	if err := httpjson.DecodeJSON(resp, &st, 0); err != nil {
 		return dockerExecState{}, errors.Wrap(ErrEngineCall, "containerbackend: 解析 exec 状态应答失败: "+err.Error())
 	}
 	return dockerExecState{ExitCode: st.ExitCode, Running: st.Running}, nil

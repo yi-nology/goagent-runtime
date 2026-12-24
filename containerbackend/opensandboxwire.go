@@ -20,6 +20,7 @@ import (
 
 	"github.com/oekit/concurrency/retry"
 	"github.com/oekit/pkg/errors"
+	"github.com/oekit/pkg/httpjson"
 
 	"github.com/oagentkit/guardx/backend"
 )
@@ -143,7 +144,7 @@ func (o *OpenSandbox) createSandbox(ctx context.Context, j backend.Job, env map[
 			fmt.Sprintf("containerbackend: 创建结果不确定（%s，沙箱可能已建成，对账兜底）", resp.Status))
 	}
 	var created osbSandboxRef
-	if err := json.NewDecoder(resp.Body).Decode(&created); err != nil {
+	if err := httpjson.DecodeJSON(resp, &created, 0); err != nil {
 		return "", errors.Wrap(ErrOpenSandboxCall, "containerbackend: 解析创建应答失败: "+err.Error())
 	}
 	if created.ID == "" {
@@ -225,7 +226,7 @@ func (o *OpenSandbox) findLiveByExecutionID(ctx context.Context, executionID str
 		return "", false, err
 	}
 	var list osbListResponse
-	if err := json.NewDecoder(resp.Body).Decode(&list); err != nil {
+	if err := httpjson.DecodeJSON(resp, &list, 0); err != nil {
 		return "", false, errors.Wrap(ErrOpenSandboxCall, "containerbackend: 解析列表应答失败: "+err.Error())
 	}
 	for _, it := range list.Items {
@@ -307,7 +308,7 @@ func (o *OpenSandbox) resolveExecd(ctx context.Context, sandboxID string) (*osbE
 		return nil, err
 	}
 	var ep osbEndpoint
-	if err := json.NewDecoder(resp.Body).Decode(&ep); err != nil {
+	if err := httpjson.DecodeJSON(resp, &ep, 0); err != nil {
 		return nil, errors.Wrap(ErrOpenSandboxCall, "containerbackend: 解析端点应答失败: "+err.Error())
 	}
 	if ep.Endpoint == "" {

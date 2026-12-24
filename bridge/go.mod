@@ -11,9 +11,9 @@ go 1.27.5
 require (
 	github.com/cloudwego/eino v0.9.24
 	github.com/eino-contrib/jsonschema v1.0.3
-	github.com/oagentkit/llm v0.27.4
-	github.com/oekit/pkg v0.89.0
-	github.com/yi-nology/goagent-runtime v0.21.2
+	github.com/oagentkit/llm v0.28.0
+	github.com/oekit/pkg v0.89.1
+	github.com/yi-nology/goagent-runtime v0.21.4
 )
 
 require (
@@ -39,8 +39,8 @@ require (
 	github.com/modern-go/concurrent v0.0.0-20180306012644-bacd9c7ef1dd // indirect
 	github.com/modern-go/reflect2 v1.0.2 // indirect
 	github.com/nikolalohinski/gonja v1.5.3 // indirect
-	github.com/oagentkit/agent v0.18.3 // indirect
-	github.com/oagentkit/guardx v0.34.0 // indirect
+	github.com/oagentkit/agent v0.20.0 // indirect
+	github.com/oagentkit/guardx v0.34.1 // indirect
 	github.com/oagentkit/textx v0.16.0 // indirect
 	github.com/oekit/concurrency v0.55.0 // indirect
 	github.com/oekit/logx v0.19.0 // indirect
@@ -58,7 +58,7 @@ require (
 	go.opentelemetry.io/otel/metric v1.48.0 // indirect
 	go.opentelemetry.io/otel/trace v1.48.0 // indirect
 	golang.org/x/arch v0.34.0 // indirect
-	golang.org/x/exp v0.0.0-20261218190411-d2ce13eaf1d9 // indirect
+	golang.org/x/exp v0.0.0-20261221221335-b60be12c2001 // indirect
 	golang.org/x/sys v0.51.0 // indirect
 	gopkg.in/yaml.v3 v3.0.1 // indirect
 )

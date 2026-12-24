@@ -96,15 +96,15 @@ title: 机器事实（包 × 依赖 × 能力）
 | 模块 | 版本 | 直接 / 间接 |
 |---|---|---|
 | `github.com/jackc/pgx/v5` | `v5.13.0` | 直接 |
-| `github.com/oagentkit/agent` | `v0.18.3` | 直接 |
-| `github.com/oagentkit/guardx` | `v0.34.0` | 直接 |
+| `github.com/oagentkit/agent` | `v0.20.0` | 直接 |
+| `github.com/oagentkit/guardx` | `v0.34.1` | 直接 |
 | `github.com/oagentkit/obs` | `v0.12.0` | 直接 |
 | `github.com/oagentkit/promptx` | `v0.12.1` | 直接 |
 | `github.com/oagentkit/tools` | `v0.21.0` | 直接 |
 | `github.com/oekit/concurrency` | `v0.55.0` | 直接 |
 | `github.com/oekit/pkg` | `v0.90.0` | 直接 |
 | `github.com/oekit/workflow` | `v0.14.0` | 直接 |
-| `github.com/yi-nology/goagent-kernel` | `v0.101.0` | 直接 |
+| `github.com/yi-nology/goagent-kernel` | `v0.102.1` | 直接 |
 | `modernc.org/sqlite` | `v1.64.0` | 直接 |
 | `github.com/dustin/go-humanize` | `v1.1.0` | 间接 |
 | `github.com/google/uuid` | `v1.6.0` | 间接 |
@@ -119,7 +119,7 @@ title: 机器事实（包 × 依赖 × 能力）
 | `golang.org/x/sys` | `v0.51.0` | 间接 |
 | `golang.org/x/text` | `v0.45.0` | 间接 |
 | `golang.org/x/time` | `v0.16.0` | 间接 |
-| `modernc.org/libc` | `v1.83.3` | 间接 |
+| `modernc.org/libc` | `v1.83.4` | 间接 |
 | `modernc.org/mathutil` | `v1.7.1` | 间接 |
 | `modernc.org/memory` | `v1.13.2` | 间接 |
 

@@ -34,10 +34,10 @@ github.com/aws/aws-sdk-go-v2/service/sts v1.57.2 h1:uc7f5ELDSbtnQfkionOCP+HiFoUH
 github.com/aws/aws-sdk-go-v2/service/sts v1.57.2/go.mod h1:ka//rO0yb3zlbMV0nZrVBdfGjhUFIwOw+ItW3Wb7f6M=
 github.com/aws/smithy-go v1.31.2 h1:jJrhCt04FIToGIgaGlXMXSyT1i0UZ5jYTrQ561hCm9Y=
 github.com/aws/smithy-go v1.31.2/go.mod h1:ETKfyR6YQKD5kMM7NCLBFaL1TuQ+X9hLTHdy8IM7JTg=
-github.com/oekit/concurrency v0.52.0 h1:P2RzUODD4cxbKziF2Ktgj7KtdFPQ7ipf1OzqvdSiLgM=
-github.com/oekit/concurrency v0.52.0/go.mod h1:tT56+jLAa5+Rv+5fRWpCpaGYFSSchfH1m2TDxhjq3ok=
-github.com/oekit/pkg v0.85.0 h1:LJ8T5tYXfpijRmjgKBgoPEM0Uvoe5IZ+a9CoYeRru78=
-github.com/oekit/pkg v0.85.0/go.mod h1:Cr6sJpBX2a0gAIgLa32+NY69h/UZtuN6L1ZdXtP9upo=
+github.com/oekit/concurrency v0.55.0 h1:yXWzgnWhkTl4CyQomqw4xVPNjgU2p3Z5kj9/I9r5new=
+github.com/oekit/concurrency v0.55.0/go.mod h1:WibQEAIWLaBo35BEJJTR/YKLjRzpnAY8247YtWjko2I=
+github.com/oekit/pkg v0.89.0 h1:ITyCifRVFGO6sJPpAEFnAqE/MKxqt8UmcBa8ZeSTHu8=
+github.com/oekit/pkg v0.89.0/go.mod h1:Cr6sJpBX2a0gAIgLa32+NY69h/UZtuN6L1ZdXtP9upo=
 github.com/yi-nology/goagent-kernel v0.101.0 h1:L9UYMqca0fQKw8EBnwFsrPmJ7w7CzHOwAYREnMeAC98=
 github.com/yi-nology/goagent-kernel v0.101.0/go.mod h1:e0fU8n7+zTtMITPhthlO4QSIKOc6CuxUfJMZnPQZ7mI=
 github.com/yi-nology/goagent-runtime v0.21.2 h1:o0Yj5MPPNfhr+aMa1KCU5UPZPNDgPHVdhI+4Um6mPtY=

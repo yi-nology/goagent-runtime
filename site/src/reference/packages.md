@@ -101,8 +101,8 @@ title: 机器事实（包 × 依赖 × 能力）
 | `github.com/oagentkit/obs` | `v0.12.0` | 直接 |
 | `github.com/oagentkit/promptx` | `v0.12.1` | 直接 |
 | `github.com/oagentkit/tools` | `v0.21.0` | 直接 |
-| `github.com/oekit/concurrency` | `v0.54.0` | 直接 |
-| `github.com/oekit/pkg` | `v0.87.0` | 直接 |
+| `github.com/oekit/concurrency` | `v0.55.0` | 直接 |
+| `github.com/oekit/pkg` | `v0.89.0` | 直接 |
 | `github.com/oekit/workflow` | `v0.14.0` | 直接 |
 | `github.com/yi-nology/goagent-kernel` | `v0.101.0` | 直接 |
 | `modernc.org/sqlite` | `v1.64.0` | 直接 |
@@ -113,7 +113,7 @@ title: 机器事实（包 × 依赖 × 能力）
 | `github.com/jackc/puddle/v2` | `v2.2.4` | 间接 |
 | `github.com/mattn/go-isatty` | `v0.0.24` | 间接 |
 | `github.com/ncruces/go-strftime` | `v1.2.2` | 间接 |
-| `github.com/oekit/logx` | `v0.18.0` | 间接 |
+| `github.com/oekit/logx` | `v0.19.0` | 间接 |
 | `github.com/remyoudompheng/bigfft` | `v0.0.0-20230129092748-24d4a6f8daec` | 间接 |
 | `golang.org/x/sync` | `v0.25.0` | 间接 |
 | `golang.org/x/sys` | `v0.51.0` | 间接 |

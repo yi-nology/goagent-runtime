@@ -9,8 +9,8 @@ require (
 	github.com/oagentkit/obs v0.12.0
 	github.com/oagentkit/promptx v0.12.1
 	github.com/oagentkit/tools v0.21.0
-	github.com/oekit/concurrency v0.54.0
-	github.com/oekit/pkg v0.87.0
+	github.com/oekit/concurrency v0.55.0
+	github.com/oekit/pkg v0.89.0
 	github.com/oekit/workflow v0.14.0
 	github.com/yi-nology/goagent-kernel v0.101.0
 	modernc.org/sqlite v1.64.0
@@ -24,7 +24,7 @@ require (
 	github.com/jackc/puddle/v2 v2.2.4 // indirect
 	github.com/mattn/go-isatty v0.0.24 // indirect
 	github.com/ncruces/go-strftime v1.2.2 // indirect
-	github.com/oekit/logx v0.18.0 // indirect
+	github.com/oekit/logx v0.19.0 // indirect
 	github.com/remyoudompheng/bigfft v0.0.0-20230129092748-24d4a6f8daec // indirect
 	golang.org/x/sync v0.25.0 // indirect
 	golang.org/x/sys v0.51.0 // indirect

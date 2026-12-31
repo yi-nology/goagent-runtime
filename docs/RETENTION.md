@@ -100,6 +100,19 @@
 - 两个游标分列：数值与字典序混在一列会让 `GREATEST` 的比较语义错位
   （字典序下 `'9' > '10'` ⇒ 游标会倒退）。
 
+**清理进度游标**（与导出游标同一行的 `cleanup_pos` / `cleanup_key` 两列，runtime#260）：
+
+- 记录清理**扫到哪一行**（事件面 = 事件 id；快照 / 任务面 = 主键），与导出
+  游标分列——导出游标是「导出到哪」的单向水位，清理进度是「本轮扫到哪」的
+  滚动位置；
+- 取批 = keyset 窗口（`进度游标 < 键 ≤ 导出上界`，事件面还要 ≤ 安全压缩点）
+  `ORDER BY 键 LIMIT BatchSize`；
+- **不单调**：一轮扫 `BatchSize` 行，扫到窗口末尾（进度游标之后取不到行）就
+  绕回队头重扫——队头一批暂时清不了的行（活跃运行、终态时刻未知、未到保留期）
+  只会让轮次多转几圈，不会把其后已超期的行永久挡住；
+- 本批一行都没清掉时进度游标照样前进；读写都不用 `GREATEST`（会吸收绕回写
+  ⇒ 队头阻塞复发）。
+
 ### 4.2 批次与幂等
 
 - 单批条数 =`BatchSize`（缺省 100），按游标 `ORDER BY` 取；
@@ -172,6 +185,8 @@
 |---|---|
 | 导出幂等 / 重跑不重复 | `pgstore/archive_test.go` 的 `TestArchiveExportIdempotent` / `TestArchiveRerunNoDuplicate` |
 | 清理不破坏活跃运行 | `pgstore/archive_test.go` 的 `TestArchiveCleanupKeepsActiveRun` / `TestArchiveTaskRowsCleanup` |
+| 清理进度不被队头阻塞（活跃/未到期行占满整批 ⇒ 其后超期行仍被清） | `pgstore/archive_test.go` 的 `TestArchiveCleanupBlockedHeadDoesNotStall` / `pgstore/archive_cleanup_scan_test.go` 的 `TestCleanupScanRoundRobinCoversAllRows` |
+| 归档载荷 JSON 转义（标题含引号/反斜杠/换行/控制字符） | `pgstore/archive_encode_test.go` 的 `TestArchiveEncodeRowsEscapeJSON` |
 | 对账可回查（墓碑留内容） | `pgstore/archive_test.go` 的 `TestArchiveCleanupKeepsActiveRun` |
 | 读面降级不假成功 | `pgstore/archive_test.go` 的 `TestArchiveDegradesReadFace` |
 | 缺省不开启 / fail-closed | `pgstore/archive_test.go` 的 `TestArchiveNotEnabledByDefault` / `TestArchiveFailClosedWithoutJudge` / `TestArchiveWithoutCompactGuardKeepsEvents` |

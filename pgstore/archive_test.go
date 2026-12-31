@@ -514,3 +514,85 @@ func TestArchiveNotEnabledByDefault(t *testing.T) {
 		t.Fatalf("装配后应有墓碑")
 	}
 }
+
+// TestArchiveCleanupBlockedHeadDoesNotStall 队头一批暂时清不了的行不得把其后
+// 已超期的行永久挡住（runtime#260）：三个面的队头都占满整批（BatchSize=2，
+// 全是活跃运行的行），终态 + 已超期的行排在它们之后 ⇒ 有限轮内必须被清掉。
+func TestArchiveCleanupBlockedHeadDoesNotStall(t *testing.T) {
+	dsn := requireDSN(t)
+	f := newArchiveFixture(t, dsn, ArchivePolicy{BatchSize: 2})
+	ctx := context.Background()
+
+	f.seedRun(t, "r-act-1", "running")
+	f.seedRun(t, "r-act-2", "running")
+	f.seedRun(t, "r-done", "succeeded")
+
+	// 事件面：队头两条活跃会话事件占满整批，终态会话的事件排在其后。
+	f.publish(t, "s-act", "r-act-1", "e1")
+	f.publish(t, "s-act", "r-act-1", "e2")
+	f.publish(t, "s-done", "r-done", "e1")
+
+	// 快照面：run_id 字典序队头是活跃运行的快照，终态运行排在后面。
+	if _, err := f.pool.Exec(ctx,
+		`INSERT INTO pgref_snapshot (run_id, seq, status, done, fields, updated_at) VALUES
+		   ('r-act-1', 1, 'running', '{}', '', now() - interval '2 days'),
+		   ('r-act-2', 1, 'running', '{}', '', now() - interval '2 days'),
+		   ('r-done', 1, 'succeeded', '{}', '', now() - interval '2 days')`); err != nil {
+		t.Fatalf("铺快照行失败: %v", err)
+	}
+
+	// 任务面：队头两个 done 任务属于活跃运行，终态运行的任务排在其后。
+	if _, err := f.pool.Exec(ctx,
+		`INSERT INTO pgref_board_task (id, title, deps, state, seq, run_id, updated_at) VALUES
+		   ('a-task-1', 't', '{}', 'done', 1, 'r-act-1', now() - interval '2 days'),
+		   ('a-task-2', 't', '{}', 'done', 1, 'r-act-2', now() - interval '2 days'),
+		   ('z-task', 't', '{}', 'done', 1, 'r-done', now() - interval '2 days')`); err != nil {
+		t.Fatalf("铺任务行失败: %v", err)
+	}
+	f.registerConsumer(t, "consumer-1", 100)
+
+	for round := 1; round <= 5; round++ {
+		if _, err := f.arch.Run(ctx); err != nil {
+			t.Fatalf("归档第 %d 轮失败: %v", round, err)
+		}
+	}
+
+	if got := f.countEvents(t, "s-done"); got != 0 {
+		t.Fatalf("队头活跃行挡住了其后超期行：终态会话事件应被清，实得 %d", got)
+	}
+	if got := f.countEvents(t, "s-act"); got != 2 {
+		t.Fatalf("活跃运行的事件行不得被清，实得 %d", got)
+	}
+	var remainSnapshots []string
+	rows, err := f.pool.Query(ctx, `SELECT run_id FROM pgref_snapshot ORDER BY run_id`)
+	if err != nil {
+		t.Fatalf("读快照行失败: %v", err)
+	}
+	defer rows.Close()
+	for rows.Next() {
+		var id string
+		if err := rows.Scan(&id); err != nil {
+			t.Fatalf("解析快照行失败: %v", err)
+		}
+		remainSnapshots = append(remainSnapshots, id)
+	}
+	if len(remainSnapshots) != 2 || remainSnapshots[0] != "r-act-1" || remainSnapshots[1] != "r-act-2" {
+		t.Fatalf("只应留下活跃运行的快照（r-act-1 / r-act-2），实得 %v", remainSnapshots)
+	}
+	var remainTasks []string
+	trows, err := f.pool.Query(ctx, `SELECT id FROM pgref_board_task ORDER BY id`)
+	if err != nil {
+		t.Fatalf("读任务行失败: %v", err)
+	}
+	defer trows.Close()
+	for trows.Next() {
+		var id string
+		if err := trows.Scan(&id); err != nil {
+			t.Fatalf("解析任务行失败: %v", err)
+		}
+		remainTasks = append(remainTasks, id)
+	}
+	if len(remainTasks) != 2 || remainTasks[0] != "a-task-1" || remainTasks[1] != "a-task-2" {
+		t.Fatalf("只应留下活跃运行的任务行（a-task-1 / a-task-2），实得 %v", remainTasks)
+	}
+}

@@ -2,6 +2,82 @@
 
 > 本文件由 `matrix-tools/scripts/gen_changelogs.py` 从 git 历史生成，按 tag 切段、取每段内的 conventional commit 渲染。
 
+## [v0.21.5] — 2026-12-31
+
+### 修复(pgstore)：归档载荷改走 JSON 编码转义 + 清理引入进度游标（#260 #261）
+
+#261（归档载荷非法 JSON）
+- encodeSnapshotRow / encodeTaskRow 从手工拼接字符串改为 encoding/json 结构体
+  编码（字段顺序/形状不变，关闭 HTML 转义），标题/主键含引号、反斜杠、换行、
+  控制字符时归档桶与墓碑载荷仍是合法 JSON。
+#260（清理队头阻塞，保留策略静默失效）
+- pgref_archive_cursor 新增 cleanup_pos / cleanup_key 两列（schemaDDL 建表 +
+  EnsureSchema 幂等补列），记录本轮清理扫到哪一行；清理取批改为 keyset 窗口
+  (进度游标, 导出上界]，扫到窗口末尾绕回队头重扫（本地写，不走 GREATEST）。
+- 三个清理面（事件 / 快照 / 任务）本批没有可清行时进度游标照样前进；队头一批
+  暂时清不了的行（活跃运行 / 终态时刻未知 / 未到保留期）不再永久挡住其后超期行。
+- 公开 API 与 ArchiveStats 形状不变。
+测试
+- 新增不依赖 PG 的纯函数回归：archive_encode_test.go（TestArchiveEncodeRowsEscapeJSON）
+  与 archive_cleanup_scan_test.go（TestNumericCleanupStart / TestKeyCleanupStart /
+  TestCleanupScanRoundRobinCoversAllRows）。
+- archive_test.go 新增真 PG 用例 TestArchiveCleanupBlockedHeadDoesNotStall
+  （无 GAK_PGREF_DSN 显式 skip；CI integration 作业真跑）。
+- docs/RETENTION.md §4.1/§7 同步清理进度游标判据与用例指针。
+
+### 修复(ci)：重生成站点参考页与 llms.txt——消除生成物不同步（main CI 红）
+
+site 的 gen_reference_pages --check 报 packages.md 与 llms.txt 与仓库事实不同步；
+跑 npm run gen:reference 重生成（仅 2 文件 3 行差异）。
+
+### 重构(containerbackend)：11 处 resp.Body JSON 解码收编 httpjson.DecodeJSON + s3 登记读体封顶（pkg v0.89 依赖红利，audit 2026-12-24）
+
+- docker/dockersession/dockersessionexec/opensandbox{wire,egress} 共 11 处
+  `json.NewDecoder(resp.Body).Decode` → `httpjson.DecodeJSON(resp, &x, 0)`
+  （pkg v0.89.0 #832 的动机场景逐字命中：无上限、不排空、半截 JSON 当完整
+  报文——收编后 64MB 上限 + ErrBodyTooLarge 显式报错 + 连接复用排空；
+  错误包装前缀逐字保留，调用方文案判定不受影响）
+- artifactstore/s3 readRecordByKey：登记信息（自写小 JSON）读体封顶 1 MiB，
+  超限按损坏处理，不拿半截当完整报文
+- docker logs / k8s transport 的整读**不动**：日志是有效载荷语义，封顶=
+  静默截尾，须带显式截断标记另行设计
+- GOWORK=off 根/s3 两模块 build/vet/test 全绿（26+1 包 ok）
+
+- 构建：oekit 依赖地板增量追平（pkg v0.90.0，2026-12-25 三波）
+- 构建：oekit 依赖地板增量追平（pkg v0.89.1，2026-12-24 二波）
+- 构建：oekit 依赖地板追平（2026-12-24 波）
+
+全部 3 个模块（根 / bridge / artifactstore/s3）的 oekit require 抬到权威 BOM v0.16.14 地板：
+- pkg v0.87.0 -> v0.89.0（根）；bridge、artifactstore/s3: v0.85.0 -> v0.89.0
+- concurrency v0.54.0 -> v0.55.0（根）；bridge、artifactstore/s3: v0.52.0 -> v0.55.0
+- logx v0.18.0 -> v0.19.0（根 indirect）；bridge: v0.16.0 -> v0.19.0
+- workflow v0.14.0 已在地板，保持
+无 breaking 适配（GOWORK=off go build ./... / go test ./... 三模块全绿）。
+
+
+- 杂务(site)：重生成站点参考页与 llms.txt（pgstore 生产代码行数随 #260/#261 变化）
+
+site/scripts/gen_reference_pages.mjs --check 在 CI 站点构建作业判红
+（site/src/reference/packages.md、site/src/.vuepress/public/llms.txt
+与仓库事实不同步）；按 AGENTS.md 约定重跑生成器提交生成物。
+
+- 杂务(deps)：三方与家族依赖保鲜——三模块 go get -u + tidy（2026-12-24）
+
+- 根/bridge/artifactstore.s3 三模块：oekit/pkg 地板 v0.89.0→v0.89.1（pkg#840）
+- bridge 桥面随升：agent v0.18.3→v0.20.0、guardx v0.34.1、llm v0.28.0
+- artifactstore/s3 自版本对齐 v0.21.4；modernc.org/libc、golang.org/x/exp 等间接推进
+- 站点投影页 packages.md 以 go.mod 为事实源重生成
+- 本地 GOWORK=off 三模块 go build/vet/test 全绿（26+3+1 包 ok，零 FAIL）
+
+
+- 文档(site)：站点生成页同步 v0.21.5 发布说明（releases.md + llms.txt）
+
+node site/scripts/gen_reference_pages.mjs 重生成：releases.md 新增 v0.21.5 行，
+llms.txt 已发布版本计数 37 → 38、最新 v0.21.5（PR #263 CI 站点构建门禁）。
+
+- 文档(site)：packages.md 随 oekit 地板（pkg v0.89.0 等）重生成
+- 文档(site)：站点生成页同步 v0.21.4 发布说明
+
 ## [v0.21.4] — 2026-12-22
 
 ### 修复：oekit v0.87/workflow v0.14 兼容——sse ctx-only/envx 严格报错/UnboundedConcurrency

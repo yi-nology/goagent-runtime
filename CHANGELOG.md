@@ -70,6 +70,11 @@ site/scripts/gen_reference_pages.mjs --check 在 CI 站点构建作业判红
 - 本地 GOWORK=off 三模块 go build/vet/test 全绿（26+3+1 包 ok，零 FAIL）
 
 
+- 文档(site)：站点生成页同步 v0.21.5 发布说明（releases.md + llms.txt）
+
+node site/scripts/gen_reference_pages.mjs 重生成：releases.md 新增 v0.21.5 行，
+llms.txt 已发布版本计数 37 → 38、最新 v0.21.5（PR #263 CI 站点构建门禁）。
+
 - 文档(site)：packages.md 随 oekit 地板（pkg v0.89.0 等）重生成
 - 文档(site)：站点生成页同步 v0.21.4 发布说明
 

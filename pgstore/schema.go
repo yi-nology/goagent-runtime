@@ -136,11 +136,15 @@ CREATE TABLE IF NOT EXISTS pgref_snapshot (
 --   - cursor_key：键游标（快照面 / 任务面用，= 主键，字典序即单调序）。
 -- 两个游标各司其职：数值与字典序混在一列会让 GREATEST 的比较语义错位
 -- （'9' > '10' 在字典序下成立 ⇒ 游标会倒退）。
+--   - cleanup_pos / cleanup_key：清理进度游标（runtime#260）——清理扫到哪
+--     一行；**不单调**（扫到窗口末尾绕回队头），读写都不走 GREATEST。
 CREATE TABLE IF NOT EXISTS pgref_archive_cursor (
-    surface    TEXT PRIMARY KEY,
-    cursor_pos BIGINT      NOT NULL DEFAULT 0,
-    cursor_key TEXT        NOT NULL DEFAULT '',
-    updated_at TIMESTAMPTZ NOT NULL DEFAULT clock_timestamp()
+    surface     TEXT PRIMARY KEY,
+    cursor_pos  BIGINT      NOT NULL DEFAULT 0,
+    cursor_key  TEXT        NOT NULL DEFAULT '',
+    cleanup_pos BIGINT      NOT NULL DEFAULT 0,
+    cleanup_key TEXT        NOT NULL DEFAULT '',
+    updated_at  TIMESTAMPTZ NOT NULL DEFAULT clock_timestamp()
 );
 
 -- 归档墓碑（issue #181）：删除走「墓碑」而不是物理消失——行被清掉，但内容
@@ -459,6 +463,13 @@ ALTER TABLE pgref_board_task ADD COLUMN IF NOT EXISTS updated_at TIMESTAMPTZ NOT
 ALTER TABLE pgref_snapshot ADD COLUMN IF NOT EXISTS updated_at TIMESTAMPTZ NOT NULL DEFAULT now();`
 		if _, err := tx.Exec(ctx, retentionDDL); err != nil {
 			return errors.Wrapf(err, "pgstore: 保留期时戳列迁移失败（schema %s）", schema)
+		}
+		// 清理进度游标列（runtime#260）：旧库幂等补列；新表已在 CREATE TABLE 里。
+		const archiveDDL = `
+ALTER TABLE pgref_archive_cursor ADD COLUMN IF NOT EXISTS cleanup_pos BIGINT NOT NULL DEFAULT 0;
+ALTER TABLE pgref_archive_cursor ADD COLUMN IF NOT EXISTS cleanup_key TEXT NOT NULL DEFAULT '';`
+		if _, err := tx.Exec(ctx, archiveDDL); err != nil {
+			return errors.Wrapf(err, "pgstore: 清理进度游标列迁移失败（schema %s）", schema)
 		}
 		// 快照形状版本位列（runtime#229，kernel#687）：旧库幂等补列；新表已在
 		// CREATE TABLE 里。默认 0 = checkpoint 的初版语义，既有快照行无需迁移。

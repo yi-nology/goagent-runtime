@@ -16,6 +16,10 @@
 //     吸收回退写）；
 //   - 导出：按游标读一批 → 写归档桶（幂等：同 Key 覆盖写）→ 落墓碑 → 推进
 //     游标（同一事务）；
+//   - 清理进度游标也落在同一行（cleanup_pos / cleanup_key）：记录本轮清理扫到
+//     哪一行，**按批前进、到窗口末尾绕回队头**（不单调，不走 GREATEST）。一轮
+//     只扫 BatchSize 行 ⇒ 队头一批暂时清不了的行（活跃运行 / 未到保留期）只
+//     会让轮次多转几圈，不会把其后已超期的行永久挡住（runtime#260）；
 //   - 清理：只删「已导出 ∧ 终态 ∧ 已过保留期 ∧ 不属于活跃运行」的行；内容
 //     留墓碑（pgref_archive_tombstone）⇒ **对账可回查**，不是物理消失；
 //   - 幂等可重跑：导出重跑写同样的 Key（归档桶覆盖写、墓碑主键去重）、清理
@@ -35,7 +39,9 @@
 package pgstore
 
 import (
+	"bytes"
 	"context"
+	"encoding/json"
 	"strconv"
 	"time"
 
@@ -380,13 +386,30 @@ func (a *Archiver) CleanupEvents(ctx context.Context) (int, []string, error) {
 	if int64(safe) < upper {
 		upper = int64(safe)
 	}
-	rows, err := a.readEventBatchUpTo(ctx, upper, a.batchSize())
+	if upper <= 0 {
+		return 0, nil, nil
+	}
+	// 清理进度游标（runtime#260）：从上次扫到的行之后接着扫，扫到窗口末尾
+	// 绕回队头——队头一批清不了的行不会把其后已超期的行永久挡住。
+	after, err := a.loadCleanupNumericCursor(ctx, ArchiveSurfaceEvent)
+	if err != nil {
+		return 0, nil, err
+	}
+	rows, err := a.readEventCleanupBatch(ctx, after, upper)
 	if err != nil {
 		return 0, nil, err
 	}
 	if len(rows) == 0 {
+		if after == 0 {
+			return 0, nil, nil
+		}
+		// 窗口内已经扫完（或已删空）⇒ 进度归零，下一轮从队头重新开始。
+		if err := a.saveCleanupPos(ctx, ArchiveSurfaceEvent, 0); err != nil {
+			return 0, nil, err
+		}
 		return 0, nil, nil
 	}
+	next := rows[len(rows)-1].id
 	now, err := a.dbNow(ctx)
 	if err != nil {
 		return 0, nil, err
@@ -415,6 +438,10 @@ func (a *Archiver) CleanupEvents(ctx context.Context) (int, []string, error) {
 		doomed = append(doomed, row)
 	}
 	if len(doomed) == 0 {
+		// 本批没有可清的行 ⇒ 进度游标照样前进（不前进 ⇒ 队头阻塞复发）。
+		if err := a.saveCleanupPos(ctx, ArchiveSurfaceEvent, next); err != nil {
+			return 0, nil, err
+		}
 		return 0, nil, nil
 	}
 	ids := make([]int64, 0, len(doomed))
@@ -436,7 +463,7 @@ func (a *Archiver) CleanupEvents(ctx context.Context) (int, []string, error) {
 		if int(tag.RowsAffected()) != len(ids) {
 			return errors.Newf("pgstore: 清理事件行数不符（目标 %d，删掉 %d）", len(ids), tag.RowsAffected())
 		}
-		return nil
+		return saveCleanupPosTx(ctx, tx, a.surfaceKey(ArchiveSurfaceEvent), next)
 	})
 	if err != nil {
 		return 0, nil, err
@@ -445,15 +472,30 @@ func (a *Archiver) CleanupEvents(ctx context.Context) (int, []string, error) {
 	return len(doomed), released, nil
 }
 
-// readEventBatchUpTo 读一批事件（id ≤ upper，按 id 升序）。
-func (a *Archiver) readEventBatchUpTo(ctx context.Context, upper int64, limit int) ([]eventRow, error) {
+// readEventCleanupBatch 读一批清理候选事件：从进度游标之后接着扫（keyset
+// 窗口 after < id ≤ upper），窗口内已无行 ⇒ 绕回队头重扫一轮。
+func (a *Archiver) readEventCleanupBatch(ctx context.Context, after, upper int64) ([]eventRow, error) {
+	start := numericCleanupStart(after, upper)
+	rows, err := a.readEventBatchUpTo(ctx, start, upper, a.batchSize())
+	if err != nil {
+		return nil, err
+	}
+	if len(rows) == 0 && start > 0 {
+		// 进度游标之后没有行了（一轮扫到末尾）⇒ 绕回队头重新开始。
+		return a.readEventBatchUpTo(ctx, 0, upper, a.batchSize())
+	}
+	return rows, nil
+}
+
+// readEventBatchUpTo 读一批事件（after < id ≤ upper，按 id 升序）。
+func (a *Archiver) readEventBatchUpTo(ctx context.Context, after, upper int64, limit int) ([]eventRow, error) {
 	rows, err := a.pool.Query(ctx,
 		`SELECT id, session_id, payload, occurred_at
 		   FROM pgref_event
-		  WHERE tenant = $1 AND id <= $2
+		  WHERE tenant = $1 AND id > $2 AND id <= $3
 		  ORDER BY id
-		  LIMIT $3`,
-		a.tenant, upper, int64(limit))
+		  LIMIT $4`,
+		a.tenant, after, upper, int64(limit))
 	if err != nil {
 		return nil, errors.Wrap(err, "pgstore: 读事件批次失败")
 	}
@@ -612,13 +654,27 @@ func (a *Archiver) CleanupSnapshots(ctx context.Context) (int, error) {
 	if cursor == "" {
 		return 0, nil
 	}
-	rows, err := a.readSnapshotBatchUpTo(ctx, cursor, a.batchSize())
+	// 清理进度游标（runtime#260）：从上次扫到的键之后接着扫，扫到导出上界
+	// 绕回队头——队头一批清不了的行不会把其后已超期的行永久挡住。
+	after, err := a.loadCleanupKeyCursor(ctx, ArchiveSurfaceSnapshot)
+	if err != nil {
+		return 0, err
+	}
+	rows, err := a.readSnapshotCleanupBatch(ctx, after, cursor)
 	if err != nil {
 		return 0, err
 	}
 	if len(rows) == 0 {
+		if after == "" {
+			return 0, nil
+		}
+		// 窗口内已经扫完（或已删空）⇒ 进度归零，下一轮从队头重新开始。
+		if err := a.saveCleanupKey(ctx, ArchiveSurfaceSnapshot, ""); err != nil {
+			return 0, err
+		}
 		return 0, nil
 	}
+	next := rows[len(rows)-1].runID
 	now, err := a.dbNow(ctx)
 	if err != nil {
 		return 0, err
@@ -638,6 +694,10 @@ func (a *Archiver) CleanupSnapshots(ctx context.Context) (int, error) {
 		doomed = append(doomed, row)
 	}
 	if len(doomed) == 0 {
+		// 本批没有可清的行 ⇒ 进度游标照样前进（不前进 ⇒ 队头阻塞复发）。
+		if err := a.saveCleanupKey(ctx, ArchiveSurfaceSnapshot, next); err != nil {
+			return 0, err
+		}
 		return 0, nil
 	}
 	keys := make([]string, 0, len(doomed))
@@ -659,7 +719,7 @@ func (a *Archiver) CleanupSnapshots(ctx context.Context) (int, error) {
 		if int(tag.RowsAffected()) != len(keys) {
 			return errors.Newf("pgstore: 清理快照行数不符（目标 %d，删掉 %d）", len(keys), tag.RowsAffected())
 		}
-		return nil
+		return saveCleanupKeyTx(ctx, tx, a.surfaceKey(ArchiveSurfaceSnapshot), next)
 	})
 	if err != nil {
 		return 0, err
@@ -667,15 +727,31 @@ func (a *Archiver) CleanupSnapshots(ctx context.Context) (int, error) {
 	return len(doomed), nil
 }
 
-// readSnapshotBatchUpTo 读一批快照（run_id ≤ cursor）。
-func (a *Archiver) readSnapshotBatchUpTo(ctx context.Context, upper string, limit int) ([]snapshotRow, error) {
+// readSnapshotCleanupBatch 读一批清理候选快照：从进度游标之后接着扫（keyset
+// 窗口 after < run_id ≤ upper），窗口内已无行 ⇒ 绕回队头重扫一轮。
+func (a *Archiver) readSnapshotCleanupBatch(ctx context.Context, after, upper string) ([]snapshotRow, error) {
+	start := keyCleanupStart(after, upper)
+	rows, err := a.readSnapshotBatchUpTo(ctx, start, upper, a.batchSize())
+	if err != nil {
+		return nil, err
+	}
+	if len(rows) == 0 && start != "" {
+		// 进度游标之后没有行了（一轮扫到末尾）⇒ 绕回队头重新开始。
+		return a.readSnapshotBatchUpTo(ctx, "", upper, a.batchSize())
+	}
+	return rows, nil
+}
+
+// readSnapshotBatchUpTo 读一批快照（after < run_id ≤ upper，after 为空串 =
+// 不设下界）。
+func (a *Archiver) readSnapshotBatchUpTo(ctx context.Context, after, upper string, limit int) ([]snapshotRow, error) {
 	rows, err := a.pool.Query(ctx,
 		`SELECT run_id, seq, status, done, fields, updated_at
 		   FROM pgref_snapshot
-		  WHERE run_id <= $1
+		  WHERE ($1 = '' OR run_id > $1) AND run_id <= $2
 		  ORDER BY run_id
-		  LIMIT $2`,
-		upper, int64(limit))
+		  LIMIT $3`,
+		after, upper, int64(limit))
 	if err != nil {
 		return nil, errors.Wrap(err, "pgstore: 读快照批次失败")
 	}
@@ -796,13 +872,27 @@ func (a *Archiver) CleanupTasks(ctx context.Context) (int, error) {
 	if cursor == "" {
 		return 0, nil
 	}
-	rows, err := a.readTaskBatchUpTo(ctx, cursor, a.batchSize())
+	// 清理进度游标（runtime#260）：从上次扫到的键之后接着扫，扫到导出上界
+	// 绕回队头——队头一批清不了的行不会把其后已超期的行永久挡住。
+	after, err := a.loadCleanupKeyCursor(ctx, ArchiveSurfaceTask)
+	if err != nil {
+		return 0, err
+	}
+	rows, err := a.readTaskCleanupBatch(ctx, after, cursor)
 	if err != nil {
 		return 0, err
 	}
 	if len(rows) == 0 {
+		if after == "" {
+			return 0, nil
+		}
+		// 窗口内已经扫完（或已删空）⇒ 进度归零，下一轮从队头重新开始。
+		if err := a.saveCleanupKey(ctx, ArchiveSurfaceTask, ""); err != nil {
+			return 0, err
+		}
 		return 0, nil
 	}
+	next := rows[len(rows)-1].id
 	now, err := a.dbNow(ctx)
 	if err != nil {
 		return 0, err
@@ -827,6 +917,10 @@ func (a *Archiver) CleanupTasks(ctx context.Context) (int, error) {
 		doomed = append(doomed, row)
 	}
 	if len(doomed) == 0 {
+		// 本批没有可清的行 ⇒ 进度游标照样前进（不前进 ⇒ 队头阻塞复发）。
+		if err := a.saveCleanupKey(ctx, ArchiveSurfaceTask, next); err != nil {
+			return 0, err
+		}
 		return 0, nil
 	}
 	ids := make([]string, 0, len(doomed))
@@ -848,7 +942,7 @@ func (a *Archiver) CleanupTasks(ctx context.Context) (int, error) {
 		if int(tag.RowsAffected()) != len(ids) {
 			return errors.Newf("pgstore: 清理任务行数不符（目标 %d，删掉 %d）", len(ids), tag.RowsAffected())
 		}
-		return nil
+		return saveCleanupKeyTx(ctx, tx, a.surfaceKey(ArchiveSurfaceTask), next)
 	})
 	if err != nil {
 		return 0, err
@@ -856,15 +950,31 @@ func (a *Archiver) CleanupTasks(ctx context.Context) (int, error) {
 	return len(doomed), nil
 }
 
-// readTaskBatchUpTo 读一批任务（id ≤ cursor，且只取终态行）。
-func (a *Archiver) readTaskBatchUpTo(ctx context.Context, upper string, limit int) ([]taskRow, error) {
+// readTaskCleanupBatch 读一批清理候选任务：从进度游标之后接着扫（keyset
+// 窗口 after < id ≤ upper，只取终态行），窗口内已无行 ⇒ 绕回队头重扫一轮。
+func (a *Archiver) readTaskCleanupBatch(ctx context.Context, after, upper string) ([]taskRow, error) {
+	start := keyCleanupStart(after, upper)
+	rows, err := a.readTaskBatchUpTo(ctx, start, upper, a.batchSize())
+	if err != nil {
+		return nil, err
+	}
+	if len(rows) == 0 && start != "" {
+		// 进度游标之后没有行了（一轮扫到末尾）⇒ 绕回队头重新开始。
+		return a.readTaskBatchUpTo(ctx, "", upper, a.batchSize())
+	}
+	return rows, nil
+}
+
+// readTaskBatchUpTo 读一批任务（after < id ≤ upper，只取终态行；after 为空串
+// = 不设下界）。
+func (a *Archiver) readTaskBatchUpTo(ctx context.Context, after, upper string, limit int) ([]taskRow, error) {
 	rows, err := a.pool.Query(ctx,
 		`SELECT id, title, deps, state, owner, token, fence, until, seq, run_id, tenant, updated_at
 		   FROM pgref_board_task
-		  WHERE id <= $1 AND state = 'done'
+		  WHERE ($1 = '' OR id > $1) AND id <= $2 AND state = 'done'
 		  ORDER BY id
-		  LIMIT $2`,
-		upper, int64(limit))
+		  LIMIT $3`,
+		after, upper, int64(limit))
 	if err != nil {
 		return nil, errors.Wrap(err, "pgstore: 读任务批次失败")
 	}
@@ -969,6 +1079,103 @@ func saveKeyCursor(ctx context.Context, tx pgx.Tx, surfaceKey, key string) error
 	return nil
 }
 
+// numericCleanupStart 规范数值键清理扫描的起点：进度游标已经落在窗口之外
+// （≥ upper）⇒ 绕回 0（从队头重新开始一轮）；否则从游标之后接着扫。
+func numericCleanupStart(after, upper int64) int64 {
+	if after < 0 || after >= upper {
+		return 0
+	}
+	return after
+}
+
+// keyCleanupStart 规范字典序键清理扫描的起点（口径同 numericCleanupStart）。
+func keyCleanupStart(after, upper string) string {
+	if after == "" || after >= upper {
+		return ""
+	}
+	return after
+}
+
+// loadCleanupNumericCursor 读清理进度游标（数值键面：事件面）。
+//
+// 与导出游标不同，清理进度游标**不单调**：它只记录「本轮清理扫到哪一行」，
+// 扫到窗口末尾就绕回 0（见 numericCleanupStart）；未命中 = 0（从队头开始）。
+func (a *Archiver) loadCleanupNumericCursor(ctx context.Context, surface ArchiveSurface) (int64, error) {
+	var pos int64
+	err := a.pool.QueryRow(ctx,
+		`SELECT cleanup_pos FROM pgref_archive_cursor WHERE surface = $1`,
+		a.surfaceKey(surface)).Scan(&pos)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return 0, nil
+	}
+	if err != nil {
+		return 0, errors.Wrap(err, "pgstore: 读清理进度游标失败", "surface", string(surface))
+	}
+	return pos, nil
+}
+
+// loadCleanupKeyCursor 读清理进度游标（字典序键面：快照面 / 任务面）。
+func (a *Archiver) loadCleanupKeyCursor(ctx context.Context, surface ArchiveSurface) (string, error) {
+	var key string
+	err := a.pool.QueryRow(ctx,
+		`SELECT cleanup_key FROM pgref_archive_cursor WHERE surface = $1`,
+		a.surfaceKey(surface)).Scan(&key)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return "", nil
+	}
+	if err != nil {
+		return "", errors.Wrap(err, "pgstore: 读清理进度游标失败", "surface", string(surface))
+	}
+	return key, nil
+}
+
+// saveCleanupPos 保存清理进度游标（独立事务）。
+func (a *Archiver) saveCleanupPos(ctx context.Context, surface ArchiveSurface, pos int64) error {
+	return runTx(ctx, a.pool, func(tx pgx.Tx) error {
+		return saveCleanupPosTx(ctx, tx, a.surfaceKey(surface), pos)
+	})
+}
+
+// saveCleanupKey 保存清理进度游标（独立事务）。
+func (a *Archiver) saveCleanupKey(ctx context.Context, surface ArchiveSurface, key string) error {
+	return runTx(ctx, a.pool, func(tx pgx.Tx) error {
+		return saveCleanupKeyTx(ctx, tx, a.surfaceKey(surface), key)
+	})
+}
+
+// saveCleanupPosTx 保存数值键清理进度游标。
+//
+// 与导出游标（saveNumericCursor 的 GREATEST）不同：清理进度**可前进也可绕回
+// 0** ⇒ 直接覆盖写，不做单调吸收（吸收回退写会让绕回失效 ⇒ 队头阻塞复发）。
+func saveCleanupPosTx(ctx context.Context, tx pgx.Tx, surfaceKey string, pos int64) error {
+	_, err := tx.Exec(ctx,
+		`INSERT INTO pgref_archive_cursor (surface, cleanup_pos)
+		 VALUES ($1, $2)
+		 ON CONFLICT (surface) DO UPDATE
+		   SET cleanup_pos = EXCLUDED.cleanup_pos,
+		       updated_at = clock_timestamp()`,
+		surfaceKey, pos)
+	if err != nil {
+		return errors.Wrap(err, "pgstore: 保存清理进度游标失败", "surface", surfaceKey)
+	}
+	return nil
+}
+
+// saveCleanupKeyTx 保存字典序键清理进度游标（覆盖写，口径同 saveCleanupPosTx）。
+func saveCleanupKeyTx(ctx context.Context, tx pgx.Tx, surfaceKey, key string) error {
+	_, err := tx.Exec(ctx,
+		`INSERT INTO pgref_archive_cursor (surface, cleanup_key)
+		 VALUES ($1, $2)
+		 ON CONFLICT (surface) DO UPDATE
+		   SET cleanup_key = EXCLUDED.cleanup_key,
+		       updated_at = clock_timestamp()`,
+		surfaceKey, key)
+	if err != nil {
+		return errors.Wrap(err, "pgstore: 保存清理进度游标失败", "surface", surfaceKey)
+	}
+	return nil
+}
+
 // surfaceKey 游标行键：面 + 租户（每个租户一条独立归档流与游标）。
 func (a *Archiver) surfaceKey(surface ArchiveSurface) string {
 	return string(surface) + "|" + strconv.Itoa(len(a.tenant)) + ":" + a.tenant
@@ -991,17 +1198,64 @@ func insertTombstone(ctx context.Context, tx pgx.Tx, surface ArchiveSurface, key
 	return nil
 }
 
-// encodeSnapshotRow 快照行的归档编码（稳定 JSON 形状）。
-func encodeSnapshotRow(r snapshotRow) []byte {
-	return []byte(`{"run_id":"` + r.runID + `","seq":` + strconv.FormatInt(r.seq, 10) +
-		`,"status":"` + r.status + `","updated_at":"` + r.updatedAt.UTC().Format(time.RFC3339Nano) + `"}`)
+// snapshotArchivePayload 快照行归档载荷的 JSON 形状（字段顺序即输出顺序）。
+type snapshotArchivePayload struct {
+	RunID     string `json:"run_id"`
+	Seq       int64  `json:"seq"`
+	Status    string `json:"status"`
+	UpdatedAt string `json:"updated_at"`
 }
 
-// encodeTaskRow 任务行的归档编码（稳定 JSON 形状）。
+// taskArchivePayload 任务行归档载荷的 JSON 形状（字段顺序即输出顺序）。
+type taskArchivePayload struct {
+	ID        string `json:"id"`
+	Title     string `json:"title"`
+	State     string `json:"state"`
+	RunID     string `json:"run_id"`
+	Seq       int64  `json:"seq"`
+	UpdatedAt string `json:"updated_at"`
+}
+
+// encodeSnapshotRow 快照行的归档编码（稳定 JSON 形状）。
+//
+// 走 encoding/json 转义而不是手工拼接：run_id / status 是外部文本，含引号、
+// 反斜杠或换行时字符串拼接会产出非法 JSON（runtime#261）；载荷列是 BYTEA，
+// 数据库不会替你校验 JSON ⇒ 坏字节会静默落进归档桶与墓碑。
+func encodeSnapshotRow(r snapshotRow) []byte {
+	return marshalArchivePayload(snapshotArchivePayload{
+		RunID:     r.runID,
+		Seq:       r.seq,
+		Status:    r.status,
+		UpdatedAt: r.updatedAt.UTC().Format(time.RFC3339Nano),
+	})
+}
+
+// encodeTaskRow 任务行的归档编码（稳定 JSON 形状）。标题来自用户输入 ⇒ 必须
+// 转义（runtime#261）。
 func encodeTaskRow(r taskRow) []byte {
-	return []byte(`{"id":"` + r.id + `","title":"` + r.title + `","state":"` + r.state +
-		`","run_id":"` + r.runID + `","seq":` + strconv.FormatInt(r.seq, 10) +
-		`,"updated_at":"` + r.updatedAt.UTC().Format(time.RFC3339Nano) + `"}`)
+	return marshalArchivePayload(taskArchivePayload{
+		ID:        r.id,
+		Title:     r.title,
+		State:     r.state,
+		RunID:     r.runID,
+		Seq:       r.seq,
+		UpdatedAt: r.updatedAt.UTC().Format(time.RFC3339Nano),
+	})
+}
+
+// marshalArchivePayload 归档载荷的 JSON 编码。
+//
+// 关闭 HTML 转义（标题里的 < > & 原样保留，与旧载荷字节口径一致）；载荷只由
+// 字符串与整数组成，编码不可能失败——失败返回 nil，落库时 BYTEA NOT NULL /
+// 归档桶会立刻拒，不会静默收下半个 JSON。
+func marshalArchivePayload(v any) []byte {
+	var buf bytes.Buffer
+	enc := json.NewEncoder(&buf)
+	enc.SetEscapeHTML(false)
+	if err := enc.Encode(v); err != nil {
+		return nil
+	}
+	return bytes.TrimSuffix(buf.Bytes(), []byte("\n"))
 }
 
 // ── 缺省实现：终态判定面 / 安全压缩点 ─────────────────────────────────────

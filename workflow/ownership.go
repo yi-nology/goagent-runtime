@@ -44,8 +44,8 @@ import (
 
 	"github.com/oekit/concurrency/async"
 	"github.com/oekit/concurrency/retry"
+	oekitflow "github.com/oekit/core/workflow"
 	"github.com/oekit/pkg/errors"
-	oekitflow "github.com/oekit/workflow"
 
 	"github.com/yi-nology/goagent-kernel/coord"
 	"github.com/yi-nology/goagent-kernel/taskboard"

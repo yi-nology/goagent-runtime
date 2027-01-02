@@ -5,8 +5,8 @@ import (
 	"sort"
 	"strconv"
 
+	oekitflow "github.com/oekit/core/workflow"
 	"github.com/oekit/pkg/errors"
-	oekitflow "github.com/oekit/workflow"
 
 	"github.com/yi-nology/goagent-kernel/checkpoint"
 	"github.com/yi-nology/goagent-kernel/contract"
@@ -22,7 +22,7 @@ var errGateSuspended = errors.New("工作流挂起等待人工决策")
 // 覆盖掉真实原因。
 var errSuspensionFailed = errors.New("工作流挂起快照落库失败")
 
-// runnableFunc 把函数适配成 oekit/workflow 的 Runnable（控制流力学组合点）。
+// runnableFunc 把函数适配成 core/workflow 的 Runnable（控制流力学组合点）。
 type runnableFunc func(context.Context) error
 
 func (f runnableFunc) Run(ctx context.Context) error { return f(ctx) }
@@ -145,7 +145,7 @@ func (e *Engine) runNode(ctx context.Context, st *runState, id string) error {
 	if n.When == nil {
 		return e.runAttempts(ctx, st, n, in)
 	}
-	// 条件分支走 oekit/workflow 的 SwitchFlow（控制流力学组合点）：
+	// 条件分支走 core/workflow 的 SwitchFlow（控制流力学组合点）：
 	// run / skip / error 三条分支，判定函数只做判定。
 	var condErr error
 	// workflow v0.12.0 BREAKING：NewSwitch 构造期拒 nil 改为 (flow, error) 双返回

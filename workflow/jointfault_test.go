@@ -33,8 +33,8 @@ import (
 
 	"github.com/yi-nology/goagent-kernel/artifact"
 	"github.com/yi-nology/goagent-kernel/checkpoint"
-	"github.com/yi-nology/goagent-kernel/controlplane"
 	"github.com/yi-nology/goagent-kernel/contract"
+	"github.com/yi-nology/goagent-kernel/controlplane"
 	"github.com/yi-nology/goagent-kernel/sop"
 
 	"github.com/yi-nology/goagent-runtime/control"

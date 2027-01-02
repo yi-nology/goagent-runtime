@@ -7,7 +7,7 @@
 //	extract ──> validate ──┬──> check_a ──┐
 //	                        └──> check_b ──┴──> join ──> review(条件) ──> summary(Agent)
 //
-// 控制流力学组合 oekit/workflow（Pipe / Parallel / Switch / Async），判据
+// 控制流力学组合 core/workflow（Pipe / Parallel / Switch / Async），判据
 // （续跑、依赖可信边界、重开）全部来自 kernel checkpoint。
 //
 //	CGO_ENABLED=0 go run ./examples/workflow

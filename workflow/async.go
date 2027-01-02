@@ -4,11 +4,11 @@ import (
 	"context"
 	"sync"
 
+	oekitflow "github.com/oekit/core/workflow"
 	"github.com/oekit/pkg/errors"
-	oekitflow "github.com/oekit/workflow"
 )
 
-// Future 异步运行句柄（oekit/workflow AsyncFlow 的组合面）。
+// Future 异步运行句柄（core/workflow AsyncFlow 的组合面）。
 //
 // 语义：提交后不阻塞调用方；Wait 取结果，Cancel 放弃等待。取消不改变
 // 已经落库的进度——快照仍是可续跑的，同 runID 再 Run 即接着跑。

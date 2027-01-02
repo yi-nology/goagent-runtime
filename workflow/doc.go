@@ -5,7 +5,7 @@
 // ADR-0010 把执行接口分成两种模型，判据是**谁决定下一步**：模型决定 =
 // Loop（agentloop），依赖图决定 = Workflow（本包，即 ADR-0010 里的
 // Pipeline 执行模型）。本包只做「身份 + 生命周期 + 持久化 + 变量 + 组合」
-// 这一层；控制流力学组合家族已有的 github.com/oekit/workflow（Pipe /
+// 这一层；控制流力学组合家族已有的 github.com/oekit/core/workflow（Pipe /
 // Parallel / Async / Switch 四模式），不在本仓实现第二套流程引擎
 // （AGENTS.md 红线）。
 //
@@ -96,7 +96,7 @@
 //
 // # 并发与快照
 //
-// 同一波次里互不依赖的节点并行执行（oekit/workflow 的 ParallelFlow）；
+// 同一波次里互不依赖的节点并行执行（core/workflow 的 ParallelFlow）；
 // 波次之间串行（PipeFlow）。并行节点各自的输出先收在本次执行的局部状态，
 // 波次结束后**一次提交**——快照序号不因并行度而竞争，崩溃窗口最多重做
 // 一个波次（粒度取舍见 checkpoint 包文档）。

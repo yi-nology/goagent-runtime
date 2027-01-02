@@ -298,7 +298,7 @@ func TestRunOwnerResumeReturnToContention(t *testing.T) {
 // 归还再领。PG 用库端真实时钟判过期（TTL 1s + 足量余量）。
 func TestRunOwnerThreeForms(t *testing.T) {
 	type form struct {
-		name string
+		name  string
 		board func(t *testing.T) taskboard.Board
 	}
 	forms := []form{
